@@ -1,0 +1,96 @@
+{
+  "source_repository": "AndyLongest/HistoricalIndexPrices",
+  "source_commit": "bdb5c01084b314a94edfad155547d9373d0d8191",
+  "series": [
+    {
+      "id": "AAPL@XNAS",
+      "path": "sp500/constituents/AAPL",
+      "sym": "AAPL",
+      "cur": "USD",
+      "basis": "split_and_dividend_adjusted",
+      "blob": "84b76384dcdfdbecf1a9f3d308ab6212ca1b3aa9",
+      "count": 2718,
+      "first": "2014-10-31",
+      "last": "2025-08-22",
+      "bad": 0,
+      "weekends": 0,
+      "sources": [
+        "yahoo"
+      ],
+      "price": 227.11746215820312,
+      "sma20": 219.65230331420898
+    },
+    {
+      "id": "00700@XHKG",
+      "path": "hsi/constituents/HK0700",
+      "sym": "HK0700",
+      "cur": "HKD",
+      "basis": "split_and_dividend_adjusted",
+      "blob": "f40d42e7c9e199cbd3314e9fe19c693166b41986",
+      "count": 2663,
+      "first": "2014-10-31",
+      "last": "2025-08-22",
+      "bad": 0,
+      "weekends": 0,
+      "sources": [
+        "yahoo_chart_online"
+      ],
+      "price": 593.0899658203125,
+      "sma20": 563.5095916748047
+    },
+    {
+      "id": "7203@XTKS",
+      "path": "nikkei225/constituents/JP7203",
+      "sym": "JP7203",
+      "cur": "JPY",
+      "basis": "split_and_dividend_adjusted",
+      "blob": "16aace9db43b845348eb5dee5092e4dce63da828",
+      "count": 2662,
+      "first": "2014-10-31",
+      "last": "2025-08-22",
+      "bad": 2,
+      "weekends": 0,
+      "sources": [
+        "yahoo_chart_online"
+      ],
+      "price": 2855.8779296875,
+      "sma20": 2718.4212890625
+    },
+    {
+      "id": "601318@XSHG",
+      "path": "csi300/constituents/SH601318",
+      "sym": "SH601318",
+      "cur": "CNY",
+      "basis": "raw_reconstructed_from_qlib",
+      "blob": "4e21d8395378dbfc8b1fb5d1bd71891a3660f824",
+      "count": 2630,
+      "first": "2014-10-31",
+      "last": "2025-08-22",
+      "bad": 0,
+      "weekends": 0,
+      "sources": [
+        "microsoft_qlib_cn_bin"
+      ],
+      "price": 60.50000096140893,
+      "sma20": 59.156000566365336
+    },
+    {
+      "id": "SAP@XETR",
+      "path": "eurostoxx50/constituents/SAP.DE",
+      "sym": "SAP.DE",
+      "cur": "EUR",
+      "basis": "split_and_dividend_adjusted",
+      "blob": "deeceaedf0cf67abf40de570f2ccadaa013be3a8",
+      "count": 2746,
+      "first": "2014-10-31",
+      "last": "2025-08-22",
+      "bad": 1,
+      "weekends": 0,
+      "sources": [
+        "yahoo_chart_online"
+      ],
+      "price": 228.71815490722656,
+      "sma20": 238.70367279052735
+    }
+  ]
+}
