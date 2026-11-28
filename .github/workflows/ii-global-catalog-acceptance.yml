@@ -1,0 +1,50 @@
+name: II Global Catalog Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-catalog-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, dom, zip
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Seven exchange real-data acceptance
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for exchange in NASDAQ NYSE AMEX HKEX SSE SZSE BSE; do
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/$exchange.csv" "https://raw.githubusercontent.com/irachex/open-stock-data/fa92a67eb917ce8115d067f9a68973123d2e3181/symbols/$exchange.csv"
+          done
+          php artisan ii:global-catalog-review --directory="$tmp" --query=00700@XHKG > "$tmp/result.json"
+          php -r '
+          $r=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+          if ($r["status"]!=="PASS" || count($r["sources"])!==7 || $r["total"]!==15540 || count($r["matches"])!==1 || $r["matches"][0]["identity"]!=="00700@XHKG" || $r["matches"][0]["currency"]!==null || $r["stored"]!==false) exit(1);
+          echo json_encode($r,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).PHP_EOL;
+          echo "II_GLOBAL_CATALOG_ACCEPTANCE=PASS\n";
+          ' "$tmp/result.json"
+          test ! -e database/database.sqlite
