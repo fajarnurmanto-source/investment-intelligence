@@ -50,10 +50,12 @@ final class GlobalSecurityMaster
                     throw new \InvalidArgumentException('II_GLOBAL_CATALOG_ROW_REJECTED');
                 }
                 [$code,$sourceRegion,$name,$sourceExchange,$type]=$line;
+                // NASDAQ source contains a horizontal tab in one company name.
+                $name=trim(str_replace("\t",' ',$name));
                 if(!preg_match('/^[A-Z0-9][A-Z0-9.\-\^\$\/ ]{0,31}$/D',$code)
                     || trim($code)!==$code || $sourceRegion!==$region || $sourceExchange!==$exchange
                     || trim($name)==='' || strlen($name)>1024 || preg_match('/[\x00-\x1F\x7F]/',$name)
-                    || $type!=='stock') {
+                    || !in_array($type,['stock','fund'],true)) {
                     throw new \InvalidArgumentException('II_GLOBAL_CATALOG_FIELD_REJECTED');
                 }
                 $id=$code.'@'.$mic;
