@@ -15,6 +15,16 @@ final class GlobalSecurityMasterTest extends TestCase
         $this->assertSame('HKD',$r[0]['exchange_default_currency']);
     }
 
+    public function test_actual_source_fund_and_horizontal_tab_are_supported(): void
+    {
+        $service=new GlobalSecurityMaster;
+        $fund=$service->normalize('HKEX',"code,region,name,exchange,type\n02800,HK,TRACKER FUND,HKEX,fund\n");
+        $this->assertSame('fund',$fund[0]['source_type']);
+        $this->assertSame('02800@XHKG',$fund[0]['identity']);
+        $stock=$service->normalize('NASDAQ',"code,region,name,exchange,type\nSSEA,US,Starry Sea Acquisition Corp\tOrdinary Shares,NASDAQ,stock\n");
+        $this->assertSame('Starry Sea Acquisition Corp Ordinary Shares',$stock[0]['name']);
+    }
+
     public function test_wrong_source_exchange_is_rejected(): void
     {
         $this->expectExceptionMessage('II_GLOBAL_CATALOG_FIELD_REJECTED');
