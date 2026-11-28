@@ -1,0 +1,50 @@
+name: II Global Historical CSV Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-history-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  historical-csv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, dom, zip
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Real historical CSV diagnostic acceptance
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/spx.csv" 'https://raw.githubusercontent.com/getdata-finance/spx500-1d-ohlcv-index-historical-data/b5e00aa18a11c26c73a18cc254c951da7c7ac431/SPX500_1d.csv'
+          test "$(git hash-object "$tmp/spx.csv")" = 'fb30883763314b760104db77086bb4668c14e4f0'
+          php artisan ii:global-history-review --file="$tmp/spx.csv" > "$tmp/result.json" || { cat "$tmp/result.json"; exit 1; }
+          php -r '
+          $r=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+          $i=$r["insight"];
+          if ($r["source_rows"]!==732 || $i["rows"]!==250 || $r["weekend_rows"]!==122 || $r["fractional_volume_rows"]!==200 || $r["reference_parity"]!==true || $r["identity_verified"]!==false || $r["calendar_verified"]!==false || $r["stored"]!==false || $r["admitted"]!==false || $r["trading_authorized"]!==false || $i["state"]!=="STALE" || $i["decision"]!=="HOLD") exit(1);
+          echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;
+          echo "II_GLOBAL_HISTORY_CSV_ACCEPTANCE=PASS\n";
+          ' "$tmp/result.json"
+          test ! -e database/database.sqlite
