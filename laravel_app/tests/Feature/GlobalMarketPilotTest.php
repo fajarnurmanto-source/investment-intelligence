@@ -14,6 +14,7 @@ final class GlobalMarketPilotTest extends TestCase
     public function test_catalog_preserves_provider_cost_gate(): void
     {
         Http::fake();
+        $this->app->instance(ZeroCostAcquisitionPolicy::class, new ZeroCostAcquisitionPolicy);
         $r=app(GlobalMarketPilot::class)->catalog();
         $this->assertSame('USD',$r['instruments']['AAPL@XNAS']['currency']);
         $this->assertSame('IDR',$r['instruments']['BBCA@XIDX']['currency']);
