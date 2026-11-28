@@ -24,3 +24,13 @@ jobs:
           composer --no-plugins --no-scripts validate --no-check-publish
           composer --no-plugins --no-scripts audit --locked --format=json
           echo II_COMPOSER_ADVISORY_AUDIT=PASS
+      - name: Resolve security patch candidate (isolated, no install)
+        if: failure()
+        working-directory: laravel_app
+        run: |
+          set -euo pipefail
+          composer --no-plugins --no-scripts update league/csv:9.29.1 symfony/http-kernel:8.1.12 symfony/mailer:8.1.12 symfony/routing:8.1.12 symfony/http-foundation:8.1.12 --no-install --no-interaction --minimal-changes
+          php ../tools/security/check-composer-lock.php
+          composer --no-plugins --no-scripts audit --locked --format=json
+          git diff -- composer.lock
+          echo II_PATCH_CANDIDATE_RESOLUTION=PASS
