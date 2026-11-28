@@ -1,0 +1,26 @@
+name: II Security Lock Audit
+on:
+  pull_request:
+    branches: [development]
+permissions:
+  contents: read
+jobs:
+  lock-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - name: Inspect locked dependencies without executing vendor code
+        run: |
+          set -euo pipefail
+          php -v
+          php tools/security/check-composer-lock.php
+      - name: Audit known vulnerabilities in locked dependencies
+        working-directory: laravel_app
+        run: |
+          set -euo pipefail
+          composer --no-plugins --no-scripts validate --no-check-publish
+          composer --no-plugins --no-scripts audit --locked --format=json
+          echo II_COMPOSER_ADVISORY_AUDIT=PASS
