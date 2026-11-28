@@ -161,6 +161,49 @@ final class IdxMultisessionUploadTest extends TestCase
         }
     }
 
+    public function test_liquidity_workspace_reads_reviewed_history_and_abstains(): void
+    {
+        $owner = User::factory()->create(['ii_research_role'=>'analyst']);
+        app(MarketFeedSettings::class)->initializeOwner($owner->id);
+        $warehouse = app(IdxDailyEvidenceWarehouse::class);
+        $url = 'http://localhost/ii/market-intelligence';
+        $this->actingAs($owner)->withServerVariables(['REMOTE_ADDR'=>'127.0.0.1'])
+            ->post($url,['mode'=>'liquidity'])->assertOk()
+            ->assertSee('Data belum cukup')->assertViewHas('liquidity',fn($r)=>$r['available']===0 && $r['status']==='INSUFFICIENT_HISTORY');
+        $review = tempnam(sys_get_temp_dir(),'ii-liquidity-review-');
+        $files = [];
+        try {
+            for ($i=0;$i<21;$i++) {
+                $date = (new \DateTimeImmutable('2025-10-01'))->modify("+$i days");
+                $volume = $i===20 ? '300' : ($i%2 ? '110' : '90');
+                $files[] = $file = $this->workbook($date->format('d M Y'),'100',$volume,true);
+                $path=$file->getRealPath();
+                file_put_contents($review,json_encode([
+                    'source_url'=>IdxOfficialExportIntake::SOURCE,'terms_url'=>IdxOfficialExportIntake::TERMS,
+                    'document_sha256'=>hash_file('sha256',$path),'acquisition'=>'MANUAL_OFFICIAL_DOWNLOAD',
+                    'usage'=>'PERSONAL_NONCOMMERCIAL_RESEARCH','rights_confirmed'=>true,'no_redistribution'=>true,
+                    'local_retention_confirmed'=>true,'direct_cost_idr'=>0,'reviewer'=>'Synthetic fixture',
+                    'session_date'=>$date->format('Y-m-d'),'access_date'=>'2025-10-22','format'=>'ORIGINAL_XLSX','sheet'=>'Sheet1','header_row'=>1
+                ],JSON_THROW_ON_ERROR));
+                $warehouse->ingest($owner->id,$path,$review,true);
+                if ($i===4) {
+                    $this->post($url,['mode'=>'liquidity'])->assertOk()->assertSee('Data belum cukup')
+                        ->assertViewHas('liquidity',fn($r)=>$r['available']===5 && $r['status']==='INSUFFICIENT_HISTORY'
+                            && $r['anomalies']['volume']===[]);
+                }
+            }
+            $this->post($url,['mode'=>'liquidity'])->assertOk()->assertSee('Liquidity &amp; Anomaly Intelligence',false)
+                ->assertSee('13,49')->assertViewHas('liquidity',fn($r)=>$r['available']===21
+                    && $r['status']==='OBSERVED_ONLY' && $r['anomalies']['volume'][0]['ticker']==='BBCA'
+                    && abs($r['anomalies']['volume'][0]['robust_z']-13.489795003921634)<1e-9
+                    && $r['admitted']===false && $r['trading_authorized']===false);
+            $other=User::factory()->create(['ii_research_role'=>'analyst']);
+            $this->actingAs($other)->post($url,['mode'=>'liquidity'])->assertForbidden();
+        } finally {
+            unlink($review);
+        }
+    }
+
     public function test_batch_preview_atomic_store_replay_and_coverage(): void
     {
         $owner = User::factory()->create(['ii_research_role'=>'analyst']);
