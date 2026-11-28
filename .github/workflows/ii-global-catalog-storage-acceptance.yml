@@ -1,0 +1,40 @@
+name: II Global Catalog Storage Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-catalog-storage-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  catalog-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - run: composer --no-plugins --no-scripts install --no-interaction --prefer-dist --no-progress
+      - name: Actual catalog storage and owner isolation
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          for exchange in NASDAQ NYSE AMEX HKEX SSE SZSE BSE; do
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/$exchange.csv" "https://raw.githubusercontent.com/irachex/open-stock-data/fa92a67eb917ce8115d067f9a68973123d2e3181/symbols/$exchange.csv"
+          done
+          II_CATALOG_FIXTURE_DIR="$tmp" php artisan test --filter=GlobalCatalogWarehouseTest
+          test ! -e database/database.sqlite
+          echo II_GLOBAL_CATALOG_STORAGE_ACCEPTANCE=PASS
