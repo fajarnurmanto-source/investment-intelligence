@@ -1,0 +1,56 @@
+name: II Global Real Data Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-real-data-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  pinned-aapl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_DEBUG: 'false'
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      LOG_CHANNEL: stderr
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, dom, zip
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Review pinned public historical specimen (temporary, research only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 1048576 --output "$tmp/apple.csv" 'https://raw.githubusercontent.com/plotly/datasets/0c447c47b757ad74edecab31f0d72f849d2e67c2/finance-charts-apple.csv'
+          test "$(wc -c < "$tmp/apple.csv")" -eq 60220
+          test "$(git hash-object "$tmp/apple.csv")" = '7b1bab3953bb5cdf47e84de1048ca04b0c991987'
+          echo II_GLOBAL_SOURCE_INTEGRITY=PASS
+          php artisan ii:global-pinned-review --file="$tmp/apple.csv" --confirm > "$tmp/result.json"
+          php -r '
+          $r=json_decode(file_get_contents($argv[1]),true,32,JSON_THROW_ON_ERROR);
+          $i=$r["insight"];
+          if ($r["source_rows"]!==506 || $i["rows"]!==250 || $r["reference_parity"]!==true || $i["state"]!=="STALE" || $i["decision"]!=="HOLD" || $i["currency"]!=="USD" || $i["price_adjustment"]!=="UNKNOWN" || $i["session_timezone"]!=="America/New_York") {exit(1);}
+          foreach (["stored","admitted","rights_established","trading_authorized","fresh_acquisition"] as $k) {if ($r[$k]!==false) exit(1);}
+          echo json_encode(["source_sha256"=>$r["source_sha256"],"source_rows"=>$r["source_rows"],"analysis_rows"=>$i["rows"],"last_date"=>$i["last_date"],"price"=>$i["price"],"sma20"=>$i["sma20"],"sma50"=>$i["sma50"],"rsi14"=>$i["rsi14"],"atr14_pct"=>$i["atr14_pct"],"state"=>$i["state"],"decision"=>$i["decision"],"stored"=>$r["stored"],"admitted"=>$r["admitted"]],JSON_THROW_ON_ERROR).PHP_EOL;
+          echo "II_GLOBAL_INDICATOR_PARITY=PASS\nII_GLOBAL_STALE_PROTECTION=PASS\nII_GLOBAL_REAL_DATA_ACCEPTANCE=PASS\n";
+          ' "$tmp/result.json"
+          test ! -e database/database.sqlite
