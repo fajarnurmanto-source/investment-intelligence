@@ -28,8 +28,22 @@ final class GlobalPinnedHistoricalReview
         }
         return ['identity'=>'AAPL@XNAS','source_commit'=>self::COMMIT,'source_blob'=>self::BLOB,
             'source_sha256'=>hash('sha256',$raw),'source_rows'=>count($rows),'insight'=>$insight,
+            'reference_parity'=>self::referenceParity($insight),
             'rights_established'=>false,'identity_verified'=>false,'calendar_verified'=>false,
             'stored'=>false,'admitted'=>false,'fresh_acquisition'=>false,'trading_authorized'=>false];
+    }
+
+    private static function referenceParity(array $insight): bool
+    {
+        $reference=['rows'=>250,'last_date'=>'2017-02-16','price'=>135.35,
+            'sma20'=>127.6365,'sma50'=>120.9576,'rsi14'=>91.98,'atr14_pct'=>1.42];
+        foreach ($reference as $field=>$expected) {
+            $actual=$insight[$field]??null;
+            if (is_float($expected) ? (!is_numeric($actual) || abs((float)$actual-$expected)>0.000001) : $actual!==$expected) {
+                throw new \RuntimeException('II_GLOBAL_PINNED_REFERENCE_MISMATCH');
+            }
+        }
+        return true;
     }
 
     public static function normalize(string $raw): array
@@ -53,7 +67,7 @@ final class GlobalPinnedHistoricalReview
                 }
                 $date=$line[0];
                 $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$date);
-                if (!$d || $d->format('Y-m-d')!==$date || $date<=''.$previous) {
+                if (!$d || $d->format('Y-m-d')!==$date || $date<=$previous) {
                     throw new \InvalidArgumentException('II_GLOBAL_CSV_DATE_INVALID');
                 }
                 $previous=$date;
