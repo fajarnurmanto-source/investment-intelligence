@@ -1,0 +1,57 @@
+name: II Global Equity History Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-equity-history-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  equity-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - name: Install existing locked dependencies in hosted runner
+        run: composer --no-plugins --no-scripts install --no-interaction --prefer-dist --no-progress
+      - name: Five-market historical research acceptance
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base='https://raw.githubusercontent.com/AndyLongest/HistoricalIndexPrices/bdb5c01084b314a94edfad155547d9373d0d8191/data'
+          review() {
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/data.csv" "$base/$2/prices_daily.csv"
+            php artisan ii:global-equity-review "$1" --file="$tmp/data.csv" > "$tmp/$3.json" || { cat "$tmp/$3.json"; exit 1; }
+          }
+          review AAPL@XNAS sp500/constituents/AAPL us
+          review 00700@XHKG hsi/constituents/HK0700 hk
+          review 7203@XTKS nikkei225/constituents/JP7203 jp
+          review 601318@XSHG csi300/constituents/SH601318 cn
+          review SAP@XETR eurostoxx50/constituents/SAP.DE de
+          php -r '
+          $total=0;$precision=0;$identities=[];
+          foreach(array_slice($argv,1) as $file) {
+              $r=json_decode(file_get_contents($file),true,32,JSON_THROW_ON_ERROR);
+              if($r["stored"]!==false || $r["admitted"]!==false || $r["calendar_verified"]!==false || $r["identity_verified"]!==false || $r["trading_authorized"]!==false || $r["insight"]["rows"]!==250 || $r["insight"]["state"]!=="STALE" || $r["insight"]["decision"]!=="HOLD") exit(1);
+              $total+=$r["source_rows"];$precision+=$r["precision_rows"];$identities[$r["identity"]]=true;
+              echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;
+          }
+          if($total!==13419 || $precision!==3 || count($identities)!==5) exit(1);
+          echo "II_GLOBAL_EQUITY_HISTORY_ACCEPTANCE=PASS\n";
+          ' "$tmp/us.json" "$tmp/hk.json" "$tmp/jp.json" "$tmp/cn.json" "$tmp/de.json"
+          test ! -e database/database.sqlite
