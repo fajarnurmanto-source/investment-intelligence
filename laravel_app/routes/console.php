@@ -72,3 +72,21 @@ Artisan::command('ii:idx-evidence-batch {action : preview|store} {--user=} {--ma
         return 1;
     }
 })->purpose('Preview or atomically store reviewed local IDX evidence pairs');
+
+Artisan::command('ii:idx-history-inventory {--directory=}', function () {
+    try {
+        $directory=$this->option('directory');
+        if (!is_string($directory) || $directory==='') {
+            throw new \InvalidArgumentException('II_IDX_DIRECTORY_REQUIRED');
+        }
+        if (!class_exists(\ZipArchive::class) || !class_exists(\DOMDocument::class)) {
+            throw new \RuntimeException('Native XLSX extensions required.');
+        }
+        $result=app(\App\Services\IdxHistoricalReadiness::class)->inventory($directory);
+        $this->line(json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE));
+        return 0;
+    } catch (\Throwable $e) {
+        $this->error('II_IDX_INVENTORY_FAILED: '.($e instanceof \InvalidArgumentException ? $e->getMessage() : 'Check local files and XLSX runtime.'));
+        return 1;
+    }
+})->purpose('Inventory local IDX workbook candidates without storing or granting rights');
