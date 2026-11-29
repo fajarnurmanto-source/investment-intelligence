@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+final class GlobalArchiveCycle
+{
+    private function owner(int $owner): void
+    {
+        if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_GLOBAL_CYCLE_OWNER_REQUIRED');
+    }
+
+    public function configure(int $owner,bool $enabled,string $rightsReference=''): void
+    {
+        $this->owner($owner);
+        $rightsReference=trim($rightsReference);
+        if ($enabled && ($rightsReference==='' || strlen($rightsReference)>400)) throw new \InvalidArgumentException('II_GLOBAL_CYCLE_RIGHTS_REQUIRED');
+        Cache::lock('ii-global-cycle-'.$owner,180)->block(2,function()use($owner,$enabled,$rightsReference){
+            $this->owner($owner);
+            DB::table('ii_global_archive_policies')->updateOrInsert(['user_id'=>$owner],[
+                'enabled'=>$enabled,'rights_reference'=>$enabled?$rightsReference:'',
+                'source_commit'=>PinnedGlobalHistorySource::manifest()['source_commit'],'updated_at'=>now('UTC')]);
+        });
+    }
+
+    public function run(int $owner): array
+    {
+        $this->owner($owner);
+        return Cache::lock('ii-global-cycle-'.$owner,180)->block(2,function()use($owner){
+            $this->owner($owner);
+            $policy=DB::table('ii_global_archive_policies')->where('user_id',$owner)->first();
+            $manifest=PinnedGlobalHistorySource::manifest();
+            if (!$policy || !$policy->enabled || !$policy->rights_reference || $policy->source_commit!==$manifest['source_commit']) {
+                return ['status'=>'DISABLED','requests'=>0];
+            }
+            $requests=0;$verified=0;$failed=0;$skipped=0;
+            foreach($manifest['series'] as $item) {
+                $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$item['id']];
+                $previous=DB::table('ii_global_archive_receipts')->where($key)->first();
+                // Immutable archive: never redownload a verified blob automatically.
+                if ($previous && $previous->status==='VERIFIED' && $previous->source_blob===$item['blob']) { $skipped++; continue; }
+                if ($previous && $previous->next_attempt_at && now('UTC')->lt(\Illuminate\Support\Carbon::parse($previous->next_attempt_at,'UTC'))) { $skipped++; continue; }
+                $this->owner($owner);
+                $attempts=($previous->attempts??0)+1;
+                // Record intent before network access; interrupted runs obey the same retry window.
+                $next=now('UTC')->addMinutes(min(1440,15*(2**min(7,$attempts-1))));
+                DB::table('ii_global_archive_receipts')->updateOrInsert($key,[
+                    'status'=>'PENDING','attempts'=>$attempts,'next_attempt_at'=>$next,'updated_at'=>now('UTC')]);
+                $requests++;
+                try {
+                    $h=app(PinnedGlobalHistorySource::class)->acquire($item['id']);
+                    DB::table('ii_global_archive_receipts')->where($key)->update([
+                        'status'=>'VERIFIED','source_blob'=>$h['source_blob'],'source_sha256'=>$h['source_sha256'],
+                        'observations'=>$h['source_rows'],'last_date'=>$h['insight']['last_date'],
+                        'next_attempt_at'=>null,'updated_at'=>now('UTC')]);
+                    $verified++;
+                } catch (\Throwable) {
+                    DB::table('ii_global_archive_receipts')->where($key)->update(['status'=>'RETRY','updated_at'=>now('UTC')]);
+                    $failed++;
+                }
+            }
+            return ['status'=>$failed?'PARTIAL':'COMPLETE','requests'=>$requests,'verified'=>$verified,'failed'=>$failed,'skipped'=>$skipped,
+                'prices_stored'=>false,'trading_authorized'=>false];
+        });
+    }
+}
