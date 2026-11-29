@@ -55,6 +55,49 @@ final class GlobalResearchWarehouseTest extends TestCase
         $s->watchlist(User::factory()->create()->id);
     }
 
+    public function test_taiwan_watchlist_and_screener(): void
+    {
+        $u=$this->owner(); $s=app(GlobalResearchWarehouse::class);
+        $s->storeTwse($u->id,$this->raw());
+        $s->watch($u->id,'2330@XTAI',true);
+        self::assertSame(['2330@XTAI'],$s->watchlist($u->id));
+        $r=$s->taiwanScreen($u->id,'2330','change_desc');
+        self::assertSame(1,$r['coverage']);
+        self::assertSame(1,$r['matched']);
+        self::assertSame(1.0,$r['rows'][0]['intraday_pct']);
+        $this->actingAs($u)->get('/ii/global-market?twq=2330')->assertOk()->assertSee('2330@XTAI')->assertSee('TSMC');
+    }
+
+    public function test_scheduler_is_opt_in_and_deduplicates_daily_requests(): void
+    {
+        $u=$this->owner(); $s=app(\App\Services\TwseAcquisitionCycle::class);
+        \Illuminate\Support\Facades\Http::fake([TwseDailySource::URL=>fn()=>\Illuminate\Support\Facades\Http::response($this->raw(),200)]);
+        self::assertSame('DISABLED',$s->run($u->id)['status']);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $s->configure($u->id,true);
+        self::assertTrue($s->run($u->id)['stored']);
+        self::assertSame('ALREADY_CHECKED',$s->run($u->id)['status']);
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+    }
+
+    public function test_five_real_archives_are_stored_and_revalidated(): void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if (!$root) $this->markTestSkipped('Dedicated actual source acceptance only.');
+        $u=$this->owner();$s=app(GlobalResearchWarehouse::class);$total=0;
+        foreach (\App\Services\PinnedGlobalHistorySource::manifest()['series'] as $i=>$item) {
+            $raw=file_get_contents($root.'/history-'.$i.'.csv');
+            $r=$s->storePinned($u->id,$item['id'],$raw,'CI isolated test evidence, no production license grant');
+            self::assertTrue($r['stored']);
+            self::assertSame($item['count'],$r['observations']);
+            self::assertSame('UNCHANGED',$s->storePinned($u->id,$item['id'],$raw,'CI isolated test evidence')['status']);
+            $total+=$r['observations'];
+        }
+        self::assertCount(5,$s->stored($u->id));
+        self::assertSame(13419,$total);
+        self::assertSame(5,DB::table('ii_global_price_archives')->count());
+    }
+
     public function test_future_and_duplicate_rows_rejected(): void
     {
         $s=app(TwseDailySource::class);
