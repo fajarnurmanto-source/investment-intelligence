@@ -33,12 +33,19 @@ class ZeroCostAcquisitionPolicy
                 return;
             }
         }
+        if ($host === 'raw.githubusercontent.com' && $query === '') {
+            $manifest=PinnedGlobalHistorySource::manifest();
+            foreach ($manifest['series'] as $item) {
+                if ((string)$uri===PinnedGlobalHistorySource::url($manifest,$item)) return;
+            }
+        }
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 
     public function status(): array
     {
         return [
+            'global_pinned' => 'PUBLIC_PINNED_NO_SUBSCRIPTION',
             'idx_pinned' => 'PUBLIC_PINNED_NO_SUBSCRIPTION',
             'fred' => 'PUBLIC_OFFICIAL_NO_SUBSCRIPTION',
             'sec_companyfacts' => 'PUBLIC_OFFICIAL_NO_SUBSCRIPTION',
