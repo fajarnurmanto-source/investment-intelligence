@@ -90,3 +90,34 @@ Artisan::command('ii:idx-history-inventory {--directory=}', function () {
         return 1;
     }
 })->purpose('Inventory local IDX workbook candidates without storing or granting rights');
+
+Artisan::command('ii:global-archive-cycle {action : enable|disable|run|scheduled|status} {--user=} {--rights=}', function () {
+    try {
+        $action=$this->argument('action');
+        $service=app(\App\Services\GlobalArchiveCycle::class);
+        if ($action==='scheduled') {
+            foreach (\Illuminate\Support\Facades\DB::table('ii_global_archive_policies')->where('enabled',true)->pluck('user_id') as $owner) {
+                if (app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner)) {
+                    $this->line(json_encode($service->run((int)$owner),JSON_THROW_ON_ERROR));
+                }
+            }
+            return 0;
+        }
+        $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$owner || !app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_GLOBAL_CYCLE_OWNER_REQUIRED');
+        if (in_array($action,['enable','disable'],true)) {
+            $service->configure($owner,$action==='enable',(string)$this->option('rights'));
+            $this->info('II_GLOBAL_ARCHIVE_POLICY_UPDATED');
+        } elseif ($action==='run') {
+            $this->line(json_encode($service->run($owner),JSON_THROW_ON_ERROR));
+        } elseif ($action==='status') {
+            $this->line(json_encode(\Illuminate\Support\Facades\DB::table('ii_global_archive_receipts')->where('user_id',$owner)->get(),JSON_THROW_ON_ERROR));
+        } else throw new \InvalidArgumentException('II_GLOBAL_CYCLE_ACTION');
+        return 0;
+    } catch (\Throwable) {
+        $this->error('II_GLOBAL_ARCHIVE_CYCLE_FAILED');
+        return 1;
+    }
+})->purpose('Manage authorized immutable archive verification; no price storage or trading');
+
+Schedule::command('ii:global-archive-cycle scheduled')->everyFifteenMinutes()->withoutOverlapping();
