@@ -64,14 +64,16 @@
 @endif
 <section class="panel"><h2>Watchlist</h2>
 <p>{{ count($watchlist) }} instrumen pilihan dari katalog Anda.</p>
-@forelse($watchlist as $id)<div class="gm-bourse"><a href="{{ route('ii.global-market.index',['instrument'=>$id]) }}">{{ $id }}</a><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<input type="hidden" name="identity" value="{{ $id }}"><button class="button" name="action" value="unwatch">Hapus</button></form></div>@empty<p>Belum ada instrumen pilihan.</p>@endforelse
+@forelse($watchlist as $id)<div class="gm-bourse">@if(str_ends_with($id,'@XTAI'))<a href="{{ route('ii.global-market.index',['twq'=>$id]) }}#gm-taiwan">{{ $id }}</a>@else<a href="{{ route('ii.global-market.index',['instrument'=>$id]) }}">{{ $id }}</a>@endif<form method="post" action="{{ route('ii.global-market.research') }}">@csrf<input type="hidden" name="identity" value="{{ $id }}"><button class="button" name="action" value="unwatch">Hapus</button></form></div>@empty<p>Belum ada instrumen pilihan.</p>@endforelse
 </section>
-<section class="panel"><h2>Taiwan Stock Exchange</h2><p>Data penutupan harian resmi, bukan harga realtime. Terpisah dari katalog tujuh bursa.</p>
+<section class="panel" id="gm-taiwan"><h2>Taiwan Stock Exchange</h2><p>Data penutupan harian resmi, bukan harga realtime. Terpisah dari katalog tujuh bursa.</p>
 <form method="post" action="{{ route('ii.global-market.research') }}">@csrf<button class="button" name="action" value="twse">Ambil dan simpan data harian</button></form>
 @if($taiwan['date'])
-<p role="status">{{ count($taiwan['rows']) }} instrumen · {{ $taiwan['date'] }} · usia {{ $taiwan['age_days'] }} hari. {{ $taiwan['age_days']>7?'Data lama':'Data penutupan terakhir yang diperoleh' }}.</p>
-<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Penutupan (TWD)</th><th>Volume</th></tr></thead><tbody>@foreach(array_slice($taiwan['rows'],0,30) as $row)<tr><td>{{ $row['identity'] }} · {{ $row['name'] }}</td><td>{{ $row['close'] }}</td><td>{{ number_format($row['volume'],0,',','.') }}</td></tr>@endforeach</tbody></table></div>
-<p class="note">Menampilkan 30 instrumen pertama. Sumber: TWSE / Taiwan FSC, <a href="https://data.gov.tw/en/datasets/11549">dataset 11549</a>, <a href="https://data.gov.tw/license">Open Government Data License v1.0</a>.</p>
+<p role="status">{{ $taiwan['coverage'] }} instrumen · {{ $taiwan['date'] }} · usia {{ $taiwan['age_days'] }} hari. {{ $taiwan['age_days']>7?'Data lama':'Data penutupan terakhir yang diperoleh' }}.</p>
+<form method="get" action="{{ route('ii.global-market.index') }}#gm-taiwan"><label for="twq">Cari instrumen Taiwan</label><input id="twq" name="twq" maxlength="128" value="{{ is_string(request('twq'))?request('twq'):'' }}"><label for="tws">Urutkan</label><select id="tws" name="tws">@foreach(['identity'=>'Kode','volume_desc'=>'Volume terbesar','change_desc'=>'Perubahan intraday terbesar'] as $k=>$label)<option value="{{ $k }}" @selected(request('tws','identity')===$k)>{{ $label }}</option>@endforeach</select><button class="button">Saring</button></form>
+<p>{{ $taiwan['matched'] }} hasil cocok, maksimal 100 ditampilkan.</p>
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Penutupan (TWD)</th><th>Volume</th><th>Intraday</th><th>Watchlist</th></tr></thead><tbody>@foreach($taiwan['rows'] as $row)<tr><td>{{ $row['identity'] }} · {{ $row['name'] }}</td><td>{{ $row['close'] }}</td><td>{{ number_format($row['volume'],0,',','.') }}</td><td>{{ $row['intraday_pct'] }}%</td><td><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<input type="hidden" name="identity" value="{{ $row['identity'] }}"><button class="button" name="action" value="{{ in_array($row['identity'],$watchlist,true)?'unwatch':'watch' }}">{{ in_array($row['identity'],$watchlist,true)?'Hapus':'Simpan' }}</button></form></td></tr>@endforeach</tbody></table></div>
+<p class="note">Perubahan intraday dihitung dari pembukaan ke penutupan, bukan perubahan terhadap penutupan sebelumnya. Sumber: TWSE / Taiwan FSC, <a href="https://data.gov.tw/en/datasets/11549">dataset 11549</a>, <a href="https://data.gov.tw/license">Open Government Data License v1.0</a>.</p>
 @else<p>Belum ada snapshot tersimpan.</p>@endif
 </section>
 <section class="panel"><h2>Arsip harga tersimpan</h2>
