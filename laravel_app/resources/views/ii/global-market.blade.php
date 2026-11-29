@@ -57,6 +57,21 @@
 @endif
 </section>
 @endif
+<section class="panel"><h2>Ambil arsip harga</h2><p>Ambil arsip historis yang telah ditetapkan, tanpa API berbayar atau penyimpanan permanen.</p>
+<form method="post" action="{{ route('ii.global-market.acquire') }}">@csrf
+<label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? null)===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Ambil dan analisis</button></form>
+</section>
+<section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang.</p>
+<form method="post" action="{{ route('ii.global-market.screen') }}">@csrf
+<label for="gm-filter">Kriteria</label><select id="gm-filter" name="filter"><option value="all">Semua seri</option><option value="above_sma20">Penutupan di atas SMA20</option><option value="below_sma20">Penutupan di bawah SMA20</option></select>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah kelima arsip.</label><button class="button" type="submit">Saring arsip</button></form>
+@if($screen)
+<p role="status">{{ $screen['available'] }} dari {{ count($series) }} seri berhasil diperiksa. {{ count($screen['rows']) }} memenuhi kriteria.</p>
+@if($screen['unavailable'])<p>Arsip tidak tersedia: {{ implode(', ',$screen['unavailable']) }}</p>@endif
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Data terakhir</th><th>Penutupan</th><th>SMA20</th><th>RSI14</th><th>Volatilitas</th></tr></thead><tbody>@foreach($screen['rows'] as $row)<tr><td>{{ $row['identity'] }}<br><small>{{ $row['basis']==='split_and_dividend_adjusted'?'Disesuaikan':'Rekonstruksi' }}</small></td><td>{{ $row['date'] }} · {{ $row['state']==='STALE'?'Historis lama':'Historis' }}</td><td>{{ $row['currency'] }} {{ number_format($row['price'],2,',','.') }}</td><td>{{ number_format($row['sma20'],2,',','.') }}</td><td>{{ $row['rsi14'] }}</td><td>{{ $row['volatility'] }}%</td></tr>@endforeach</tbody></table></div>
+@endif
+</section>
 <section class="panel"><h2>Periksa riwayat harga</h2>
 <p>Gunakan file CSV asli dari seri arsip yang didukung. Hasil pemeriksaan tidak disimpan ke database katalog.</p>
 <form method="post" action="{{ route('ii.global-market.history') }}" enctype="multipart/form-data">
