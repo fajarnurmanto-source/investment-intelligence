@@ -65,11 +65,19 @@
 <section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang.</p>
 <form method="post" action="{{ route('ii.global-market.screen') }}">@csrf
 <label for="gm-filter">Kriteria</label><select id="gm-filter" name="filter"><option value="all">Semua seri</option><option value="above_sma20">Penutupan di atas SMA20</option><option value="below_sma20">Penutupan di bawah SMA20</option></select>
+<div class="gm-tiles">
+<div><label for="gm-mic">Bursa</label><select id="gm-mic" name="mic"><option value="">Semua bursa arsip</option>@foreach(['XNAS','XHKG','XTKS','XSHG','XETR'] as $mic)<option value="{{ $mic }}" @selected(($screen['criteria']['mic']??null)===$mic)>{{ $mic }}</option>@endforeach</select></div>
+<div><label for="gm-min-rsi">RSI minimum</label><input id="gm-min-rsi" name="min_rsi" type="number" min="0" max="100" step=".01" value="{{ $screen['criteria']['min_rsi']??'' }}"></div>
+<div><label for="gm-max-rsi">RSI maksimum</label><input id="gm-max-rsi" name="max_rsi" type="number" min="0" max="100" step=".01" value="{{ $screen['criteria']['max_rsi']??'' }}"></div>
+<div><label for="gm-max-vol">Volatilitas maksimum (%)</label><input id="gm-max-vol" name="max_volatility" type="number" min="0" max="100" step=".01" value="{{ $screen['criteria']['max_volatility']??'' }}"></div>
+<div><label for="gm-freshness">Keterkinian</label><select id="gm-freshness" name="freshness">@foreach(['all'=>'Semua','stale'=>'Historis lama','fresh'=>'Tidak kedaluwarsa'] as $key=>$label)<option value="{{ $key }}" @selected(($screen['criteria']['freshness']??'all')===$key)>{{ $label }}</option>@endforeach</select></div>
+<div><label for="gm-sort">Urutkan</label><select id="gm-sort" name="sort">@foreach(['identity'=>'Kode instrumen','rsi_desc'=>'RSI tertinggi','volatility_asc'=>'Volatilitas terendah','gap_desc'=>'Jarak relatif SMA20'] as $key=>$label)<option value="{{ $key }}" @selected(($screen['criteria']['sort']??'identity')===$key)>{{ $label }}</option>@endforeach</select></div>
+</div>
 <label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah kelima arsip.</label><button class="button" type="submit">Saring arsip</button></form>
 @if($screen)
 <p role="status">{{ $screen['available'] }} dari {{ count($series) }} seri berhasil diperiksa. {{ count($screen['rows']) }} memenuhi kriteria.</p>
 @if($screen['unavailable'])<p>Arsip tidak tersedia: {{ implode(', ',$screen['unavailable']) }}</p>@endif
-<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Data terakhir</th><th>Penutupan</th><th>SMA20</th><th>RSI14</th><th>Volatilitas</th></tr></thead><tbody>@foreach($screen['rows'] as $row)<tr><td>{{ $row['identity'] }}<br><small>{{ $row['basis']==='split_and_dividend_adjusted'?'Disesuaikan':'Rekonstruksi' }}</small></td><td>{{ $row['date'] }} · {{ $row['state']==='STALE'?'Historis lama':'Historis' }}</td><td>{{ $row['currency'] }} {{ number_format($row['price'],2,',','.') }}</td><td>{{ number_format($row['sma20'],2,',','.') }}</td><td>{{ $row['rsi14'] }}</td><td>{{ $row['volatility'] }}%</td></tr>@endforeach</tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Data terakhir</th><th>Penutupan</th><th>SMA20</th><th>RSI14</th><th>Volatilitas</th><th>Jarak SMA20</th></tr></thead><tbody>@foreach($screen['rows'] as $row)<tr><td><a href="{{ route('ii.global-market.index',['instrument'=>$row['identity']]) }}">{{ $row['identity'] }}</a><br><small>{{ $row['basis']==='split_and_dividend_adjusted'?'Disesuaikan':'Rekonstruksi' }}</small></td><td>{{ $row['date'] }} · {{ $row['state']==='STALE'?'Historis lama':'Historis' }}</td><td>{{ $row['currency'] }} {{ number_format($row['price'],2,',','.') }}</td><td>{{ number_format($row['sma20'],2,',','.') }}</td><td>{{ $row['rsi14'] }}</td><td>{{ $row['volatility'] }}%</td><td>{{ $row['gap_pct'] }}%</td></tr>@endforeach</tbody></table></div>
 @endif
 </section>
 <section class="panel"><h2>Periksa riwayat harga</h2>
