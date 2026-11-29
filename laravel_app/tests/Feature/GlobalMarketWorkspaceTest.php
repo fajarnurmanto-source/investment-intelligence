@@ -74,9 +74,11 @@ final class GlobalMarketWorkspaceTest extends TestCase
             $total=0;
             foreach ($manifest['series'] as $i=>$item) {
                 self::assertFileExists($root.'/history-'.$i.'.csv');
-                $this->post('/ii/global-market/history',[
+                $response=$this->post('/ii/global-market/history',[
                     'identity'=>$item['id'],'history'=>new UploadedFile($root.'/history-'.$i.'.csv','prices.csv','text/csv',UPLOAD_ERR_OK,true),'rights'=>'1',
-                ])->assertOk()->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
+                ]);
+                self::assertSame(200,$response->getStatusCode(),$item['id'].' '.($response->original instanceof \Illuminate\View\View ? ($response->original->getData()['notice'] ?? '') : ''));
+                $response->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
                     ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
                 $total+=$item['count'];
             }
