@@ -14,9 +14,8 @@ final class GlobalCatalogWarehouse
         }
     }
 
-    public function ingest(int $owner, string $directory, bool $commit=false): array
+    private function readCatalog(string $directory): array
     {
-        $this->owner($owner);
         $sources=[];$rows=[];
         foreach (GlobalSecurityMaster::EXCHANGES as $exchange=>$spec) {
             $path=rtrim($directory,'/\\').DIRECTORY_SEPARATOR.$exchange.'.csv';
@@ -32,6 +31,22 @@ final class GlobalCatalogWarehouse
             $sources[]=$review;
         }
         ksort($rows);
+        return ['sources'=>$sources,'rows'=>array_values($rows)];
+    }
+
+    public function previewSearch(int $owner, string $directory, string $query): array
+    {
+        $this->owner($owner);
+        $data=$this->readCatalog($directory);
+        return ['status'=>'PREVIEW_ONLY','matches'=>$this->matchingRows($data['rows'],$query),
+            'rows'=>count($data['rows']),'stored'=>false,'admitted'=>false,'trading_authorized'=>false];
+    }
+
+    public function ingest(int $owner, string $directory, bool $commit=false): array
+    {
+        $this->owner($owner);
+        $data=$this->readCatalog($directory);
+        $rows=$data['rows']; $sources=$data['sources'];
         $payload=json_encode(['sources'=>$sources,'rows'=>array_values($rows)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
         $sha=hash('sha256',$payload);
         $result=['status'=>'PREVIEW','rows'=>count($rows),'sha256'=>$sha,'source_commit'=>GlobalSecurityMaster::COMMIT,
@@ -74,12 +89,19 @@ final class GlobalCatalogWarehouse
         if (!hash_equals($snapshot->payload_sha256,hash('sha256',$snapshot->payload))) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
         $data=json_decode($snapshot->payload,true,32,JSON_THROW_ON_ERROR);
         if (count($data['rows'])!==(int)$snapshot->row_count) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        return ['status'=>'RESEARCH_ONLY','matches'=>$this->matchingRows($data['rows'],$query),'source_commit'=>$snapshot->source_commit,
+            'admitted'=>false,'trading_authorized'=>false];
+    }
+
+    private function matchingRows(array $rows,string $query): array
+    {
+        $query=trim($query);
+        if ($query===''||strlen($query)>128||!preg_match('//u',$query)) throw new \InvalidArgumentException('II_GLOBAL_CATALOG_QUERY_INVALID');
         $matches=[];
-        foreach($data['rows'] as $row) {
+        foreach($rows as $row) {
             if (mb_stripos($row['identity'],$query)!==false||mb_stripos($row['name'],$query)!==false) $matches[]=$row;
             if(count($matches)>=100) break;
         }
-        return ['status'=>'RESEARCH_ONLY','matches'=>$matches,'source_commit'=>$snapshot->source_commit,
-            'admitted'=>false,'trading_authorized'=>false];
+        return $matches;
     }
 }
