@@ -92,7 +92,7 @@ final class GlobalMarketWorkspaceController extends Controller
         $owner=$this->authorizeLocal($request);
         $input=$request->validate(['identity'=>['required','string','max:64'],'rights'=>['accepted']]);
         try {
-            $history=$source->acquire($input['identity']);
+            $history=$source->acquire($input['identity'],$owner);
             return $this->page('', $warehouse->summary($owner), null, null, 200, $history, $warehouse->instrument($owner,$input['identity']));
         } catch (\InvalidArgumentException) {
             return $this->page('', null, null, 'Arsip tidak sesuai dengan sumber yang didukung.',422);
@@ -109,7 +109,7 @@ final class GlobalMarketWorkspaceController extends Controller
         // Reject contradictory criteria before making any external request.
         $refiner->refine(['rows'=>[]],$input);
         try {
-            $screen=$refiner->refine($source->screen($input['filter']),$input);
+            $screen=$refiner->refine($source->screen($input['filter'],$owner),$input);
             return $this->page('', $warehouse->summary($owner), null, null, 200, null, null, $screen);
         } catch (\Throwable) {
             return $this->page('', null, null, 'Penyaringan arsip belum dapat dilakukan.',503);
@@ -155,6 +155,10 @@ final class GlobalMarketWorkspaceController extends Controller
         try {
             $watchlist=$research->watchlist($owner);
             $archives=$research->stored($owner);
+            foreach(app(\App\Services\GlobalStoredHistoryReader::class)->inventory($owner) as $entry) {
+                $archives=array_values(array_filter($archives,fn($old)=>$old['identity']!==$entry['identity'] || $old['source_sha256']!==$entry['source_sha256']));
+                $archives[]=$entry;
+            }
             $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
             $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
         } catch (\Throwable) { $researchUnavailable=true; }
