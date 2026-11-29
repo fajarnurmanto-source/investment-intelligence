@@ -58,6 +58,16 @@ final class GlobalMarketWorkspaceTest extends TestCase
         self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
     }
 
+    public function test_shared_write_throttle_remains_enforced(): void
+    {
+        $this->actingAs($this->owner());
+        for ($i=0; $i<6; $i++) {
+            $this->post('/ii/global-market/history', ['identity'=>'AAPL@XNAS'])
+                ->assertSessionHasErrors('history');
+        }
+        $this->post('/ii/global-market/preview',['q'=>'Tencent','rights'=>'1'])->assertStatus(429);
+    }
+
     public function test_actual_local_catalog_and_history_upload_when_fixtures_supplied(): void
     {
         $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
@@ -72,6 +82,9 @@ final class GlobalMarketWorkspaceTest extends TestCase
                 ->assertViewHas('search',fn($s)=>$s['rows']===15540 && count($s['matches'])===1 && !$s['stored']);
             $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
             $total=0;
+            // The two catalog POSTs share the authenticated six-per-minute throttle.
+            // Advance the clock as a real researcher would wait between requests.
+            $this->travel(61)->seconds();
             foreach ($manifest['series'] as $i=>$item) {
                 $path=$root.'/history-'.$i.'.csv';
                 self::assertFileExists($path);
@@ -90,6 +103,7 @@ final class GlobalMarketWorkspaceTest extends TestCase
             self::assertSame(13419,$total);
             self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
         } finally {
+            $this->travelBack();
             putenv($previous===false?'II_RUNTIME_ROOT':'II_RUNTIME_ROOT='.$previous);
         }
     }
