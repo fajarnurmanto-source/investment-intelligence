@@ -19,6 +19,11 @@ final class PinnedGlobalHistorySource
 
     public function acquire(string $identity): array
     {
+        return app(GlobalEquityHistoryReview::class)->review($identity,$this->fetchRaw($identity),true);
+    }
+
+    public function fetchRaw(string $identity): string
+    {
         $manifest=self::manifest();
         foreach ($manifest['series'] as $item) {
             if ($item['id']!==$identity) continue;
@@ -29,6 +34,7 @@ final class PinnedGlobalHistorySource
             ))->get($url);
             $stream=$response->toPsrResponse()->getBody();
             try {
+                if ($response->status()===402) throw new \RuntimeException('II_PAYMENT_REQUIRED');
                 if ($response->status()!==200) throw new \RuntimeException('II_GLOBAL_ARCHIVE_UNAVAILABLE');
                 $raw='';
                 while (!$stream->eof()) {
@@ -37,7 +43,7 @@ final class PinnedGlobalHistorySource
                     $raw.=$chunk;
                     if (strlen($raw)>2097152) throw new \RuntimeException('II_GLOBAL_ARCHIVE_SIZE');
                 }
-                return app(GlobalEquityHistoryReview::class)->review($identity,$raw,true);
+                return $raw;
             } finally { $stream->close(); }
         }
         throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
