@@ -35,6 +35,25 @@ final class GlobalMarketWorkspaceController extends Controller
         }
     }
 
+    public function preview(Request $request, GlobalCatalogWarehouse $warehouse)
+    {
+        $owner = $this->authorizeLocal($request);
+        $validated = $request->validate(['q'=>['required','string','max:128'],'rights'=>['accepted']]);
+        $runtime = getenv('II_RUNTIME_ROOT');
+        if (!is_string($runtime) || $runtime === '') {
+            return $this->page('', $warehouse->summary($owner), null, 'Folder sumber lokal belum tersedia.', 422);
+        }
+        $directory = rtrim($runtime, '/\\').DIRECTORY_SEPARATOR.'catalog-source'.DIRECTORY_SEPARATOR.GlobalSecurityMaster::COMMIT;
+        try {
+            $search = $warehouse->previewSearch($owner, $directory, $validated['q']);
+            return $this->page($validated['q'], $warehouse->summary($owner), $search);
+        } catch (\InvalidArgumentException) {
+            return $this->page('', null, null, 'Arsip katalog lokal belum lengkap atau gagal pemeriksaan integritas.', 422);
+        } catch (\Throwable) {
+            return $this->page('', null, null, 'Katalog lokal belum dapat diperiksa.', 503);
+        }
+    }
+
     public function history(Request $request, GlobalEquityHistoryReview $review, GlobalCatalogWarehouse $warehouse)
     {
         $owner = $this->authorizeLocal($request);
