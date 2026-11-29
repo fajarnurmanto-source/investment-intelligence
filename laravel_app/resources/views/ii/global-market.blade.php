@@ -90,7 +90,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 </div>
 <label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah kelima arsip.</label><button class="button" type="submit">Saring arsip</button></form>
 @if($screen)
-<p role="status">{{ $screen['available'] }} dari {{ count($series) }} seri berhasil diperiksa. {{ count($screen['rows']) }} memenuhi kriteria.</p>
+<p role="status">{{ $screen['available'] }} dari {{ count($series) }} seri berhasil diperiksa. {{ $screen['local_count'] ?? 0 }} dari penyimpanan lokal. {{ count($screen['rows']) }} memenuhi kriteria.</p>
 @if($screen['unavailable'])<p>Arsip tidak tersedia: {{ implode(', ',$screen['unavailable']) }}</p>@endif
 <div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Data terakhir</th><th>Penutupan</th><th>SMA20</th><th>RSI14</th><th>Volatilitas</th><th>Jarak SMA20</th></tr></thead><tbody>@foreach($screen['rows'] as $row)<tr><td><a href="{{ route('ii.global-market.index',['instrument'=>$row['identity']]) }}">{{ $row['identity'] }}</a><br><small>{{ $row['basis']==='split_and_dividend_adjusted'?'Disesuaikan':'Rekonstruksi' }}</small></td><td>{{ $row['date'] }} · {{ $row['state']==='STALE'?'Historis lama':'Historis' }}</td><td>{{ $row['currency'] }} {{ number_format($row['price'],2,',','.') }}</td><td>{{ number_format($row['sma20'],2,',','.') }}</td><td>{{ $row['rsi14'] }}</td><td>{{ $row['volatility'] }}%</td><td>{{ $row['gap_pct'] }}%</td></tr>@endforeach</tbody></table></div>
 @endif
@@ -105,7 +105,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 @elseif($tab==='history')
 @if($history)
 <section class="panel" id="gm-result" aria-label="Hasil analisis">
-<div class="gm-status" role="status">Arsip berhasil diperiksa. Data historis, bukan harga saat ini.</div>
+<div class="gm-status" role="status">Arsip berhasil diperiksa. {{ $history['stored'] ? 'Dari penyimpanan lokal.' : 'Dari sumber penelitian.' }} Data historis, bukan harga saat ini.</div>
 <h3>{{ $history['identity'] }} · {{ $history['currency'] }}</h3>
 <div class="gm-tiles">
 <div class="gm-tile"><span class="caption">Observasi</span><strong>{{ number_format($history['source_rows'],0,',','.') }}</strong></div>
@@ -121,7 +121,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 <section class="panel"><h2>Analisis harga historis</h2><p>Pilih satu dari lima seri penelitian. Data berakhir pada Agustus 2025.</p>
 <form method="post" action="{{ route('ii.global-market.acquire') }}">@csrf
 <label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? request('history_identity'))===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>
-<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Ambil dan analisis</button></form>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Buka dan analisis</button></form>
 </section>
 
 @elseif($tab==='data')

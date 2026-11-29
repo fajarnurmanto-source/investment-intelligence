@@ -152,4 +152,30 @@ final class GlobalMarketWorkspaceTest extends TestCase
             self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
         } finally { $this->travelBack(); }
     }
+    public function test_permanent_history_and_screen_need_no_network(): void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if (!$root) $this->markTestSkipped('Dedicated actual-source acceptance only.');
+        $owner=$this->owner();
+        $manifest=\App\Services\PinnedGlobalHistorySource::manifest();
+        $responses=[];
+        foreach($manifest['series'] as $i=>$item) {
+            $bytes=file_get_contents($root.'/history-'.$i.'.csv');
+            $responses[\App\Services\PinnedGlobalHistorySource::url($manifest,$item)]=fn()=>\Illuminate\Support\Facades\Http::response($bytes,200);
+        }
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake($responses);
+        $cycle=app(\App\Services\GlobalArchiveCycle::class);
+        $cycle->configure($owner->id,true,'CI actual-source authorization');
+        self::assertSame(13419,$cycle->run($owner->id)['observations_stored']);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+        $this->actingAs($owner)->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])
+            ->assertOk()->assertViewHas('history',fn($h)=>$h['stored'] && $h['source_rows']===2718);
+        $this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1'])
+            ->assertOk()->assertViewHas('screen',fn($s)=>$s['available']===5 && $s['stored'] && $s['local_count']===5);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+        DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);
+        $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertStatus(503);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+    }
 }

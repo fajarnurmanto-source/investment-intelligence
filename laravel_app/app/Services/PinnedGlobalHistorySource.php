@@ -17,8 +17,15 @@ final class PinnedGlobalHistorySource
         return 'https://raw.githubusercontent.com/'.$manifest['source_repository'].'/'.$manifest['source_commit'].'/data/'.$item['path'].'/prices_daily.csv';
     }
 
-    public function acquire(string $identity): array
+    public function acquire(string $identity, ?int $owner = null): array
     {
+        if ($owner !== null) {
+            $local=app(GlobalStoredHistoryReader::class)->read($owner,$identity);
+            if ($local !== null) return $local;
+            if (\Illuminate\Support\Facades\DB::table('ii_global_archive_receipts')->where('user_id',$owner)->where('source_commit',self::manifest()['source_commit'])->where('status','BLOCKED_COST')->exists()) {
+                throw new \RuntimeException('II_PAYMENT_REQUIRED');
+            }
+        }
         return app(GlobalEquityHistoryReview::class)->review($identity,$this->fetchRaw($identity),true);
     }
 
@@ -49,14 +56,15 @@ final class PinnedGlobalHistorySource
         throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
     }
 
-    public function screen(string $filter): array
+    public function screen(string $filter, ?int $owner = null): array
     {
         if (!in_array($filter,['all','above_sma20','below_sma20'],true)) throw new \InvalidArgumentException('II_GLOBAL_SCREEN_FILTER');
-        $rows=[];$unavailable=[];
+        $rows=[];$unavailable=[];$localCount=0;
         foreach (self::manifest()['series'] as $item) {
             try {
-                $h=$this->acquire($item['id']);
+                $h=$this->acquire($item['id'],$owner);
                 $i=$h['insight'];
+                $localCount+=(int)($h['stored']??false);
                 $rows[]=['identity'=>$h['identity'],'currency'=>$h['currency'],'date'=>$i['last_date'],
                     'price'=>$i['price'],'sma20'=>$i['sma20'],'rsi14'=>$i['rsi14'],
                     'volatility'=>$h['volatility20_pct'],'state'=>$i['state'],'basis'=>$h['source_price_basis'],
@@ -70,6 +78,6 @@ final class PinnedGlobalHistorySource
             default=>true,
         }));
         return ['rows'=>$rows,'available'=>$available,'unavailable'=>$unavailable,'filter'=>$filter,
-            'stored'=>false,'admitted'=>false,'trading_authorized'=>false];
+            'stored'=>$available>0 && $localCount===$available,'local_count'=>$localCount,'admitted'=>false,'trading_authorized'=>false];
     }
 }
