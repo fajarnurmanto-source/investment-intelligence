@@ -27,6 +27,7 @@ final class TwseAcquisitionCycle
             $this->owner($owner);
             $p=DB::table('ii_twse_cycle_settings')->where('user_id',$owner)->first();
             if (!$p || !$p->enabled) return ['status'=>'DISABLED','requests'=>0];
+            if ($p->status==='BLOCKED_COST') return ['status'=>'BLOCKED_COST','requests'=>0];
             if ($p->next_attempt_at && now('UTC')->lt(\Illuminate\Support\Carbon::parse($p->next_attempt_at,'UTC'))) return ['status'=>'WAIT','requests'=>0];
             $day=now('Asia/Taipei')->toDateString();
             if ($p->completed_day===$day) return ['status'=>'ALREADY_CHECKED','requests'=>0];
@@ -38,7 +39,15 @@ final class TwseAcquisitionCycle
                 $result=app(GlobalResearchWarehouse::class)->storeTwse($owner,$snapshot['raw']);
                 $scope->update(['status'=>'VERIFIED','attempts'=>0,'next_attempt_at'=>null,'completed_day'=>$day,'last_source_date'=>$result['date'],'updated_at'=>now('UTC')]);
                 return $result+['requests'=>1];
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                if ($e->getMessage()==='II_PAYMENT_REQUIRED') {
+                    $scope->update(['status'=>'BLOCKED_COST','next_attempt_at'=>null,'updated_at'=>now('UTC')]);
+                    return ['status'=>'BLOCKED_COST','requests'=>1];
+                }
+                if ($e->getMessage()==='II_FREE_QUOTA_EXHAUSTED') {
+                    $scope->update(['status'=>'WAIT_QUOTA','next_attempt_at'=>now('UTC')->addDay(),'updated_at'=>now('UTC')]);
+                    return ['status'=>'WAIT_QUOTA','requests'=>1];
+                }
                 $scope->update(['status'=>'RETRY','updated_at'=>now('UTC')]);
                 return ['status'=>'RETRY','requests'=>1];
             }

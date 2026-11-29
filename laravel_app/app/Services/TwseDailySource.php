@@ -10,11 +10,14 @@ final class TwseDailySource
 
     public function acquire(): array
     {
+        app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',self::URL));
         $response=Http::connectTimeout(5)->timeout(20)->withOptions(array_replace(
             SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]
         ))->get(self::URL);
         $stream=$response->toPsrResponse()->getBody();
         try {
+            if ($response->status()===402) throw new \RuntimeException('II_PAYMENT_REQUIRED');
+            if ($response->status()===429) throw new \RuntimeException('II_FREE_QUOTA_EXHAUSTED');
             if ($response->status()!==200) throw new \RuntimeException('II_TWSE_HTTP');
             $raw='';
             while (!$stream->eof()) {

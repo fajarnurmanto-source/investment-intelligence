@@ -26,7 +26,17 @@ final class PinnedGlobalHistorySource
                 throw new \RuntimeException('II_PAYMENT_REQUIRED');
             }
         }
-        return app(GlobalEquityHistoryReview::class)->review($identity,$this->fetchRaw($identity),true);
+        try {
+            return app(GlobalEquityHistoryReview::class)->review($identity,$this->fetchRaw($identity),true);
+        } catch (\RuntimeException $e) {
+            if ($owner!==null && $e->getMessage()==='II_PAYMENT_REQUIRED') {
+                \Illuminate\Support\Facades\DB::table('ii_global_archive_receipts')->updateOrInsert(
+                    ['user_id'=>$owner,'source_commit'=>self::manifest()['source_commit'],'identity'=>$identity],
+                    ['status'=>'BLOCKED_COST','next_attempt_at'=>null,'updated_at'=>now('UTC')]
+                );
+            }
+            throw $e;
+        }
     }
 
     public function fetchRaw(string $identity): string
