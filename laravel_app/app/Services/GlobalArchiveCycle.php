@@ -35,7 +35,7 @@ final class GlobalArchiveCycle
             if (!$policy || !$policy->enabled || !$policy->rights_reference || $policy->source_commit!==$manifest['source_commit']) {
                 return ['status'=>'DISABLED','requests'=>0];
             }
-            $requests=0;$verified=0;$failed=0;$skipped=0;$blocked=0;
+            $requests=0;$verified=0;$failed=0;$skipped=0;$blocked=0;$stored=0;
             // A payment response disables this pinned provider for this owner and source revision.
             if (DB::table('ii_global_archive_receipts')->where('user_id',$owner)->where('source_commit',$manifest['source_commit'])->where('status','BLOCKED_COST')->exists()) {
                 return ['status'=>'BLOCKED_COST','requests'=>0,'prices_stored'=>false,'trading_authorized'=>false];
@@ -44,7 +44,7 @@ final class GlobalArchiveCycle
                 $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$item['id']];
                 $previous=DB::table('ii_global_archive_receipts')->where($key)->first();
                 // Immutable archive: never redownload a verified blob automatically.
-                if ($previous && $previous->status==='VERIFIED' && $previous->source_blob===$item['blob']) { $skipped++; continue; }
+                if ($previous && $previous->status==='STORED' && $previous->source_blob===$item['blob'] && DB::table('ii_global_history_prices')->where($key)->count()===$item['count']) { $skipped++; continue; }
                 if ($previous && $previous->next_attempt_at && now('UTC')->lt(\Illuminate\Support\Carbon::parse($previous->next_attempt_at,'UTC'))) { $skipped++; continue; }
                 $this->owner($owner);
                 $attempts=($previous->attempts??0)+1;
@@ -54,12 +54,25 @@ final class GlobalArchiveCycle
                     'status'=>'PENDING','attempts'=>$attempts,'next_attempt_at'=>$next,'updated_at'=>now('UTC')]);
                 $requests++;
                 try {
-                    $h=app(PinnedGlobalHistorySource::class)->acquire($item['id']);
-                    DB::table('ii_global_archive_receipts')->where($key)->update([
-                        'status'=>'VERIFIED','source_blob'=>$h['source_blob'],'source_sha256'=>$h['source_sha256'],
+                    $raw=app(PinnedGlobalHistorySource::class)->fetchRaw($item['id']);
+                    $h=app(GlobalEquityHistoryReview::class)->review($item['id'],$raw,true);
+                    $rows=GlobalEquityHistoryReview::normalize($raw,$item)['rows'];
+                    DB::transaction(function()use($key,$item,$rows,$h,$policy,$raw){
+                        DB::table('ii_global_history_prices')->where($key)->delete();
+                        foreach(array_chunk($rows,50) as $chunk) {
+                            DB::table('ii_global_history_prices')->insert(array_map(fn($row)=>$key+$row+[
+                                'currency'=>$item['cur'],'price_basis'=>$item['basis'],'source_blob'=>$h['source_blob'],
+                                'source_sha256'=>$h['source_sha256'],'rights_reference'=>$policy->rights_reference,'created_at'=>now('UTC')],$chunk));
+                        }
+                        DB::table('ii_global_history_archives')->updateOrInsert($key,[
+                            'source_blob'=>$h['source_blob'],'source_sha256'=>$h['source_sha256'],
+                            'raw_base64'=>base64_encode($raw),'rights_reference'=>$policy->rights_reference,'updated_at'=>now('UTC')]);
+                        DB::table('ii_global_archive_receipts')->where($key)->update([
+                        'status'=>'STORED','source_blob'=>$h['source_blob'],'source_sha256'=>$h['source_sha256'],
                         'observations'=>$h['source_rows'],'last_date'=>$h['insight']['last_date'],
                         'next_attempt_at'=>null,'updated_at'=>now('UTC')]);
-                    $verified++;
+                    });
+                    $verified++;$stored+=count($rows);
                 } catch (\Throwable $e) {
                     if ($e->getMessage()==='II_PAYMENT_REQUIRED') {
                         DB::table('ii_global_archive_receipts')->where($key)->update(['status'=>'BLOCKED_COST','next_attempt_at'=>null,'updated_at'=>now('UTC')]);
@@ -71,7 +84,7 @@ final class GlobalArchiveCycle
                 }
             }
             return ['status'=>$blocked?'BLOCKED_COST':($failed?'PARTIAL':'COMPLETE'),'requests'=>$requests,'verified'=>$verified,'failed'=>$failed,'skipped'=>$skipped,'blocked'=>$blocked,
-                'prices_stored'=>false,'trading_authorized'=>false];
+                'prices_stored'=>$stored>0,'observations_stored'=>$stored,'trading_authorized'=>false];
         });
     }
 }
