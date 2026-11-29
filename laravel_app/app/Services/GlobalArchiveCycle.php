@@ -35,7 +35,11 @@ final class GlobalArchiveCycle
             if (!$policy || !$policy->enabled || !$policy->rights_reference || $policy->source_commit!==$manifest['source_commit']) {
                 return ['status'=>'DISABLED','requests'=>0];
             }
-            $requests=0;$verified=0;$failed=0;$skipped=0;
+            $requests=0;$verified=0;$failed=0;$skipped=0;$blocked=0;
+            // A payment response disables this pinned provider for this owner and source revision.
+            if (DB::table('ii_global_archive_receipts')->where('user_id',$owner)->where('source_commit',$manifest['source_commit'])->where('status','BLOCKED_COST')->exists()) {
+                return ['status'=>'BLOCKED_COST','requests'=>0,'prices_stored'=>false,'trading_authorized'=>false];
+            }
             foreach($manifest['series'] as $item) {
                 $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$item['id']];
                 $previous=DB::table('ii_global_archive_receipts')->where($key)->first();
@@ -56,12 +60,17 @@ final class GlobalArchiveCycle
                         'observations'=>$h['source_rows'],'last_date'=>$h['insight']['last_date'],
                         'next_attempt_at'=>null,'updated_at'=>now('UTC')]);
                     $verified++;
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    if ($e->getMessage()==='II_PAYMENT_REQUIRED') {
+                        DB::table('ii_global_archive_receipts')->where($key)->update(['status'=>'BLOCKED_COST','next_attempt_at'=>null,'updated_at'=>now('UTC')]);
+                        $blocked++;
+                        break;
+                    }
                     DB::table('ii_global_archive_receipts')->where($key)->update(['status'=>'RETRY','updated_at'=>now('UTC')]);
                     $failed++;
                 }
             }
-            return ['status'=>$failed?'PARTIAL':'COMPLETE','requests'=>$requests,'verified'=>$verified,'failed'=>$failed,'skipped'=>$skipped,
+            return ['status'=>$blocked?'BLOCKED_COST':($failed?'PARTIAL':'COMPLETE'),'requests'=>$requests,'verified'=>$verified,'failed'=>$failed,'skipped'=>$skipped,'blocked'=>$blocked,
                 'prices_stored'=>false,'trading_authorized'=>false];
         });
     }
