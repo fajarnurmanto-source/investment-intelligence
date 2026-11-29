@@ -67,7 +67,11 @@ final class GlobalMarketWorkspaceController extends Controller
             if (!is_string($raw)) throw new \InvalidArgumentException();
             $result = $review->review($validated['identity'], $raw);
             return $this->page('', $warehouse->summary($owner), null, null, 200, $result);
-        } catch (\InvalidArgumentException) {
+        } catch (\InvalidArgumentException $exception) {
+            $reason = $exception->getMessage();
+            if (preg_match('/^II_EQUITY_HISTORY_[A-Z_]+$/D', $reason)) {
+                return $this->page('', null, null, 'File tidak cocok dengan arsip historis yang didukung. ('.$reason.')', 422);
+            }
             return $this->page('', null, null, 'File tidak cocok dengan arsip historis yang didukung.', 422);
         } catch (\Throwable) {
             return $this->page('', null, null, 'Riwayat belum dapat diperiksa.', 503);
