@@ -57,4 +57,33 @@ final class GlobalMarketWorkspaceTest extends TestCase
         $this->post('/ii/global-market/history',['identity'=>'AAPL@XNAS','history'=>UploadedFile::fake()->createWithContent('prices.csv','invalid'),'rights'=>'1'])->assertStatus(422)->assertSee('File tidak cocok');
         self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
     }
+
+    public function test_actual_local_catalog_and_history_upload_when_fixtures_supplied(): void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if (!$root) $this->markTestSkipped('Dedicated actual-source acceptance only.');
+        $previous=getenv('II_RUNTIME_ROOT');
+        putenv('II_RUNTIME_ROOT='.$root);
+        try {
+            $this->actingAs($this->owner());
+            $this->post('/ii/global-market/preview',['q'=>'00700@XHKG'])->assertSessionHasErrors('rights');
+            $this->post('/ii/global-market/preview',['q'=>'00700@XHKG','rights'=>'1'])
+                ->assertOk()->assertSee('00700')->assertSee('tidak disimpan ke database')
+                ->assertViewHas('search',fn($s)=>$s['rows']===15540 && count($s['matches'])===1 && !$s['stored']);
+            $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
+            $total=0;
+            foreach ($manifest['series'] as $i=>$item) {
+                $raw=file_get_contents($root.'/history-'.$i.'.csv');
+                $this->post('/ii/global-market/history',[
+                    'identity'=>$item['id'],'history'=>UploadedFile::fake()->createWithContent('prices.csv',$raw),'rights'=>'1',
+                ])->assertOk()->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
+                    ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
+                $total+=$item['count'];
+            }
+            self::assertSame(13419,$total);
+            self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+        } finally {
+            putenv($previous===false?'II_RUNTIME_ROOT':'II_RUNTIME_ROOT='.$previous);
+        }
+    }
 }
