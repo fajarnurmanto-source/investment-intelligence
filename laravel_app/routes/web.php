@@ -50,6 +50,8 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
             ->middleware('throttle:6,1')->name('market-intelligence.analyze');
 
         Route::get('/global-market', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'index'])->name('global-market.index');
+        Route::post('/global-market/preview', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'preview'])
+            ->middleware('throttle:6,1')->name('global-market.preview');
         Route::post('/global-market/history', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'history'])
             ->middleware('throttle:6,1')->name('global-market.history');
 
