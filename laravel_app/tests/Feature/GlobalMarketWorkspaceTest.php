@@ -125,7 +125,8 @@ final class GlobalMarketWorkspaceTest extends TestCase
         $manifest=\App\Services\PinnedGlobalHistorySource::manifest();
         $responses=[];
         foreach($manifest['series'] as $i=>$item) {
-            $responses[\App\Services\PinnedGlobalHistorySource::url($manifest,$item)]=\Illuminate\Support\Facades\Http::response(file_get_contents($root.'/history-'.$i.'.csv'),200);
+            $bytes=file_get_contents($root.'/history-'.$i.'.csv');
+            $responses[\App\Services\PinnedGlobalHistorySource::url($manifest,$item)]=fn()=>\Illuminate\Support\Facades\Http::response($bytes,200);
         }
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Http::fake($responses);
