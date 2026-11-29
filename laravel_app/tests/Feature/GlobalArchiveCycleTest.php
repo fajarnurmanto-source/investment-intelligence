@@ -33,4 +33,19 @@ final class GlobalArchiveCycleTest extends TestCase
         $s->configure($owner->id,false);
         self::assertSame('DISABLED',$s->run($owner->id)['status']);
     }
+    public function test_payment_required_stops_provider_without_retry(): void
+    {
+        $owner=User::factory()->create();
+        $owner->forceFill(['ii_research_role'=>'analyst'])->save();
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$owner->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        Http::preventStrayRequests();
+        Http::fake(['https://raw.githubusercontent.com/*'=>fn()=>Http::response('',402)]);
+        $s=app(GlobalArchiveCycle::class);
+        $s->configure($owner->id,true,'CI synthetic authorization');
+        self::assertSame('BLOCKED_COST',$s->run($owner->id)['status']);
+        self::assertSame(1,DB::table('ii_global_archive_receipts')->where('status','BLOCKED_COST')->count());
+        self::assertSame(0,$s->run($owner->id)['requests']);
+        Http::assertSentCount(1);
+        self::assertSame(0,DB::table('ii_global_history_prices')->count());
+    }
 }

@@ -25,11 +25,7 @@ Schedule::command('ii:sync-market-feed --queue')->everyFifteenMinutes()->without
         return ($cfg['enabled'] ?? false) === true && ($cfg['provider'] ?? 'local') === 'local';
     });
 
-Schedule::command('ii:sync-market-feed --queue')->dailyAt('12:00')->timezone('UTC')->withoutOverlapping()
-    ->when(function (): bool {
-        $cfg = app(\App\Services\MarketFeedSettings::class)->current();
-        return ($cfg['enabled'] ?? false) === true && ($cfg['provider'] ?? 'local') === 'twelve_data';
-    });
+// ZERO_COST_ONLY: account-based provider scheduler disabled.
 
 Artisan::command('ii:reconcile-market-runs', function () {
     $count = app(\App\Services\MarketAcquisitionLedger::class)->reconcileInterrupted();
@@ -38,11 +34,7 @@ Artisan::command('ii:reconcile-market-runs', function () {
 
 Schedule::command('ii:reconcile-market-runs')->hourly()->withoutOverlapping();
 
-Schedule::command('ii:discover-market-universe')->dailyAt('10:00')->timezone('UTC')->withoutOverlapping()
-    ->when(function (): bool {
-        $cfg = app(\App\Services\MarketFeedSettings::class)->current();
-        return ($cfg['discovery_enabled'] ?? false) === true && ($cfg['provider'] ?? null) === 'twelve_data';
-    });
+// ZERO_COST_ONLY: account-based discovery scheduler disabled.
 
 // Explicit owner opt-in; five immutable public candidates per 15-minute tick.
 Schedule::command('ii:historical-cycle scheduled')->everyFifteenMinutes()->withoutOverlapping();
@@ -118,7 +110,7 @@ Artisan::command('ii:global-archive-cycle {action : enable|disable|run|scheduled
         $this->error('II_GLOBAL_ARCHIVE_CYCLE_FAILED');
         return 1;
     }
-})->purpose('Manage authorized immutable archive verification; no price storage or trading');
+})->purpose('Manage authorized immutable archive storage; no trading');
 
 Schedule::command('ii:global-archive-cycle scheduled')->everyFifteenMinutes()->withoutOverlapping();
 
