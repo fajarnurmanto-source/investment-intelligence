@@ -1,6 +1,7 @@
 param(
     [ValidateRange(1024, 65535)][int]$Port = 8810,
-    [switch]$SkipMigrate
+    [switch]$SkipMigrate,
+    [string]$DeploymentToken = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,6 +9,10 @@ $ErrorActionPreference = 'Stop'
 $context = Get-IIProductionContext -RepositoryRoot $PSScriptRoot -Port $Port
 $mutex = Enter-IIRuntimeLock -Context $context
 try {
+. (Join-Path $PSScriptRoot 'tools\production\II-Deployment.Transaction.ps1')
+$startupCommit = (& git -C $context.RepositoryRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'II_START_COMMIT_INVALID' }
+Assert-IIStartupAllowed -RuntimeRoot $context.RuntimeRoot -Token $DeploymentToken -Commit $startupCommit
 Set-IIProductionEnvironment -Context $context
 Initialize-IIProductionDirectories -Context $context
 
