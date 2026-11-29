@@ -121,3 +121,24 @@ Artisan::command('ii:global-archive-cycle {action : enable|disable|run|scheduled
 })->purpose('Manage authorized immutable archive verification; no price storage or trading');
 
 Schedule::command('ii:global-archive-cycle scheduled')->everyFifteenMinutes()->withoutOverlapping();
+
+Artisan::command('ii:twse-cycle {action : enable|disable|run|scheduled} {--user=}', function () {
+    try {
+        $s=app(\App\Services\TwseAcquisitionCycle::class);
+        $action=$this->argument('action');
+        if ($action==='scheduled') {
+            foreach (\Illuminate\Support\Facades\DB::table('ii_twse_cycle_settings')->where('enabled',true)->pluck('user_id') as $owner) {
+                if (app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner)) $this->line(json_encode($s->run((int)$owner),JSON_THROW_ON_ERROR));
+            }
+            return 0;
+        }
+        $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$owner) throw new \InvalidArgumentException('II_TWSE_OWNER');
+        if (in_array($action,['enable','disable'],true)) $s->configure($owner,$action==='enable');
+        elseif($action==='run') $this->line(json_encode($s->run($owner),JSON_THROW_ON_ERROR));
+        else throw new \InvalidArgumentException('II_TWSE_ACTION');
+        return 0;
+    } catch (\Throwable) { $this->error('II_TWSE_CYCLE_FAILED'); return 1; }
+})->purpose('Manage official TWSE open-data acquisition');
+
+Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping();
