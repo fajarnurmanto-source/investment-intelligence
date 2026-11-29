@@ -1,0 +1,23 @@
+name: II Protected Deployment Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'tools/production/**'
+      - '.github/workflows/ii-protected-deployment-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  windows-recovery:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - name: Windows PowerShell 5.1 recovery
+        shell: powershell
+        run: ./tools/production/Test-IIProtectedDeployment.ps1
+      - name: PowerShell 7 recovery
+        shell: pwsh
+        run: ./tools/production/Test-IIProtectedDeployment.ps1
