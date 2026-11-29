@@ -1,0 +1,74 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+
+final class GlobalCatalogWarehouse
+{
+    private function owner(int $owner): void
+    {
+        if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) {
+            throw new \InvalidArgumentException('II_GLOBAL_CATALOG_OWNER_REQUIRED');
+        }
+    }
+
+    public function ingest(int $owner, string $directory, bool $commit=false): array
+    {
+        $this->owner($owner);
+        $sources=[];$rows=[];
+        foreach (GlobalSecurityMaster::EXCHANGES as $exchange=>$spec) {
+            $path=rtrim($directory,'/\\').DIRECTORY_SEPARATOR.$exchange.'.csv';
+            if (!is_file($path)||!is_readable($path)) throw new \InvalidArgumentException('II_GLOBAL_CATALOG_FILE_REQUIRED');
+            $raw=file_get_contents($path,false,null,0,2097153);
+            if (!is_string($raw)) throw new \InvalidArgumentException('II_GLOBAL_CATALOG_READ_FAILED');
+            $review=app(GlobalSecurityMaster::class)->review($exchange,$raw);
+            foreach ($review['rows'] as $row) {
+                if (isset($rows[$row['identity']])) throw new \RuntimeException('II_GLOBAL_CATALOG_DUPLICATE');
+                $rows[$row['identity']]=$row;
+            }
+            unset($review['rows']);
+            $sources[]=$review;
+        }
+        ksort($rows);
+        $payload=json_encode(['sources'=>$sources,'rows'=>array_values($rows)],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $sha=hash('sha256',$payload);
+        $result=['status'=>'PREVIEW','rows'=>count($rows),'sha256'=>$sha,'source_commit'=>GlobalSecurityMaster::COMMIT,
+            'stored'=>false,'admitted'=>false,'trading_authorized'=>false];
+        if (!$commit) return $result;
+        return Cache::lock('ii-global-catalog-'.$owner,60)->block(2,function() use($owner,$payload,$sha,$result) {
+            $this->owner($owner);
+            return DB::transaction(function() use($owner,$payload,$sha,$result) {
+                $scope=DB::table('ii_global_catalog_snapshots')->where('user_id',$owner)->where('source_commit',GlobalSecurityMaster::COMMIT);
+                $existing=$scope->first();
+                if ($existing) {
+                    if ($existing->payload!==$payload||$existing->payload_sha256!==$sha||(int)$existing->row_count!==$result['rows']) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+                    return array_replace($result,['status'=>'UNCHANGED','stored'=>true]);
+                }
+                DB::table('ii_global_catalog_snapshots')->insert(['user_id'=>$owner,'source_commit'=>GlobalSecurityMaster::COMMIT,
+                    'payload_sha256'=>$sha,'payload'=>$payload,'row_count'=>$result['rows'],'created_at'=>now('UTC')]);
+                return array_replace($result,['status'=>'STORED_RESEARCH_ONLY','stored'=>true]);
+            });
+        });
+    }
+
+    public function search(int $owner,string $query): array
+    {
+        $this->owner($owner);
+        $query=trim($query);
+        if ($query===''||strlen($query)>128||!preg_match('//u',$query)) throw new \InvalidArgumentException('II_GLOBAL_CATALOG_QUERY_INVALID');
+        $snapshot=DB::table('ii_global_catalog_snapshots')->where('user_id',$owner)->where('source_commit',GlobalSecurityMaster::COMMIT)->first();
+        if (!$snapshot) return ['status'=>'NOT_IMPORTED','matches'=>[],'admitted'=>false,'trading_authorized'=>false];
+        if (!hash_equals($snapshot->payload_sha256,hash('sha256',$snapshot->payload))) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        $data=json_decode($snapshot->payload,true,32,JSON_THROW_ON_ERROR);
+        if (count($data['rows'])!==(int)$snapshot->row_count) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        $matches=[];
+        foreach($data['rows'] as $row) {
+            if (mb_stripos($row['identity'],$query)!==false||mb_stripos($row['name'],$query)!==false) $matches[]=$row;
+            if(count($matches)>=100) break;
+        }
+        return ['status'=>'RESEARCH_ONLY','matches'=>$matches,'source_commit'=>$snapshot->source_commit,
+            'admitted'=>false,'trading_authorized'=>false];
+    }
+}
