@@ -155,7 +155,8 @@ final class GlobalMarketWorkspaceController extends Controller
         try {
             $watchlist=$research->watchlist($owner);
             $archives=$research->stored($owner);
-            $taiwan=$research->latestTaiwan($owner);
+            $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
+            $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
         } catch (\Throwable) { $researchUnavailable=true; }
         return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable'), $status)
             ->header('Cache-Control', 'private, no-store')
