@@ -34,9 +34,18 @@ final class GlobalMarketWorkspaceTest extends TestCase
     {
         $this->actingAs($this->owner())->get('/ii/global-market')
             ->assertOk()->assertHeader('X-Content-Type-Options','nosniff')
-            ->assertSee('Pasar global')->assertSee('Katalog belum tersimpan')->assertSee('15.540')
+            ->assertSee('Pasar global')->assertSee('Katalog belum tersimpan')->assertDontSee('gm-store-file')->assertDontSee('gm-acquire-identity')
             ->assertViewHas('catalog',fn($c)=>$c['rows']===0 && !$c['stored']);
         self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+    }
+
+    public function test_workspace_navigation_separates_research_and_data_management(): void
+    {
+        $this->actingAs($this->owner());
+        $this->get('/ii/global-market?tab=data')->assertOk()->assertSee('15.540')->assertSee('gm-store-file')->assertDontSee('gm-filter');
+        $this->get('/ii/global-market?tab=history')->assertOk()->assertSee('gm-acquire-identity')->assertDontSee('gm-store-file');
+        $this->get('/ii/global-market?tab=screener')->assertOk()->assertSee('gm-filter')->assertDontSee('gm-store-file');
+        $this->get('/ii/global-market?tab=watchlist')->assertOk()->assertSee('Belum ada instrumen pilihan')->assertDontSee('gm-store-file');
     }
 
     public function test_owner_can_search_integrity_checked_catalog(): void

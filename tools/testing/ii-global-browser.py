@@ -54,6 +54,12 @@ try:
     click("button[type=submit]")
     wait_js("return location.pathname.includes('/dashboard')")
     visit("/ii/global-market")
+    assert execute("return !document.querySelector('#gm-store-file') && !document.querySelector('#gm-acquire-identity')")
+    click('.gm-nav a[href$="tab=watchlist"]')
+    wait_js("return document.querySelector('.gm-nav a[aria-current=page]').textContent==='Watchlist'")
+    click('.gm-nav a[href$="tab=data"]')
+    wait_js("return !!document.querySelector('#gm-store-file')")
+    click('.gm-nav a[href$="tab=history"]')
     wait_js("return !!document.querySelector('#gm-acquire-identity')")
     click('form[action$="/global-market/acquire"] input[name=rights]')
     click('form[action$="/global-market/acquire"] button')
@@ -69,13 +75,15 @@ try:
     assert execute("return document.documentElement.scrollWidth <= innerWidth + 2")
     assert execute("return !!document.querySelector('#gm-chart-svg').getScreenCTM()")
     print("II_GLOBAL_CHROMIUM_CHART_INTERACTION=PASS")
-    visit("/ii/global-market")
+    click('.gm-nav a[href$="tab=screener"]')
+    wait_js("return !!document.querySelector('#gm-filter')")
     # The shared authenticated throttle is preserved; wait for its real window.
     time.sleep(61)
     click('form[action$="/global-market/screen"] input[name=rights]')
     click('form[action$="/global-market/screen"] button')
     wait_js("return document.body.innerText.includes('5 dari 5 seri berhasil diperiksa')")
     print("II_GLOBAL_LIVE_ARCHIVE_SCREEN=PASS")
+    print("II_RESEARCH_WORKSPACE_NAVIGATION=PASS")
 finally:
     if session:
         try:
