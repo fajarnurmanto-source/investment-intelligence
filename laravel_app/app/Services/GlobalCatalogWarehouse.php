@@ -53,6 +53,17 @@ final class GlobalCatalogWarehouse
         });
     }
 
+    public function summary(int $owner): array
+    {
+        $this->owner($owner);
+        $snapshot=DB::table('ii_global_catalog_snapshots')->where('user_id',$owner)->where('source_commit',GlobalSecurityMaster::COMMIT)->first();
+        if (!$snapshot) return ['status'=>'NOT_IMPORTED','rows'=>0,'stored'=>false];
+        if (!hash_equals($snapshot->payload_sha256,hash('sha256',$snapshot->payload))) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        $data=json_decode($snapshot->payload,true,32,JSON_THROW_ON_ERROR);
+        if (count($data['rows'])!==(int)$snapshot->row_count) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        return ['status'=>'RESEARCH_ONLY','rows'=>(int)$snapshot->row_count,'stored'=>true,'source_commit'=>$snapshot->source_commit,'sha256'=>$snapshot->payload_sha256];
+    }
+
     public function search(int $owner,string $query): array
     {
         $this->owner($owner);
