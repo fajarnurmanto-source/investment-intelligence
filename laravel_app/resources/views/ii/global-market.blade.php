@@ -58,7 +58,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 <button class="button" name="action" value="{{ in_array($profile['identity'],$watchlist,true)?'unwatch':'watch' }}">{{ in_array($profile['identity'],$watchlist,true)?'Hapus dari watchlist':'Tambahkan ke watchlist' }}</button></form>
 <p class="note">Identitas dari katalog sumber, bukan konfirmasi listing aktif. Mata uang default bursa: {{ $profile['exchange_default_currency'] }}.</p>
 @if(in_array($profile['identity'],array_column($series,'id'),true))
-<p>Arsip harga didukung. Buka histori untuk melihat grafik dan indikator.</p><a href="{{ route('ii.global-market.index',['tab'=>'history']) }}">Buka histori harga</a>
+<p>Arsip harga didukung. Buka histori untuk melihat grafik dan indikator.</p><a href="{{ route('ii.global-market.index',['tab'=>'history','history_identity'=>$profile['identity']]) }}">Buka histori harga</a>
 @else
 <p role="status">Belum ada seri arsip yang didukung untuk instrumen ini. Harga dan indikator tidak ditampilkan.</p>
 @endif
@@ -120,13 +120,13 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 @endif
 <section class="panel"><h2>Analisis harga historis</h2><p>Pilih satu dari lima seri penelitian. Data berakhir pada Agustus 2025.</p>
 <form method="post" action="{{ route('ii.global-market.acquire') }}">@csrf
-<label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? null)===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>
+<label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? request('history_identity'))===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>
 <label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Ambil dan analisis</button></form>
 </section>
 
 @elseif($tab==='data')
 <section class="panel"><h2>Pembaruan harga harian</h2><p>TWSE · sumber resmi · pembaruan setelah penutupan.</p><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<button class="button" name="action" value="twse">Ambil dan simpan data harian</button></form></section>
-<section class="panel"><h2>Cakupan katalog referensi</h2>
+<section class="panel"><h2>Cakupan katalog referensi</h2><p>{{ number_format(array_sum(array_column($exchanges,4)),0,',','.') }} instrumen dalam sumber referensi, bukan jumlah harga tersedia.</p>
 @foreach($exchanges as $exchange=>$spec)<div class="gm-bourse"><span>{{ $exchange }} <small class="note">{{ $spec[2] }}</small></span><strong>{{ number_format($spec[4],0,',','.') }}</strong></div>@endforeach
 <p class="note">Daftar referensi bukan verifikasi listing aktif atau kesiapan data harga.</p>
 </section>
