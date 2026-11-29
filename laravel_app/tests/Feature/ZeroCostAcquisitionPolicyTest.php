@@ -14,6 +14,7 @@ final class ZeroCostAcquisitionPolicyTest extends TestCase
     {
         $policy = new ZeroCostAcquisitionPolicy();
         foreach ([IdxHistoricalSnapshotSource::RAW_URL,
+            \App\Services\TwseDailySource::URL,
             'https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL',
             'https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json'] as $url) {
             $policy->assertAllowed(new Request('GET', $url));
