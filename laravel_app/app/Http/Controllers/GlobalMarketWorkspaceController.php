@@ -63,7 +63,7 @@ final class GlobalMarketWorkspaceController extends Controller
             'rights' => ['accepted'],
         ]);
         try {
-            $raw = file_get_contents($request->file('history')->getRealPath(), false, null, 2097153);
+            $raw = file_get_contents($request->file('history')->getRealPath(), false, null, 0, 2097153);
             if (!is_string($raw)) throw new \InvalidArgumentException();
             $result = $review->review($validated['identity'], $raw);
             return $this->page('', $warehouse->summary($owner), null, null, 200, $result);
