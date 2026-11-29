@@ -1,0 +1,88 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+
+final class GlobalResearchWarehouse
+{
+    private function owner(int $owner): void
+    {
+        if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) {
+            throw new \InvalidArgumentException('II_GLOBAL_RESEARCH_OWNER_REQUIRED');
+        }
+    }
+
+    public function watch(int $owner,string $identity,bool $add): void
+    {
+        $this->owner($owner);
+        Cache::lock('ii-global-watchlist-'.$owner,30)->block(2,function()use($owner,$identity,$add){
+            $this->owner($owner);
+            $scope=DB::table('ii_global_watchlist')->where('user_id',$owner);
+            if (!$add) { $scope->where('identity',$identity)->delete(); return; }
+            if (!app(GlobalCatalogWarehouse::class)->instrument($owner,$identity)) {
+                throw new \InvalidArgumentException('II_GLOBAL_WATCHLIST_UNKNOWN_IDENTITY');
+            }
+            if ($scope->count()>=250 && !(clone $scope)->where('identity',$identity)->exists()) {
+                throw new \InvalidArgumentException('II_GLOBAL_WATCHLIST_LIMIT');
+            }
+            DB::table('ii_global_watchlist')->insertOrIgnore(['user_id'=>$owner,'identity'=>$identity,'created_at'=>now('UTC')]);
+        });
+    }
+
+    public function watchlist(int $owner): array
+    {
+        $this->owner($owner);
+        return DB::table('ii_global_watchlist')->where('user_id',$owner)->orderBy('identity')->pluck('identity')->all();
+    }
+
+    public function storePinned(int $owner,string $identity,string $raw,string $rightsReference): array
+    {
+        $this->owner($owner);
+        $rightsReference=trim($rightsReference);
+        if ($rightsReference==='' || strlen($rightsReference)>400) {
+            throw new \InvalidArgumentException('II_GLOBAL_STORAGE_RIGHTS_REQUIRED');
+        }
+        $review=app(GlobalEquityHistoryReview::class)->review($identity,$raw);
+        $spec=null;
+        foreach(PinnedGlobalHistorySource::manifest()['series'] as $item) {
+            if ($item['id']===$identity) $spec=$item;
+        }
+        if (!$spec) throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
+        $rows=GlobalEquityHistoryReview::normalize($raw,$spec)['rows'];
+        $payload=json_encode(['raw'=>$raw,'rows'=>$rows],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
+        $key=['user_id'=>$owner,'identity'=>$identity,'source'=>'PINNED_GLOBAL_ARCHIVE','source_sha256'=>$review['source_sha256']];
+        $sha=hash('sha256',$payload);
+        return Cache::lock('ii-global-price-'.$owner,60)->block(2,function()use($owner,$key,$sha,$payload,$review,$rightsReference){
+            $this->owner($owner);
+            return DB::transaction(function()use($key,$sha,$payload,$review,$rightsReference){
+                $old=DB::table('ii_global_price_archives')->where($key)->first();
+                if ($old) {
+                    if ($old->payload!==$payload || !hash_equals($old->payload_sha256,$sha)) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+                } else {
+                    DB::table('ii_global_price_archives')->insert($key+[
+                        'payload_sha256'=>$sha,'payload'=>$payload,'rights_reference'=>$rightsReference,
+                        'currency'=>$review['currency'],'price_basis'=>$review['source_price_basis'],
+                        'last_date'=>$review['insight']['last_date'],'observations'=>$review['source_rows'],'created_at'=>now('UTC')]);
+                }
+                return ['status'=>$old?'UNCHANGED':'STORED_RESEARCH_ONLY','identity'=>$review['identity'],
+                    'observations'=>$review['source_rows'],'source_sha256'=>$review['source_sha256'],'stored'=>true,'admitted'=>false,'trading_authorized'=>false];
+            });
+        });
+    }
+
+    public function stored(int $owner): array
+    {
+        $this->owner($owner);
+        $rows=[];
+        foreach(DB::table('ii_global_price_archives')->where('user_id',$owner)->orderBy('identity')->get() as $r) {
+            if (!hash_equals($r->payload_sha256,hash('sha256',$r->payload))) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+            $data=json_decode($r->payload,true,32,JSON_THROW_ON_ERROR);
+            if (!hash_equals($r->source_sha256,hash('sha256',$data['raw'])) || count($data['rows'])!==(int)$r->observations) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+            $rows[]=['identity'=>$r->identity,'last_date'=>$r->last_date,'observations'=>(int)$r->observations,
+                'currency'=>$r->currency,'source'=>$r->source,'source_sha256'=>$r->source_sha256];
+        }
+        return $rows;
+    }
+}
