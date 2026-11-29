@@ -21,7 +21,7 @@ final class GlobalResearchWarehouse
             $this->owner($owner);
             $scope=DB::table('ii_global_watchlist')->where('user_id',$owner);
             if (!$add) { $scope->where('identity',$identity)->delete(); return; }
-            if (!app(GlobalCatalogWarehouse::class)->instrument($owner,$identity)) {
+            if (!app(GlobalCatalogWarehouse::class)->instrument($owner,$identity) && !in_array($identity,array_column($this->latestTaiwan($owner)['rows'],'identity'),true)) {
                 throw new \InvalidArgumentException('II_GLOBAL_WATCHLIST_UNKNOWN_IDENTITY');
             }
             if ($scope->count()>=250 && !(clone $scope)->where('identity',$identity)->exists()) {
@@ -108,6 +108,24 @@ final class GlobalResearchWarehouse
         if(!hash_equals($r->source_sha256,$review['source_sha256']) || $review['date']!==$r->last_date || count($review['rows'])!==(int)$r->observations) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
         unset($review['raw']);
         return $review;
+    }
+
+    public function taiwanScreen(int $owner,string $query='',string $sort='identity'): array
+    {
+        if (strlen($query)>128 || !preg_match('//u',$query) || !in_array($sort,['identity','volume_desc','change_desc'],true)) throw new \InvalidArgumentException('II_TWSE_FILTER');
+        $r=$this->latestTaiwan($owner);
+        $rows=[];
+        foreach($r['rows'] as $row){
+            if ($query!=='' && mb_stripos($row['identity'],$query)===false && mb_stripos($row['name'],$query)===false) continue;
+            $row['intraday_pct']=round(100*($row['close']/$row['open']-1),4);
+            $rows[]=$row;
+        }
+        usort($rows,fn($a,$b)=>match($sort){
+            'volume_desc'=>$b['volume']<=>$a['volume'],
+            'change_desc'=>$b['intraday_pct']<=>$a['intraday_pct'],
+            default=>0,
+        } ?: strcmp($a['identity'],$b['identity']));
+        return array_replace($r,['coverage'=>count($r['rows']),'matched'=>count($rows),'rows'=>array_slice($rows,0,100)]);
     }
 
     public function stored(int $owner): array
