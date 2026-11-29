@@ -72,6 +72,44 @@ final class GlobalResearchWarehouse
         });
     }
 
+    public function storeTwse(int $owner,string $raw): array
+    {
+        $this->owner($owner);
+        $review=app(TwseDailySource::class)->normalize($raw);
+        $key=['user_id'=>$owner,'identity'=>'MARKET@XTAI','source'=>'TWSE_DAILY_OPEN_DATA','source_sha256'=>$review['source_sha256']];
+        $payload=json_encode(['raw'=>$raw,'rows'=>$review['rows']],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
+        $sha=hash('sha256',$payload);
+        return Cache::lock('ii-global-price-'.$owner,60)->block(2,function()use($owner,$key,$payload,$sha,$review){
+            $this->owner($owner);
+            return DB::transaction(function()use($key,$payload,$sha,$review){
+                $old=DB::table('ii_global_price_archives')->where($key)->first();
+                if($old){
+                    if($old->payload!==$payload||!hash_equals($old->payload_sha256,$sha)) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+                } else {
+                    DB::table('ii_global_price_archives')->insert($key+['payload_sha256'=>$sha,'payload'=>$payload,
+                        'rights_reference'=>TwseDailySource::RIGHTS,'currency'=>'TWD','price_basis'=>$review['price_basis'],
+                        'last_date'=>$review['date'],'observations'=>count($review['rows']),'created_at'=>now('UTC')]);
+                }
+                return ['status'=>$old?'UNCHANGED':'STORED_RESEARCH_ONLY','date'=>$review['date'],'age_days'=>$review['age_days'],
+                    'observations'=>count($review['rows']),'excluded'=>$review['excluded'],'stored'=>true,'trading_authorized'=>false];
+            });
+        });
+    }
+
+    public function latestTaiwan(int $owner): array
+    {
+        $this->owner($owner);
+        $r=DB::table('ii_global_price_archives')->where('user_id',$owner)->where('source','TWSE_DAILY_OPEN_DATA')
+            ->orderByDesc('last_date')->orderByDesc('id')->first();
+        if (!$r) return ['rows'=>[],'date'=>null,'age_days'=>null];
+        if(!hash_equals($r->payload_sha256,hash('sha256',$r->payload))) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+        $data=json_decode($r->payload,true,32,JSON_THROW_ON_ERROR);
+        $review=app(TwseDailySource::class)->normalize($data['raw']);
+        if(!hash_equals($r->source_sha256,$review['source_sha256']) || $review['date']!==$r->last_date || count($review['rows'])!==(int)$r->observations) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
+        unset($review['raw']);
+        return $review;
+    }
+
     public function stored(int $owner): array
     {
         $this->owner($owner);
