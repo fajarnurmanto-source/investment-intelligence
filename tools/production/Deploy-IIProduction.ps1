@@ -18,6 +18,7 @@ if ($LASTEXITCODE -ne 0 -or $dirty.Count -gt 0) { throw 'Canonical worktree must
 $currentCommit = (& git -C $context.RepositoryRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $currentCommit -ne $ExpectedCommit) { throw "Deployment commit mismatch: expected $ExpectedCommit, found $currentCommit" }
 
+Assert-IIStartupAllowed -RuntimeRoot $context.RuntimeRoot
 if ($SkipRecoveryPoint) { throw 'Protected deployment requires a recovery point.' }
 if (-not (Test-Path -LiteralPath $context.EnvironmentPath -PathType Leaf) -or -not (Test-Path -LiteralPath $context.DatabasePath -PathType Leaf) -or (Get-Item -LiteralPath $context.DatabasePath).Length -le 0) { throw 'Existing production environment and database required.' }
 $protection = Get-MpComputerStatus -ErrorAction Stop
@@ -48,6 +49,7 @@ try {
     } finally { $env:COMPOSER_VENDOR_DIR = $context.VendorRoot }
 } finally { Pop-Location }
 Write-Host 'II_DEPLOY_SECURITY_PREFLIGHT=PASS'
+New-IIDeploymentHold -RuntimeRoot $context.RuntimeRoot -Token $token -Commit $currentCommit
 & (Join-Path $context.RepositoryRoot 'stop-ii.ps1') -Port $Port
 if ((Get-IIRuntimeStatus -Context $context).state -ne 'STOPPED') { throw 'Runtime did not stop.' }
 & (Join-Path $PSScriptRoot 'New-IIRecoveryPoint.ps1') -RepositoryRoot $context.RepositoryRoot -Label ('PROTECTED_'+$token)
@@ -81,11 +83,12 @@ if ((Get-FileHash -LiteralPath $context.EnvironmentPath -Algorithm SHA256).Hash 
 if ((Get-IIDotEnvValue -Path $context.EnvironmentPath -Name 'APP_KEY') -ne $originalAppKey) { throw 'APP_KEY verification failed after deployment.' }
 if ((Get-IIDotEnvValue -Path $context.EnvironmentPath -Name 'DB_DATABASE') -ne $context.DatabasePath.Replace('\', '/')) { throw 'Canonical production database path verification failed.' }
 
-& (Join-Path $context.RepositoryRoot 'start-ii.ps1') -Port $Port -SkipMigrate
+& (Join-Path $context.RepositoryRoot 'start-ii.ps1') -Port $Port -SkipMigrate -DeploymentToken $token
 
 $status = Get-IIRuntimeStatus -Context $context
 if ($status.state -ne 'HEALTHY') { throw 'Protected deployment runtime health failed.' }
 }
+Complete-IIDeploymentHold -RuntimeRoot $context.RuntimeRoot -Token $token -Commit $currentCommit
 Write-Host 'II_PROTECTED_DEPLOYMENT=PASS'
 Write-Host "II_DEPLOYED_COMMIT=$currentCommit"
 
