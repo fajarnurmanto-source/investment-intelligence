@@ -1,0 +1,60 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\GlobalSecurityMaster;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class GlobalMarketWorkspaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function owner(): User
+    {
+        $user = User::factory()->create();
+        $user->forceFill(['ii_research_role'=>'analyst'])->save();
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$user->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        return $user;
+    }
+
+    public function test_guest_and_other_account_cannot_access(): void
+    {
+        $this->get('/ii/global-market')->assertRedirect();
+        $this->owner();
+        $other=User::factory()->create();
+        $other->forceFill(['ii_research_role'=>'analyst'])->save();
+        $this->actingAs($other)->get('/ii/global-market')->assertForbidden();
+    }
+
+    public function test_empty_catalog_has_no_fake_imported_count(): void
+    {
+        $this->actingAs($this->owner())->get('/ii/global-market')
+            ->assertOk()->assertHeader('X-Content-Type-Options','nosniff')
+            ->assertSee('Pasar global')->assertSee('Katalog belum tersimpan')->assertSee('15.540')
+            ->assertViewHas('catalog',fn($c)=>$c['rows']===0 && !$c['stored']);
+        self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+    }
+
+    public function test_owner_can_search_integrity_checked_catalog(): void
+    {
+        $owner=$this->owner();
+        $payload=json_encode(['sources'=>[],'rows'=>[['identity'=>'00700@XHKG','symbol'=>'00700','name'=>'Tencent fixture','mic'=>'XHKG','exchange_default_currency'=>'HKD','source_type'=>'stock']]],JSON_THROW_ON_ERROR);
+        DB::table('ii_global_catalog_snapshots')->insert(['user_id'=>$owner->id,'source_commit'=>GlobalSecurityMaster::COMMIT,'payload'=>$payload,'payload_sha256'=>hash('sha256',$payload),'row_count'=>1,'created_at'=>now()]);
+        $this->actingAs($owner)->get('/ii/global-market?q=Tencent')->assertOk()->assertSee('Tencent fixture')->assertSee('00700');
+        $this->get('/ii/global-market?q=unmatched')->assertOk()->assertSee('Tidak ditemukan instrumen');
+        DB::table('ii_global_catalog_snapshots')->update(['payload_sha256'=>str_repeat('0',64)]);
+        $this->get('/ii/global-market?q=Tencent')->assertStatus(503)->assertDontSee('Tencent fixture');
+    }
+
+    public function test_history_requires_rights_and_rejects_unverified_bytes(): void
+    {
+        $this->actingAs($this->owner());
+        $this->post('/ii/global-market/history',['identity'=>'AAPL@XNAS','history'=>UploadedFile::fake()->createWithContent('prices.csv','invalid')])->assertSessionHasErrors('rights');
+        $this->post('/ii/global-market/history',['identity'=>'AAPL@XNAS','history'=>UploadedFile::fake()->createWithContent('prices.csv','invalid'),'rights'=>'1'])->assertStatus(422)->assertSee('File tidak cocok');
+        self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+    }
+}
