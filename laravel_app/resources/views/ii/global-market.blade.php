@@ -15,13 +15,23 @@
 <div class="gm-tile"><span class="caption">Arsip harga yang didukung</span><strong>{{ count($series) }} seri</strong><span class="note">Bukan harga langsung</span></div>
 </div>
 @if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
-@if($errors->any())<div class="error" role="alert">Pilih seri, file CSV yang sesuai, dan konfirmasikan izin penggunaan.</div>@endif
+@if($errors->any())<div class="error" role="alert">Periksa pilihan, masukan dan izin penggunaan data.</div>@endif
 <div class="gm-columns">
 <section class="panel" aria-labelledby="gm-search-title">
 <h2 id="gm-search-title">Cari instrumen</h2>
 @if($catalog && $catalog['stored'])
 <form method="get" action="{{ route('ii.global-market.index') }}"><div class="gm-search"><div><label for="gm-query">Kode saham atau nama perusahaan</label><input id="gm-query" name="q" value="{{ $q }}" maxlength="128" required placeholder="Contoh: AAPL atau Tencent"></div><button class="button" type="submit">Cari</button></div></form>
+@elseif($catalog)
+<div class="gm-status" role="status">Katalog belum tersimpan. Anda dapat mencari pada file sumber lokal tanpa impor database.</div>
+<form method="post" action="{{ route('ii.global-market.preview') }}">
+@csrf
+<div><label for="gm-query">Kode saham atau nama perusahaan</label><input id="gm-query" name="q" value="{{ $q }}" maxlength="128" required placeholder="Contoh: Tencent"></div>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin menelaah file sumber ini untuk penelitian.</label>
+<button class="button" type="submit">Cari pada arsip lokal</button>
+</form>
+@endif
 @if($search !== null)
+@if($search['status']==='PREVIEW_ONLY')<p class="gm-status">Hasil dari arsip lokal tervalidasi · tidak disimpan ke database.</p>@endif
 <div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Bursa</th><th>Mata uang bursa</th><th>Jenis</th></tr></thead><tbody>
 @forelse($search['matches'] as $row)
 <tr><td><strong>{{ $row['symbol'] }}</strong><br>{{ $row['name'] }}</td><td>{{ $row['mic'] }}</td><td>{{ $row['exchange_default_currency'] }}</td><td>{{ $row['source_type']==='stock' ? 'Saham' : 'Dana' }}</td></tr>
@@ -29,10 +39,7 @@
 </tbody></table></div>
 <p class="note">Maksimal 100 hasil. Mata uang bursa bukan konfirmasi mata uang masing-masing instrumen.</p>
 @endif
-@elseif($catalog)
-<div class="gm-status" role="status">Katalog belum tersimpan. Pencarian tersedia setelah katalog yang diizinkan diimpor.</div>
-<p class="note">Jumlah instrumen referensi tidak dihitung sebagai data milik Anda.</p>
-@endif
+
 </section>
 <section class="panel"><h2>Cakupan katalog referensi</h2>
 @foreach($exchanges as $exchange=>$spec)<div class="gm-bourse"><span>{{ $exchange }} <small class="note">{{ $spec[2] }}</small></span><strong>{{ number_format($spec[4],0,',','.') }}</strong></div>@endforeach
