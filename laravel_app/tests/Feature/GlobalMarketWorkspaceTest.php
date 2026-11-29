@@ -73,13 +73,18 @@ final class GlobalMarketWorkspaceTest extends TestCase
             $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
             $total=0;
             foreach ($manifest['series'] as $i=>$item) {
-                self::assertFileExists($root.'/history-'.$i.'.csv');
+                $path=$root.'/history-'.$i.'.csv';
+                self::assertFileExists($path);
+                $bytes=file_get_contents($path);
+                self::assertIsString($bytes);
+                self::assertSame($item['blob'],\App\Services\IdxHistoricalSnapshotSource::gitBlobHash($bytes),$item['id'].' source fixture');
+                $sourceSha=hash('sha256',$bytes);
                 $response=$this->post('/ii/global-market/history',[
-                    'identity'=>$item['id'],'history'=>new UploadedFile($root.'/history-'.$i.'.csv','prices.csv','text/csv',UPLOAD_ERR_OK,true),'rights'=>'1',
+                    'identity'=>$item['id'],'history'=>new UploadedFile($path,'prices.csv','text/csv',UPLOAD_ERR_OK,true),'rights'=>'1',
                 ]);
                 self::assertSame(200,$response->getStatusCode(),$item['id'].' '.($response->original instanceof \Illuminate\View\View ? ($response->original->getData()['notice'] ?? '') : ''));
                 $response->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
-                    ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
+                    ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && $h['source_sha256']===$sourceSha && $h['source_blob']===$item['blob'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
                 $total+=$item['count'];
             }
             self::assertSame(13419,$total);
