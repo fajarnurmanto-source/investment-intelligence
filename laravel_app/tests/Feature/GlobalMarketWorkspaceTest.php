@@ -73,9 +73,9 @@ final class GlobalMarketWorkspaceTest extends TestCase
             $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
             $total=0;
             foreach ($manifest['series'] as $i=>$item) {
-                $raw=file_get_contents($root.'/history-'.$i.'.csv');
+                self::assertFileExists($root.'/history-'.$i.'.csv');
                 $this->post('/ii/global-market/history',[
-                    'identity'=>$item['id'],'history'=>UploadedFile::fake()->createWithContent('prices.csv',$raw),'rights'=>'1',
+                    'identity'=>$item['id'],'history'=>new UploadedFile($root.'/history-'.$i.'.csv','prices.csv','text/csv',UPLOAD_ERR_OK,true),'rights'=>'1',
                 ])->assertOk()->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
                     ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
                 $total+=$item['count'];
