@@ -38,3 +38,30 @@ function Invoke-IIVendorCutover {
     }
     Write-Host 'II_VENDOR_CUTOVER=PASS'
 }
+
+# A persisted hold survives process exit and blocks ordinary launcher startup.
+function New-IIDeploymentHold {
+    param([Parameter(Mandatory)][string]$RuntimeRoot,[Parameter(Mandatory)][string]$Token,[Parameter(Mandatory)][string]$Commit)
+    if ($Token -notmatch '^[a-f0-9]{32}$' -or $Commit -notmatch '^[a-f0-9]{40}$') { throw 'II_DEPLOYMENT_HOLD_INVALID' }
+    $path=Join-Path $RuntimeRoot 'deployment-hold.json'
+    $bytes=[Text.Encoding]::UTF8.GetBytes((@{token=$Token;commit=$Commit;state='RECOVERY_REQUIRED';created_at=[DateTimeOffset]::UtcNow.ToString('o')} | ConvertTo-Json -Compress))
+    $stream=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+}
+
+function Assert-IIStartupAllowed {
+    param([Parameter(Mandatory)][string]$RuntimeRoot,[string]$Token='', [string]$Commit='')
+    $path=Join-Path $RuntimeRoot 'deployment-hold.json'
+    if (-not (Test-Path -LiteralPath $path)) {
+        if ($Token) { throw 'II_DEPLOYMENT_HOLD_MISSING' }
+        return
+    }
+    try { $hold=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { throw 'II_DEPLOYMENT_RECOVERY_REQUIRED' }
+    if (-not $Token -or $Token -notmatch '^[a-f0-9]{32}$' -or $hold.token -cne $Token -or $hold.commit -cne $Commit -or $hold.state -ne 'RECOVERY_REQUIRED') { throw 'II_DEPLOYMENT_RECOVERY_REQUIRED' }
+}
+
+function Complete-IIDeploymentHold {
+    param([Parameter(Mandatory)][string]$RuntimeRoot,[Parameter(Mandatory)][string]$Token,[Parameter(Mandatory)][string]$Commit)
+    Assert-IIStartupAllowed -RuntimeRoot $RuntimeRoot -Token $Token -Commit $Commit
+    Remove-Item -LiteralPath (Join-Path $RuntimeRoot 'deployment-hold.json') -ErrorAction Stop
+}
