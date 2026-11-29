@@ -104,9 +104,12 @@ final class GlobalMarketWorkspaceController extends Controller
     public function screen(Request $request, PinnedGlobalHistorySource $source, GlobalCatalogWarehouse $warehouse)
     {
         $owner=$this->authorizeLocal($request);
-        $input=$request->validate(['filter'=>['required','in:all,above_sma20,below_sma20'],'rights'=>['accepted']]);
+        $input=$request->validate(['filter'=>['required','in:all,above_sma20,below_sma20'],'rights'=>['accepted']]+\App\Services\GlobalHistoricalScreen::RULES);
+        $refiner=app(\App\Services\GlobalHistoricalScreen::class);
+        // Reject contradictory criteria before making any external request.
+        $refiner->refine(['rows'=>[]],$input);
         try {
-            $screen=$source->screen($input['filter']);
+            $screen=$refiner->refine($source->screen($input['filter']),$input);
             return $this->page('', $warehouse->summary($owner), null, null, 200, null, null, $screen);
         } catch (\Throwable) {
             return $this->page('', null, null, 'Penyaringan arsip belum dapat dilakukan.',503);
