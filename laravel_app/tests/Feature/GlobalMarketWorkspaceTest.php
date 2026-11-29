@@ -117,4 +117,29 @@ final class GlobalMarketWorkspaceTest extends TestCase
             putenv($previous===false?'II_RUNTIME_ROOT':'II_RUNTIME_ROOT='.$previous);
         }
     }
+
+    public function test_acquisition_and_screen_use_only_pinned_sources(): void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if (!$root) $this->markTestSkipped('Dedicated actual-source acceptance only.');
+        $manifest=\App\Services\PinnedGlobalHistorySource::manifest();
+        $responses=[];
+        foreach($manifest['series'] as $i=>$item) {
+            $responses[\App\Services\PinnedGlobalHistorySource::url($manifest,$item)]=\Illuminate\Support\Facades\Http::response(file_get_contents($root.'/history-'.$i.'.csv'),200);
+        }
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake($responses);
+        $this->actingAs($this->owner());
+        $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS'])->assertSessionHasErrors('rights');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertOk()
+            ->assertSee('gm-chart-svg')->assertViewHas('history',fn($h)=>$h['source_rows']===2718 && !$h['stored']);
+        $this->travel(61)->seconds();
+        try {
+            $this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1'])->assertOk()
+                ->assertViewHas('screen',fn($s)=>$s['available']===5 && count($s['rows'])===5 && !$s['stored'] && !$s['trading_authorized']);
+            \Illuminate\Support\Facades\Http::assertSentCount(6);
+            self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+        } finally { $this->travelBack(); }
+    }
 }
