@@ -13,6 +13,7 @@
     <h1>Dashboard</h1>
     <p>Kenali kondisi pasar, temukan saham untuk diteliti, lalu uji strategi Anda.</p>
     <a class="button" href="{{ route('ii.market-intelligence.index') }}">Analisis pasar</a>
+    <a class="button" href="{{ route('ii.global-market.index') }}">Pasar global</a>
 </header>
 <section aria-labelledby="dash-coverage">
     <div class="section-header"><h2 id="dash-coverage">Data penelitian Anda</h2><a href="{{ route('ii.market-data.index') }}">Kelola data</a></div>
