@@ -93,6 +93,23 @@ final class GlobalCatalogWarehouse
             'admitted'=>false,'trading_authorized'=>false];
     }
 
+    public function instrument(int $owner,string $identity): ?array
+    {
+        $this->owner($owner);
+        if ($identity==='' || strlen($identity)>64 || !preg_match('//u',$identity)) {
+            throw new \InvalidArgumentException('II_GLOBAL_CATALOG_QUERY_INVALID');
+        }
+        $snapshot=DB::table('ii_global_catalog_snapshots')->where('user_id',$owner)->where('source_commit',GlobalSecurityMaster::COMMIT)->first();
+        if (!$snapshot) return null;
+        if (!hash_equals($snapshot->payload_sha256,hash('sha256',$snapshot->payload))) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        $data=json_decode($snapshot->payload,true,32,JSON_THROW_ON_ERROR);
+        if (count($data['rows'])!==(int)$snapshot->row_count) throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+        foreach ($data['rows'] as $row) {
+            if ($row['identity']===$identity) return $row;
+        }
+        return null;
+    }
+
     private function matchingRows(array $rows,string $query): array
     {
         $query=trim($query);

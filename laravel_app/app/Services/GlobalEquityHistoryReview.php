@@ -4,7 +4,7 @@ namespace App\Services;
 
 final class GlobalEquityHistoryReview
 {
-    public function review(string $identity, string $raw): array
+    public function review(string $identity, string $raw, bool $includeChart = false): array
     {
         $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
         $spec=null;
@@ -32,6 +32,27 @@ final class GlobalEquityHistoryReview
             throw new \RuntimeException('II_EQUITY_HISTORY_PARITY');
         }
         unset($result['rows']);
+        if ($includeChart) {
+            // Moving averages include observations before the displayed window.
+            $chart=[]; $sum20=0.0; $sum50=0.0;
+            foreach ($rows as $i=>$row) {
+                $sum20+=$row['close']; $sum50+=$row['close'];
+                if ($i>=20) $sum20-=$rows[$i-20]['close'];
+                if ($i>=50) $sum50-=$rows[$i-50]['close'];
+                if ($i>=count($rows)-250) {
+                    $chart[]=['date'=>$row['date'],'close'=>$row['close'],
+                        'sma20'=>$i>=19?$sum20/20:null,'sma50'=>$i>=49?$sum50/50:null];
+                }
+            }
+            $returns=[];
+            for ($i=count($rows)-20;$i<count($rows);$i++) {
+                $returns[]=log($rows[$i]['close']/$rows[$i-1]['close']);
+            }
+            $mean=array_sum($returns)/count($returns);
+            $variance=array_sum(array_map(fn($v)=>($v-$mean)**2,$returns))/(count($returns)-1);
+            $result['chart']=$chart;
+            $result['volatility20_pct']=round(sqrt($variance)*100,4);
+        }
         return $result+['identity'=>$identity,'source_symbol'=>$spec['sym'],'currency'=>$spec['cur'],'source_price_basis'=>$spec['basis'],
             'source_rows'=>count($rows),'source_commit'=>$manifest['source_commit'],'source_blob'=>$spec['blob'],'source_sha256'=>hash('sha256',$raw),
             'calendar_verified'=>false,'identity_verified'=>false,'continuous_listing_history'=>false,'volume_unit'=>'UNKNOWN',

@@ -1,0 +1,57 @@
+name: II Global Browser Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-browser-acceptance.yml'
+      - 'tools/testing/ii-global-browser.py'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      APP_URL: http://127.0.0.1:18871
+      APP_DEBUG: 'false'
+      DB_CONNECTION: sqlite
+      SESSION_DRIVER: file
+      CACHE_STORE: file
+      QUEUE_CONNECTION: sync
+      BCRYPT_ROUNDS: 4
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - run: composer --no-plugins --no-scripts install --no-interaction --prefer-dist --no-progress
+      - name: Hosted browser prerequisites
+        run: |
+          command -v google-chrome
+          command -v chromedriver
+          python3 --version
+      - name: Actual browser and live source acceptance
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          server=''
+          trap 'if [ -n "$server" ]; then kill "$server" || true; fi; rm -rf "$tmp"' EXIT
+          export DB_DATABASE="$tmp/ii.sqlite"
+          touch "$DB_DATABASE"
+          php artisan migrate --force
+          export II_TEST_PASSWORD="$(php -r 'echo bin2hex(random_bytes(24));')"
+          php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("test only"); $u=App\Models\User::create(["name"=>"CI browser owner","email"=>"browser@example.test","password"=>getenv("II_TEST_PASSWORD")]); $u->forceFill(["ii_research_role"=>"analyst"])->save(); Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->insert(["id"=>1,"user_id"=>$u->id,"configuration"=>"{}","created_at"=>now(),"updated_at"=>now()]);'
+          php -S 127.0.0.1:18871 -t public public/index.php > "$tmp/server.log" 2>&1 &
+          server=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18871/up >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 ../tools/testing/ii-global-browser.py
+          php artisan tinker --execute 'if (Illuminate\Support\Facades\DB::table("ii_global_catalog_snapshots")->count()!==0) throw new RuntimeException("unexpected storage");'
+          echo II_GLOBAL_BROWSER_ACCEPTANCE=PASS

@@ -34,7 +34,7 @@
 @if($search['status']==='PREVIEW_ONLY')<p class="gm-status">Hasil dari arsip lokal tervalidasi · tidak disimpan ke database.</p>@endif
 <div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Bursa</th><th>Mata uang bursa</th><th>Jenis</th></tr></thead><tbody>
 @forelse($search['matches'] as $row)
-<tr><td><strong>{{ $row['symbol'] }}</strong><br>{{ $row['name'] }}</td><td>{{ $row['mic'] }}</td><td>{{ $row['exchange_default_currency'] }}</td><td>{{ $row['source_type']==='stock' ? 'Saham' : 'Dana' }}</td></tr>
+<tr><td>@if($search['status']==='RESEARCH_ONLY')<a href="{{ route('ii.global-market.index',['instrument'=>$row['identity'],'q'=>$q]) }}"><strong>{{ $row['symbol'] }}</strong></a>@else<strong>{{ $row['symbol'] }}</strong>@endif<br>{{ $row['name'] }}</td><td>{{ $row['mic'] }}</td><td>{{ $row['exchange_default_currency'] }}</td><td>{{ $row['source_type']==='stock' ? 'Saham' : 'Dana' }}</td></tr>
 @empty<tr><td colspan="4">Tidak ditemukan instrumen yang cocok.</td></tr>@endforelse
 </tbody></table></div>
 <p class="note">Maksimal 100 hasil. Mata uang bursa bukan konfirmasi mata uang masing-masing instrumen.</p>
@@ -46,11 +46,37 @@
 <p class="note">Daftar referensi bukan verifikasi listing aktif atau kesiapan data harga.</p>
 </section>
 </div>
+@if($profile)
+<section class="panel" aria-labelledby="gm-profile"><h2 id="gm-profile">{{ $profile['name'] }} · {{ $profile['symbol'] }}</h2>
+<div class="gm-tiles"><div class="gm-tile"><span class="caption">Bursa</span><strong>{{ $profile['mic'] }}</strong></div><div class="gm-tile"><span class="caption">Jenis instrumen</span><strong>{{ $profile['source_type']==='stock'?'Saham':'Dana' }}</strong></div><div class="gm-tile"><span class="caption">Mata uang instrumen</span><strong>{{ $profile['currency'] ?? 'Belum diketahui' }}</strong></div></div>
+<p class="note">Identitas dari katalog sumber, bukan konfirmasi listing aktif. Mata uang default bursa: {{ $profile['exchange_default_currency'] }}.</p>
+@if(in_array($profile['identity'],array_column($series,'id'),true))
+<p>Arsip harga didukung. Pilih file asli di bawah untuk melihat grafik dan indikator.</p><a href="#gm-history">Periksa arsip harga</a>
+@else
+<p role="status">Belum ada seri arsip yang didukung untuk instrumen ini. Harga dan indikator tidak ditampilkan.</p>
+@endif
+</section>
+@endif
+<section class="panel"><h2>Ambil arsip harga</h2><p>Ambil arsip historis yang telah ditetapkan, tanpa API berbayar atau penyimpanan permanen.</p>
+<form method="post" action="{{ route('ii.global-market.acquire') }}">@csrf
+<label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? null)===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Ambil dan analisis</button></form>
+</section>
+<section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang.</p>
+<form method="post" action="{{ route('ii.global-market.screen') }}">@csrf
+<label for="gm-filter">Kriteria</label><select id="gm-filter" name="filter"><option value="all">Semua seri</option><option value="above_sma20">Penutupan di atas SMA20</option><option value="below_sma20">Penutupan di bawah SMA20</option></select>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah kelima arsip.</label><button class="button" type="submit">Saring arsip</button></form>
+@if($screen)
+<p role="status">{{ $screen['available'] }} dari {{ count($series) }} seri berhasil diperiksa. {{ count($screen['rows']) }} memenuhi kriteria.</p>
+@if($screen['unavailable'])<p>Arsip tidak tersedia: {{ implode(', ',$screen['unavailable']) }}</p>@endif
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Data terakhir</th><th>Penutupan</th><th>SMA20</th><th>RSI14</th><th>Volatilitas</th></tr></thead><tbody>@foreach($screen['rows'] as $row)<tr><td>{{ $row['identity'] }}<br><small>{{ $row['basis']==='split_and_dividend_adjusted'?'Disesuaikan':'Rekonstruksi' }}</small></td><td>{{ $row['date'] }} · {{ $row['state']==='STALE'?'Historis lama':'Historis' }}</td><td>{{ $row['currency'] }} {{ number_format($row['price'],2,',','.') }}</td><td>{{ number_format($row['sma20'],2,',','.') }}</td><td>{{ $row['rsi14'] }}</td><td>{{ $row['volatility'] }}%</td></tr>@endforeach</tbody></table></div>
+@endif
+</section>
 <section class="panel"><h2>Periksa riwayat harga</h2>
 <p>Gunakan file CSV asli dari seri arsip yang didukung. Hasil pemeriksaan tidak disimpan ke database katalog.</p>
 <form method="post" action="{{ route('ii.global-market.history') }}" enctype="multipart/form-data">
 @csrf
-<div><label for="gm-identity">Instrumen</label><select name="identity" id="gm-identity" required>@foreach($series as $item)<option value="{{ $item['id'] }}">{{ $item['id'] }} · {{ $item['cur'] }} · {{ $item['first'] }} – {{ $item['last'] }}</option>@endforeach</select></div>
+<div><label for="gm-identity">Instrumen</label><select name="identity" id="gm-identity" required>@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? null)===$item['id'])>{{ $item['id'] }} · {{ $item['cur'] }} · {{ $item['first'] }} – {{ $item['last'] }}</option>@endforeach</select></div>
 <div><label for="gm-history">File CSV (maksimal 2 MB)</label><input type="file" name="history" id="gm-history" accept=".csv,text/csv" required></div>
 <label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin menggunakan arsip ini untuk penelitian.</label>
 <button class="button" type="submit">Periksa riwayat</button>
@@ -63,6 +89,7 @@
 <div class="gm-tile"><span class="caption">Penutupan terakhir</span><strong>{{ number_format($history['insight']['price'],2,',','.') }}</strong><span class="note">{{ $history['insight']['last_date'] }}</span></div>
 <div class="gm-tile"><span class="caption">Rata-rata 20 observasi</span><strong>{{ number_format($history['insight']['sma20'],2,',','.') }}</strong></div>
 </div>
+@include('ii.partials.global-history-chart',['history'=>$history])
 <p class="note">Dasar harga: {{ $history['source_price_basis']==='split_and_dividend_adjusted' ? 'disesuaikan dividen dan pemecahan saham' : 'rekonstruksi sumber, belum terverifikasi' }}. Kalender perdagangan, identitas dan satuan volume belum diverifikasi. Tidak ada izin transaksi.</p>
 <details><summary>Bukti sumber</summary><p>{{ $history['source_commit'] }} · {{ $history['source_sha256'] }}</p></details>
 @endif

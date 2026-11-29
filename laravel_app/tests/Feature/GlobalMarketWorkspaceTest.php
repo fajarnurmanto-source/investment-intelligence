@@ -45,6 +45,8 @@ final class GlobalMarketWorkspaceTest extends TestCase
         $payload=json_encode(['sources'=>[],'rows'=>[['identity'=>'00700@XHKG','symbol'=>'00700','name'=>'Tencent fixture','mic'=>'XHKG','exchange_default_currency'=>'HKD','source_type'=>'stock']]],JSON_THROW_ON_ERROR);
         DB::table('ii_global_catalog_snapshots')->insert(['user_id'=>$owner->id,'source_commit'=>GlobalSecurityMaster::COMMIT,'payload'=>$payload,'payload_sha256'=>hash('sha256',$payload),'row_count'=>1,'created_at'=>now()]);
         $this->actingAs($owner)->get('/ii/global-market?q=Tencent')->assertOk()->assertSee('Tencent fixture')->assertSee('00700');
+        $this->get('/ii/global-market?instrument=00700%40XHKG')->assertOk()->assertSee('Tencent fixture')->assertSee('Belum diketahui')->assertViewHas('profile',fn($p)=>$p['identity']==='00700@XHKG');
+        $this->get('/ii/global-market?instrument=00700')->assertNotFound();
         $this->get('/ii/global-market?q=unmatched')->assertOk()->assertSee('Tidak ditemukan instrumen');
         DB::table('ii_global_catalog_snapshots')->update(['payload_sha256'=>str_repeat('0',64)]);
         $this->get('/ii/global-market?q=Tencent')->assertStatus(503)->assertDontSee('Tencent fixture');
@@ -98,6 +100,14 @@ final class GlobalMarketWorkspaceTest extends TestCase
                 self::assertSame(200,$response->getStatusCode(),$item['id'].' '.($response->original instanceof \Illuminate\View\View ? ($response->original->getData()['notice'] ?? '') : ''));
                 $response->assertSee('Arsip berhasil diperiksa')->assertSee($item['id'])
                     ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && $h['source_sha256']===$sourceSha && $h['source_blob']===$item['blob'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
+                $h=$response->original->getData()['history'];
+                self::assertCount(250,$h['chart']);
+                self::assertSame($item['last'],$h['chart'][249]['date']);
+                self::assertEqualsWithDelta($h['insight']['price'],$h['chart'][249]['close'],0.00005);
+                self::assertEqualsWithDelta($h['insight']['sma20'],$h['chart'][249]['sma20'],0.00005);
+                self::assertEqualsWithDelta($h['insight']['sma50'],$h['chart'][249]['sma50'],0.00005);
+                self::assertGreaterThanOrEqual(0,$h['volatility20_pct']);
+                $response->assertSee('gm-chart-svg')->assertSee('Volatilitas 20 observasi');
                 $total+=$item['count'];
             }
             self::assertSame(13419,$total);
@@ -106,5 +116,31 @@ final class GlobalMarketWorkspaceTest extends TestCase
             $this->travelBack();
             putenv($previous===false?'II_RUNTIME_ROOT':'II_RUNTIME_ROOT='.$previous);
         }
+    }
+
+    public function test_acquisition_and_screen_use_only_pinned_sources(): void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if (!$root) $this->markTestSkipped('Dedicated actual-source acceptance only.');
+        $manifest=\App\Services\PinnedGlobalHistorySource::manifest();
+        $responses=[];
+        foreach($manifest['series'] as $i=>$item) {
+            $bytes=file_get_contents($root.'/history-'.$i.'.csv');
+            $responses[\App\Services\PinnedGlobalHistorySource::url($manifest,$item)]=fn()=>\Illuminate\Support\Facades\Http::response($bytes,200);
+        }
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake($responses);
+        $this->actingAs($this->owner());
+        $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS'])->assertSessionHasErrors('rights');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+        $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertOk()
+            ->assertSee('gm-chart-svg')->assertViewHas('history',fn($h)=>$h['source_rows']===2718 && !$h['stored']);
+        $this->travel(61)->seconds();
+        try {
+            $this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1'])->assertOk()
+                ->assertViewHas('screen',fn($s)=>$s['available']===5 && count($s['rows'])===5 && !$s['stored'] && !$s['trading_authorized']);
+            \Illuminate\Support\Facades\Http::assertSentCount(6);
+            self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
+        } finally { $this->travelBack(); }
     }
 }

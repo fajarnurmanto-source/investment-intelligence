@@ -52,6 +52,10 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
         Route::get('/global-market', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'index'])->name('global-market.index');
         Route::post('/global-market/preview', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'preview'])
             ->middleware('throttle:6,1')->name('global-market.preview');
+        Route::post('/global-market/acquire', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'acquire'])
+            ->middleware('throttle:3,1')->name('global-market.acquire');
+        Route::post('/global-market/screen', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'screen'])
+            ->middleware('throttle:2,1')->name('global-market.screen');
         Route::post('/global-market/history', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'history'])
             ->middleware('throttle:6,1')->name('global-market.history');
 
