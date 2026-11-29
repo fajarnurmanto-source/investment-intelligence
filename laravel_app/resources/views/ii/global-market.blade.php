@@ -1,0 +1,71 @@
+@extends('ii.layout')
+@section('title','Pasar global')
+@section('surface','ii-light-content')
+@push('styles')
+<style>
+.gm{max-width:1180px;margin:auto;display:grid;gap:22px}.gm>*{min-width:0}.gm h1{font-size:clamp(1.7rem,3vw,2.5rem);margin:0 0 8px;color:white}.gm h2{font-size:1.15rem;margin:0 0 12px}.gm p{margin:0 0 12px;line-height:1.55}.gm-hero{padding:clamp(20px,4vw,36px);border-radius:24px;background:radial-gradient(ellipse at 95% 0%,#367c79,transparent 60%),linear-gradient(125deg,#142a40,#204956);color:#fff;box-shadow:var(--ii-shadow)}.gm-hero p{color:#dceced;max-width:680px}.gm-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.gm-tile{border:1px solid var(--ii-border);border-radius:18px;padding:20px;background:#fff;box-shadow:var(--ii-shadow)}.gm-tile strong{display:block;font-size:clamp(1.4rem,3vw,2.15rem);color:var(--ii-navy);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.gm-columns{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}.gm .panel{min-width:0}.gm form{display:grid;gap:12px}.gm-search{display:flex;gap:10px;align-items:end}.gm-search>div{flex:1;min-width:0}.gm-check{display:flex;gap:10px;align-items:start;font-weight:400}.gm-check input{width:auto;flex:none;margin-top:5px}.gm .note{font-size:.85rem;color:var(--muted)}.gm table{min-width:520px}.gm td{overflow-wrap:anywhere}.gm .tablewrap{max-width:100%}.gm-bourse{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--ii-border);padding:10px 0}.gm-bourse:last-child{border-bottom:0}.gm details{overflow-wrap:anywhere}.gm summary{cursor:pointer;font-weight:650}.gm .button{width:fit-content}.gm label{display:block}.gm .gm-check{display:flex}.gm-status{border-radius:12px;background:#eef4f4;padding:12px;margin-bottom:12px;color:#204956}@media(max-width:850px){.gm-columns{grid-template-columns:1fr}}@media(max-width:540px){.gm-tiles{grid-template-columns:1fr;gap:8px}.gm-tile{padding:14px}.gm-search{flex-direction:column;align-items:stretch}.gm-search .button{width:100%}}@supports(backdrop-filter:blur(12px)){.gm-tile{background:rgba(255,255,255,.86);backdrop-filter:blur(12px)}}
+</style>
+@endpush
+@section('content')
+<div class="gm">
+<header class="gm-hero"><p>Riset saham / Internasional</p><h1>Pasar global</h1><p>Temukan instrumen lintas bursa dan periksa riwayat harga untuk penelitian Anda.</p></header>
+<div class="gm-tiles">
+<div class="gm-tile"><span class="caption">Instrumen tersimpan</span><strong>{{ $catalog === null ? '—' : number_format($catalog['rows'],0,',','.') }}</strong><span class="note">Katalog penelitian Anda</span></div>
+<div class="gm-tile"><span class="caption">Cakupan sumber katalog</span><strong>{{ count($exchanges) }} bursa</strong><span class="note">{{ number_format(array_sum(array_column($exchanges,4)),0,',','.') }} instrumen dalam sumber referensi</span></div>
+<div class="gm-tile"><span class="caption">Arsip harga yang didukung</span><strong>{{ count($series) }} seri</strong><span class="note">Bukan harga langsung</span></div>
+</div>
+@if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
+@if($errors->any())<div class="error" role="alert">Periksa pilihan, masukan dan izin penggunaan data.</div>@endif
+<div class="gm-columns">
+<section class="panel" aria-labelledby="gm-search-title">
+<h2 id="gm-search-title">Cari instrumen</h2>
+@if($catalog && $catalog['stored'])
+<form method="get" action="{{ route('ii.global-market.index') }}"><div class="gm-search"><div><label for="gm-query">Kode saham atau nama perusahaan</label><input id="gm-query" name="q" value="{{ $q }}" maxlength="128" required placeholder="Contoh: AAPL atau Tencent"></div><button class="button" type="submit">Cari</button></div></form>
+@elseif($catalog)
+<div class="gm-status" role="status">Katalog belum tersimpan. Anda dapat mencari pada file sumber lokal tanpa impor database.</div>
+<form method="post" action="{{ route('ii.global-market.preview') }}">
+@csrf
+<div><label for="gm-query">Kode saham atau nama perusahaan</label><input id="gm-query" name="q" value="{{ $q }}" maxlength="128" required placeholder="Contoh: Tencent"></div>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin menelaah file sumber ini untuk penelitian.</label>
+<button class="button" type="submit">Cari pada arsip lokal</button>
+</form>
+@endif
+@if($search !== null)
+@if($search['status']==='PREVIEW_ONLY')<p class="gm-status">Hasil dari arsip lokal tervalidasi · tidak disimpan ke database.</p>@endif
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Bursa</th><th>Mata uang bursa</th><th>Jenis</th></tr></thead><tbody>
+@forelse($search['matches'] as $row)
+<tr><td><strong>{{ $row['symbol'] }}</strong><br>{{ $row['name'] }}</td><td>{{ $row['mic'] }}</td><td>{{ $row['exchange_default_currency'] }}</td><td>{{ $row['source_type']==='stock' ? 'Saham' : 'Dana' }}</td></tr>
+@empty<tr><td colspan="4">Tidak ditemukan instrumen yang cocok.</td></tr>@endforelse
+</tbody></table></div>
+<p class="note">Maksimal 100 hasil. Mata uang bursa bukan konfirmasi mata uang masing-masing instrumen.</p>
+@endif
+
+</section>
+<section class="panel"><h2>Cakupan katalog referensi</h2>
+@foreach($exchanges as $exchange=>$spec)<div class="gm-bourse"><span>{{ $exchange }} <small class="note">{{ $spec[2] }}</small></span><strong>{{ number_format($spec[4],0,',','.') }}</strong></div>@endforeach
+<p class="note">Daftar referensi bukan verifikasi listing aktif atau kesiapan data harga.</p>
+</section>
+</div>
+<section class="panel"><h2>Periksa riwayat harga</h2>
+<p>Gunakan file CSV asli dari seri arsip yang didukung. Hasil pemeriksaan tidak disimpan ke database katalog.</p>
+<form method="post" action="{{ route('ii.global-market.history') }}" enctype="multipart/form-data">
+@csrf
+<div><label for="gm-identity">Instrumen</label><select name="identity" id="gm-identity" required>@foreach($series as $item)<option value="{{ $item['id'] }}">{{ $item['id'] }} · {{ $item['cur'] }} · {{ $item['first'] }} – {{ $item['last'] }}</option>@endforeach</select></div>
+<div><label for="gm-history">File CSV (maksimal 2 MB)</label><input type="file" name="history" id="gm-history" accept=".csv,text/csv" required></div>
+<label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin menggunakan arsip ini untuk penelitian.</label>
+<button class="button" type="submit">Periksa riwayat</button>
+</form>
+@if($history)
+<div class="gm-status" role="status">Arsip berhasil diperiksa. Data historis, bukan harga saat ini.</div>
+<h3>{{ $history['identity'] }} · {{ $history['currency'] }}</h3>
+<div class="gm-tiles">
+<div class="gm-tile"><span class="caption">Observasi</span><strong>{{ number_format($history['source_rows'],0,',','.') }}</strong></div>
+<div class="gm-tile"><span class="caption">Penutupan terakhir</span><strong>{{ number_format($history['insight']['price'],2,',','.') }}</strong><span class="note">{{ $history['insight']['last_date'] }}</span></div>
+<div class="gm-tile"><span class="caption">Rata-rata 20 observasi</span><strong>{{ number_format($history['insight']['sma20'],2,',','.') }}</strong></div>
+</div>
+<p class="note">Dasar harga: {{ $history['source_price_basis']==='split_and_dividend_adjusted' ? 'disesuaikan dividen dan pemecahan saham' : 'rekonstruksi sumber, belum terverifikasi' }}. Kalender perdagangan, identitas dan satuan volume belum diverifikasi. Tidak ada izin transaksi.</p>
+<details><summary>Bukti sumber</summary><p>{{ $history['source_commit'] }} · {{ $history['source_sha256'] }}</p></details>
+@endif
+</section>
+</div>
+@endsection

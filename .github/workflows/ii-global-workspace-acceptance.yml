@@ -1,0 +1,48 @@
+name: II Global Workspace Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-global-workspace-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - run: composer --no-plugins --no-scripts install --no-interaction --prefer-dist --no-progress
+      - name: Actual catalog and historical file uploads
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          commit=fa92a67eb917ce8115d067f9a68973123d2e3181
+          mkdir -p "$tmp/catalog-source/$commit"
+          for exchange in NASDAQ NYSE AMEX HKEX SSE SZSE BSE; do
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/catalog-source/$commit/$exchange.csv" "https://raw.githubusercontent.com/irachex/open-stock-data/$commit/symbols/$exchange.csv"
+          done
+          base='https://raw.githubusercontent.com/AndyLongest/HistoricalIndexPrices/bdb5c01084b314a94edfad155547d9373d0d8191/data'
+          i=0
+          for series in sp500/constituents/AAPL hsi/constituents/HK0700 nikkei225/constituents/JP7203 csi300/constituents/SH601318 eurostoxx50/constituents/SAP.DE; do
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/history-$i.csv" "$base/$series/prices_daily.csv"
+            i=$((i+1))
+          done
+          II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=GlobalMarketWorkspaceTest
+          test ! -e database/database.sqlite
+          echo II_GLOBAL_WORKSPACE_ACTUAL_SOURCE_ACCEPTANCE=PASS

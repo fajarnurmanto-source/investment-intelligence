@@ -1,0 +1,90 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\GlobalCatalogWarehouse;
+use App\Services\GlobalSecurityMaster;
+use App\Services\GlobalEquityHistoryReview;
+use App\Services\IdxDailyEvidenceWarehouse;
+use Illuminate\Http\Request;
+
+final class GlobalMarketWorkspaceController extends Controller
+{
+    private function authorizeLocal(Request $request): int
+    {
+        abort_unless(in_array($request->ip(), ['127.0.0.1', '::1'], true)
+            && in_array(strtolower($request->getHost()), ['localhost', '127.0.0.1', '::1'], true), 403);
+        $owner = (int) $request->user()->id;
+        abort_unless(app(IdxDailyEvidenceWarehouse::class)->isOwner($owner), 403);
+        return $owner;
+    }
+
+    public function index(Request $request, GlobalCatalogWarehouse $warehouse)
+    {
+        $owner = $this->authorizeLocal($request);
+        $q = $request->query('q', '');
+        if (!is_string($q) || strlen($q) > 128 || !preg_match('//u', $q)) {
+            return $this->page('', null, null, 'Gunakan kata pencarian maksimal 128 byte.', 422);
+        }
+        try {
+            $catalog = $warehouse->summary($owner);
+            $search = trim($q) !== '' ? $warehouse->search($owner, $q) : null;
+            return $this->page($q, $catalog, $search);
+        } catch (\Throwable) {
+            return $this->page($q, null, null, 'Katalog belum dapat diperiksa. Data tidak ditampilkan.', 503);
+        }
+    }
+
+    public function preview(Request $request, GlobalCatalogWarehouse $warehouse)
+    {
+        $owner = $this->authorizeLocal($request);
+        $validated = $request->validate(['q'=>['required','string','max:128'],'rights'=>['accepted']]);
+        $runtime = getenv('II_RUNTIME_ROOT');
+        if (!is_string($runtime) || $runtime === '') {
+            return $this->page('', $warehouse->summary($owner), null, 'Folder sumber lokal belum tersedia.', 422);
+        }
+        $directory = rtrim($runtime, '/\\').DIRECTORY_SEPARATOR.'catalog-source'.DIRECTORY_SEPARATOR.GlobalSecurityMaster::COMMIT;
+        try {
+            $search = $warehouse->previewSearch($owner, $directory, $validated['q']);
+            return $this->page($validated['q'], $warehouse->summary($owner), $search);
+        } catch (\InvalidArgumentException) {
+            return $this->page('', null, null, 'Arsip katalog lokal belum lengkap atau gagal pemeriksaan integritas.', 422);
+        } catch (\Throwable) {
+            return $this->page('', null, null, 'Katalog lokal belum dapat diperiksa.', 503);
+        }
+    }
+
+    public function history(Request $request, GlobalEquityHistoryReview $review, GlobalCatalogWarehouse $warehouse)
+    {
+        $owner = $this->authorizeLocal($request);
+        $validated = $request->validate([
+            'identity' => ['required', 'string', 'max:64'],
+            'history' => ['required', 'file', 'max:2048'],
+            'rights' => ['accepted'],
+        ]);
+        try {
+            $raw = file_get_contents($request->file('history')->getRealPath(), false, null, 0, 2097153);
+            if (!is_string($raw)) throw new \InvalidArgumentException();
+            $result = $review->review($validated['identity'], $raw);
+            return $this->page('', $warehouse->summary($owner), null, null, 200, $result);
+        } catch (\InvalidArgumentException $exception) {
+            $reason = $exception->getMessage();
+            if (preg_match('/^II_EQUITY_HISTORY_[A-Z_]+$/D', $reason)) {
+                return $this->page('', null, null, 'File tidak cocok dengan arsip historis yang didukung. ('.$reason.')', 422);
+            }
+            return $this->page('', null, null, 'File tidak cocok dengan arsip historis yang didukung.', 422);
+        } catch (\Throwable) {
+            return $this->page('', null, null, 'Riwayat belum dapat diperiksa.', 503);
+        }
+    }
+
+    private function page(string $q, ?array $catalog, ?array $search, ?string $notice = null, int $status = 200, ?array $history = null)
+    {
+        $exchanges = GlobalSecurityMaster::EXCHANGES;
+        $manifest = json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')), true, 32, JSON_THROW_ON_ERROR);
+        $series = $manifest['series'];
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series'), $status)
+            ->header('Cache-Control', 'private, no-store')
+            ->header('X-Content-Type-Options', 'nosniff');
+    }
+}

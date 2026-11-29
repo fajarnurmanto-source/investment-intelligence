@@ -49,6 +49,12 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
         Route::post('/market-intelligence', [\App\Http\Controllers\IdxMarketIntelligenceController::class, 'analyze'])
             ->middleware('throttle:6,1')->name('market-intelligence.analyze');
 
+        Route::get('/global-market', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'index'])->name('global-market.index');
+        Route::post('/global-market/preview', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'preview'])
+            ->middleware('throttle:6,1')->name('global-market.preview');
+        Route::post('/global-market/history', [\App\Http\Controllers\GlobalMarketWorkspaceController::class, 'history'])
+            ->middleware('throttle:6,1')->name('global-market.history');
+
         Route::get('/market-data', [MarketDataWorkspaceController::class, 'index'])->name('market-data.index');
         Route::post('/market-data/policy', [MarketDataWorkspaceController::class, 'policy'])
             ->middleware('throttle:5,1')->name('market-data.policy');
