@@ -44,5 +44,6 @@ jobs:
             i=$((i+1))
           done
           II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=GlobalMarketWorkspaceTest
+          II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=GlobalResearchWarehouseTest
           test ! -e database/database.sqlite
           echo II_GLOBAL_WORKSPACE_ACTUAL_SOURCE_ACCEPTANCE=PASS

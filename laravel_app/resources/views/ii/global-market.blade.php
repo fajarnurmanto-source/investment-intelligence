@@ -14,6 +14,8 @@
 <div class="gm-tile"><span class="caption">Cakupan sumber katalog</span><strong>{{ count($exchanges) }} bursa</strong><span class="note">{{ number_format(array_sum(array_column($exchanges,4)),0,',','.') }} instrumen dalam sumber referensi</span></div>
 <div class="gm-tile"><span class="caption">Arsip harga yang didukung</span><strong>{{ count($series) }} seri</strong><span class="note">Bukan harga langsung</span></div>
 </div>
+@if(session('global_research_notice'))<p role="status">{{ session('global_research_notice') }}</p>@endif
+@if($researchUnavailable)<p role="alert">Sebagian data penelitian belum dapat diperiksa.</p>@endif
 @if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
 @if($errors->any())<div class="error" role="alert">Periksa pilihan, masukan dan izin penggunaan data.</div>@endif
 <div class="gm-columns">
@@ -49,6 +51,9 @@
 @if($profile)
 <section class="panel" aria-labelledby="gm-profile"><h2 id="gm-profile">{{ $profile['name'] }} · {{ $profile['symbol'] }}</h2>
 <div class="gm-tiles"><div class="gm-tile"><span class="caption">Bursa</span><strong>{{ $profile['mic'] }}</strong></div><div class="gm-tile"><span class="caption">Jenis instrumen</span><strong>{{ $profile['source_type']==='stock'?'Saham':'Dana' }}</strong></div><div class="gm-tile"><span class="caption">Mata uang instrumen</span><strong>{{ $profile['currency'] ?? 'Belum diketahui' }}</strong></div></div>
+<form method="post" action="{{ route('ii.global-market.research') }}">@csrf
+<input type="hidden" name="identity" value="{{ $profile['identity'] }}">
+<button class="button" name="action" value="{{ in_array($profile['identity'],$watchlist,true)?'unwatch':'watch' }}">{{ in_array($profile['identity'],$watchlist,true)?'Hapus dari watchlist':'Tambahkan ke watchlist' }}</button></form>
 <p class="note">Identitas dari katalog sumber, bukan konfirmasi listing aktif. Mata uang default bursa: {{ $profile['exchange_default_currency'] }}.</p>
 @if(in_array($profile['identity'],array_column($series,'id'),true))
 <p>Arsip harga didukung. Pilih file asli di bawah untuk melihat grafik dan indikator.</p><a href="#gm-history">Periksa arsip harga</a>
@@ -57,6 +62,28 @@
 @endif
 </section>
 @endif
+<section class="panel"><h2>Watchlist</h2>
+<p>{{ count($watchlist) }} instrumen pilihan dari katalog Anda.</p>
+@forelse($watchlist as $id)<div class="gm-bourse">@if(str_ends_with($id,'@XTAI'))<a href="{{ route('ii.global-market.index',['twq'=>$id]) }}#gm-taiwan">{{ $id }}</a>@else<a href="{{ route('ii.global-market.index',['instrument'=>$id]) }}">{{ $id }}</a>@endif<form method="post" action="{{ route('ii.global-market.research') }}">@csrf<input type="hidden" name="identity" value="{{ $id }}"><button class="button" name="action" value="unwatch">Hapus</button></form></div>@empty<p>Belum ada instrumen pilihan.</p>@endforelse
+</section>
+<section class="panel" id="gm-taiwan"><h2>Taiwan Stock Exchange</h2><p>Data penutupan harian resmi, bukan harga realtime. Terpisah dari katalog tujuh bursa.</p>
+<form method="post" action="{{ route('ii.global-market.research') }}">@csrf<button class="button" name="action" value="twse">Ambil dan simpan data harian</button></form>
+@if($taiwan['date'])
+<p role="status">{{ $taiwan['coverage'] }} instrumen · {{ $taiwan['date'] }} · usia {{ $taiwan['age_days'] }} hari. {{ $taiwan['age_days']>7?'Data lama':'Data penutupan terakhir yang diperoleh' }}.</p>
+<form method="get" action="{{ route('ii.global-market.index') }}#gm-taiwan"><label for="twq">Cari instrumen Taiwan</label><input id="twq" name="twq" maxlength="128" value="{{ is_string(request('twq'))?request('twq'):'' }}"><label for="tws">Urutkan</label><select id="tws" name="tws">@foreach(['identity'=>'Kode','volume_desc'=>'Volume terbesar','change_desc'=>'Perubahan intraday terbesar'] as $k=>$label)<option value="{{ $k }}" @selected(request('tws','identity')===$k)>{{ $label }}</option>@endforeach</select><button class="button">Saring</button></form>
+<p>{{ $taiwan['matched'] }} hasil cocok, maksimal 100 ditampilkan.</p>
+<div class="tablewrap"><table><thead><tr><th>Instrumen</th><th>Penutupan (TWD)</th><th>Volume</th><th>Intraday</th><th>Watchlist</th></tr></thead><tbody>@foreach($taiwan['rows'] as $row)<tr><td>{{ $row['identity'] }} · {{ $row['name'] }}</td><td>{{ $row['close'] }}</td><td>{{ number_format($row['volume'],0,',','.') }}</td><td>{{ $row['intraday_pct'] }}%</td><td><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<input type="hidden" name="identity" value="{{ $row['identity'] }}"><button class="button" name="action" value="{{ in_array($row['identity'],$watchlist,true)?'unwatch':'watch' }}">{{ in_array($row['identity'],$watchlist,true)?'Hapus':'Simpan' }}</button></form></td></tr>@endforeach</tbody></table></div>
+<p class="note">Perubahan intraday dihitung dari pembukaan ke penutupan, bukan perubahan terhadap penutupan sebelumnya. Sumber: TWSE / Taiwan FSC, <a href="https://data.gov.tw/en/datasets/11549">dataset 11549</a>, <a href="https://data.gov.tw/license">Open Government Data License v1.0</a>.</p>
+@else<p>Belum ada snapshot tersimpan.</p>@endif
+</section>
+<section class="panel"><h2>Arsip harga tersimpan</h2>
+<form method="post" enctype="multipart/form-data" action="{{ route('ii.global-market.research') }}">@csrf
+<label for="gm-store-identity">Instrumen</label><select id="gm-store-identity" name="identity">@foreach($series as $item)<option value="{{ $item['id'] }}">{{ $item['id'] }}</option>@endforeach</select>
+<label for="gm-store-file">CSV asli</label><input id="gm-store-file" type="file" name="history" required accept=".csv">
+<label for="gm-storage-rights">Referensi izin penyimpanan histori</label><input id="gm-storage-rights" name="rights_reference" maxlength="400" required>
+<button class="button" name="action" value="store_history">Simpan arsip</button></form>
+@forelse($archives as $archive)<div class="gm-bourse"><span>{{ $archive['identity'] }} · {{ $archive['last_date'] }}</span><strong>{{ $archive['observations'] }} observasi</strong></div>@empty<p>Belum ada arsip tersimpan.</p>@endforelse
+</section>
 <section class="panel"><h2>Ambil arsip harga</h2><p>Ambil arsip historis yang telah ditetapkan, tanpa API berbayar atau penyimpanan permanen.</p>
 <form method="post" action="{{ route('ii.global-market.acquire') }}">@csrf
 <label for="gm-acquire-identity">Instrumen</label><select name="identity" id="gm-acquire-identity">@foreach($series as $item)<option value="{{ $item['id'] }}" @selected(($profile['identity'] ?? $history['identity'] ?? null)===$item['id'])>{{ $item['id'] }}</option>@endforeach</select>

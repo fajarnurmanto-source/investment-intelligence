@@ -116,12 +116,49 @@ final class GlobalMarketWorkspaceController extends Controller
         }
     }
 
+    public function research(Request $request, \App\Services\GlobalResearchWarehouse $research)
+    {
+        $owner=$this->authorizeLocal($request);
+        $input=$request->validate(['action'=>['required','in:watch,unwatch,store_history,twse'],
+            'identity'=>['nullable','string','max:64'],'history'=>['nullable','file','max:2048'],
+            'rights_reference'=>['nullable','string','max:400']]);
+        try {
+            switch($input['action']){
+                case 'watch':
+                case 'unwatch':
+                    $research->watch($owner,$input['identity']??'',$input['action']==='watch');
+                    break;
+                case 'store_history':
+                    if (!$request->hasFile('history')) throw new \InvalidArgumentException('II_GLOBAL_HISTORY_REQUIRED');
+                    $raw=file_get_contents($request->file('history')->getRealPath(),false,null,0,2097153);
+                    $research->storePinned($owner,$input['identity']??'',$raw,$input['rights_reference']??'');
+                    break;
+                case 'twse':
+                    $snapshot=app(\App\Services\TwseDailySource::class)->acquire();
+                    $research->storeTwse($owner,$snapshot['raw']);
+                    break;
+            }
+            return redirect()->route('ii.global-market.index')->with('global_research_notice','Perubahan penelitian berhasil disimpan.');
+        } catch (\Throwable) {
+            return redirect()->route('ii.global-market.index')->withErrors(['research'=>'Operasi belum berhasil. Periksa data, izin, atau koneksi sumber.']);
+        }
+    }
+
     private function page(string $q, ?array $catalog, ?array $search, ?string $notice = null, int $status = 200, ?array $history = null, ?array $profile = null, ?array $screen = null)
     {
         $exchanges = GlobalSecurityMaster::EXCHANGES;
         $manifest = json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')), true, 32, JSON_THROW_ON_ERROR);
         $series = $manifest['series'];
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen'), $status)
+        $research=app(\App\Services\GlobalResearchWarehouse::class);
+        $owner=(int)request()->user()->id;
+        $watchlist=[];$archives=[];$taiwan=['rows'=>[],'date'=>null,'age_days'=>null];$researchUnavailable=false;
+        try {
+            $watchlist=$research->watchlist($owner);
+            $archives=$research->stored($owner);
+            $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
+            $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
+        } catch (\Throwable) { $researchUnavailable=true; }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }

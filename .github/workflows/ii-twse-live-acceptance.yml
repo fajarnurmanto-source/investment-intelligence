@@ -1,0 +1,39 @@
+name: II TWSE Live Acceptance
+on:
+  pull_request:
+    branches: [development]
+    paths:
+      - 'laravel_app/**'
+      - '.github/workflows/ii-twse-live-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: laravel_app
+    env:
+      APP_ENV: testing
+      APP_KEY: 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+      DB_CONNECTION: sqlite
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - run: composer --no-plugins --no-scripts install --no-interaction --prefer-dist --no-progress
+      - name: Live official daily data, integrity and freshness
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          export DB_DATABASE="$tmp/ii.sqlite"
+          touch "$DB_DATABASE"
+          php artisan migrate --force
+          php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $u=App\Models\User::factory()->create(); $u->forceFill(["ii_research_role"=>"analyst"])->save(); Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->insert(["id"=>1,"user_id"=>$u->id,"configuration"=>"{}","created_at"=>now(),"updated_at"=>now()]); $source=app(App\Services\TwseDailySource::class); $h=$source->acquire(); $w=app(App\Services\GlobalResearchWarehouse::class); $r=$w->storeTwse($u->id,$h["raw"]); $read=$w->latestTaiwan($u->id); if (!$r["stored"] || count($read["rows"])<100 || $read["source_sha256"]!==$h["source_sha256"] || $w->storeTwse($u->id,$h["raw"])["status"]!=="UNCHANGED") throw new RuntimeException("II_TWSE_LIVE_INTEGRITY"); echo json_encode(["date"=>$h["date"],"age_days"=>$h["age_days"],"valid_rows"=>count($h["rows"]),"excluded"=>$h["excluded"],"source_sha256"=>$h["source_sha256"],"freshness"=>$h["age_days"]<=7?"RECENT_DAILY":"STALE"],JSON_THROW_ON_ERROR).PHP_EOL; echo "II_TWSE_LIVE_STORAGE=PASS".PHP_EOL; if ($h["age_days"]>7) throw new RuntimeException("II_TWSE_RECENCY_NOT_MET"); echo "II_TWSE_RECENCY=PASS".PHP_EOL;' | tee "$tmp/receipt"
+          grep -qx 'II_TWSE_LIVE_STORAGE=PASS' "$tmp/receipt"
+          grep -qx 'II_TWSE_RECENCY=PASS' "$tmp/receipt"

@@ -39,6 +39,7 @@ class ZeroCostAcquisitionPolicy
                 if ((string)$uri===PinnedGlobalHistorySource::url($manifest,$item)) return;
             }
         }
+        if ((string)$uri===TwseDailySource::URL) return;
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 
