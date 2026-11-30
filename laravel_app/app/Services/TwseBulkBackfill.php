@@ -1,0 +1,57 @@
+<?php
+namespace App\Services;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+
+final class TwseBulkBackfill
+{
+ private function owner(int $owner): void {if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TWSE_OWNER');}
+ public function seed(int $owner,string $from,string $to,int $limit=10): array {
+  $this->owner($owner);
+  foreach([$from,$to] as $m)if(!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$m)||$m<'2010-01'||$m>=now('Asia/Taipei')->format('Y-m'))throw new \InvalidArgumentException('II_BULK_RANGE');
+  if($from>$to||$limit<1||$limit>2000)throw new \InvalidArgumentException('II_BULK_RANGE');
+  $snapshot=app(GlobalResearchWarehouse::class)->latestTaiwan($owner);
+  $codes=[];foreach($snapshot['rows'] as $r)if(preg_match('/^([0-9]{4})@XTAI$/D',$r['identity'],$m))$codes[]=$m[1];
+  $watch=app(GlobalResearchWarehouse::class)->watchlist($owner);
+  usort($codes,fn($a,$b)=>(int)in_array($b.'@XTAI',$watch,true)<=>(int)in_array($a.'@XTAI',$watch,true) ?: strcmp($a,$b));
+  $codes=array_slice($codes,0,$limit);
+  $inserted=0;$batch=[];
+  for($m=new \DateTimeImmutable($to.'-01');$m->format('Y-m')>=$from;$m=$m->modify('-1 month')){
+   foreach($codes as $code){
+    $batch[]=['user_id'=>$owner,'code'=>$code,'month'=>$m->format('Y-m'),'status'=>'QUEUED','updated_at'=>now('UTC')];
+    if(count($batch)>=100){$inserted+=DB::table('ii_twse_bulk_jobs')->insertOrIgnore($batch);$batch=[];}
+   }
+  }
+  if($batch)$inserted+=DB::table('ii_twse_bulk_jobs')->insertOrIgnore($batch);
+  return ['status'=>'SEEDED','instruments'=>count($codes),'inserted'=>$inserted,'requests'=>0];
+ }
+ public function enable(int $owner,bool $enabled):void {
+  $this->owner($owner);DB::table('ii_twse_bulk_settings')->updateOrInsert(['user_id'=>$owner],['enabled'=>$enabled,'updated_at'=>now('UTC')]);
+ }
+ public function status(int $owner):array{
+  $this->owner($owner);return DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->selectRaw('status, count(*) as count')->groupBy('status')->pluck('count','status')->all();
+ }
+ public function tick(int $owner):array {
+  $this->owner($owner);
+  return Cache::lock('ii-twse-bulk-'.$owner,180)->block(2,function()use($owner){
+   if(!DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled'))return ['status'=>'DISABLED','requests'=>0];
+   $j=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))->orderByDesc('month')->orderBy('id')->first();
+   if(!$j)return ['status'=>'IDLE','requests'=>0];
+   $t=DB::table('ii_twse_bulk_jobs')->where('id',$j->id);
+   $t->update(['status'=>'RUNNING','attempts'=>$j->attempts+1,'next_attempt_at'=>now('UTC')->addMinutes(5),'updated_at'=>now('UTC')]);
+   $r=app(TwseMonthlyHistorySource::class)->run($owner,$j->code,$j->month);
+   $requests=$r['requests'];$status=$r['status'];$reason=$r['reason']??$status;
+   if(in_array($status,['STORED','ALREADY_STORED'],true))$status='OFFICIAL_STORED';
+   elseif($status==='BLOCKED_COST'||$status==='WAIT_QUOTA'||($status==='RETRY'&&in_array($reason,['II_CONNECTION_FAILED','II_TWSE_MONTH_HTTP'],true))){
+    $f=app(FinMindHistoryFallback::class)->run($owner,$j->code,$j->month);
+    $requests+=$f['requests'];
+    $status=in_array($f['status'],['STORED','ALREADY_STORED'],true)?'ALTERNATIVE_STORED':'RETRY';
+    $reason=$f['status'];
+   }elseif($status==='WAIT')$status='WAIT';
+   else $status='RETRY';
+   if($status==='RETRY'&&$j->attempts>=7)$status='NEEDS_REVIEW';
+   $t->update(['status'=>$status,'last_reason'=>$reason,'next_attempt_at'=>in_array($status,['OFFICIAL_STORED','ALTERNATIVE_STORED','NEEDS_REVIEW'],true)?null:now('UTC')->addMinutes($status==='WAIT'?2:1440),'updated_at'=>now('UTC')]);
+   return ['status'=>$status,'code'=>$j->code,'month'=>$j->month,'requests'=>$requests,'trading_authorized'=>false];
+  });
+ }
+}
