@@ -134,3 +134,20 @@ Artisan::command('ii:twse-cycle {action : enable|disable|run|scheduled} {--user=
 })->purpose('Manage official TWSE open-data acquisition');
 
 Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping();
+
+Artisan::command('ii:free-source-registry', function () {
+    $this->line(json_encode(app(\App\Services\FreeResearchSourceRegistry::class)->sources(),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
+    return 0;
+})->purpose('List eligible and quarantined research data sources');
+
+Artisan::command('ii:twse-history-backfill {--user=}', function () {
+    try {
+        $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$owner) throw new \InvalidArgumentException('II_TWSE_OWNER');
+        $this->line(json_encode(app(\App\Services\TwseHistoricalBackfill::class)->run($owner),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
+        return 0;
+    } catch (\Throwable $e) {
+        $this->error('II_TWSE_BACKFILL_FAILED');
+        return 1;
+    }
+})->purpose('Reconstruct Taiwan history from verified local daily archives without network');
