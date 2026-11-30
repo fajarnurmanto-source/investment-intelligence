@@ -151,3 +151,12 @@ Artisan::command('ii:twse-history-backfill {--user=}', function () {
         return 1;
     }
 })->purpose('Reconstruct Taiwan history from verified local daily archives without network');
+
+Artisan::command('ii:twse-monthly {code} {month} {--user=}', function () {
+    try {
+        $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$owner) throw new \InvalidArgumentException('II_TWSE_OWNER');
+        $this->line(json_encode(app(\App\Services\TwseMonthlyHistorySource::class)->run($owner,(string)$this->argument('code'),(string)$this->argument('month')),JSON_THROW_ON_ERROR));
+        return 0;
+    } catch (\Throwable) { $this->error('II_TWSE_MONTH_FAILED'); return 1; }
+})->purpose('Acquire one completed TWSE month for individual research, zero-cost only');

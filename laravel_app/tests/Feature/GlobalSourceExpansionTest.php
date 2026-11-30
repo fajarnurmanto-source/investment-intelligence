@@ -35,6 +35,6 @@ final class GlobalSourceExpansionTest extends TestCase
         self::assertSame('LOCAL_FALLBACK',$f->acquire($u->id)['status']);
         self::assertSame('BLOCKED_COST',$f->acquire($u->id)['reason']);
         Http::assertSentCount(1);
-        self::assertSame([],app(FreeResearchSourceRegistry::class)->eligible('XTAI','monthly_history'));
+        self::assertCount(1,app(FreeResearchSourceRegistry::class)->eligible('XTAI','monthly_history'));
     }
 }
