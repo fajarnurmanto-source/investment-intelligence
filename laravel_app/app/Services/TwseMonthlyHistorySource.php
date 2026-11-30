@@ -1,0 +1,90 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use GuzzleHttp\Psr7\Request;
+
+final class TwseMonthlyHistorySource
+{
+    public const URL='https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY';
+    public const RIGHTS='Owner-declared individual bulk backfill authorization 2026-11-30; no redistribution; zero cost only';
+
+    public function normalize(string $raw,string $code,string $month): array
+    {
+        if (!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||$month<'2010-01'||$month>=now('Asia/Taipei')->format('Y-m')||strlen($raw)>1048576) throw new \InvalidArgumentException('II_TWSE_MONTH_SCOPE');
+        $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);
+        $fields=['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'];
+        if (($j['stat']??null)!=='OK'||!is_array($j['fields']??null)||array_slice($j['fields'],0,9)!==$fields||!preg_match('/(?:^|\s)'.preg_quote($code,'/').'(?:\s|$)/u',(string)($j['title']??''))||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>31) throw new \RuntimeException('II_TWSE_MONTH_SCHEMA');
+        $rows=[];$seen=[];$excluded=0;
+        foreach($j['data'] as $r){
+            if(!is_array($r)||!array_is_list($r)||count($r)<9||!is_string($r[0])||!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$r[0],$m)) throw new \RuntimeException('II_TWSE_MONTH_ROW');
+            $date=sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]);
+            if(substr($date,0,7)!==$month||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]+1911)||isset($seen[$date])) throw new \RuntimeException('II_TWSE_MONTH_DATE');
+            $seen[$date]=true;$v=[];
+            foreach([3,4,5,6,1] as $i){
+                if(!is_string($r[$i])&&!is_numeric($r[$i])) break;
+                $n=str_replace(',','',(string)$r[$i]);
+                if(!preg_match('/^[0-9]+(?:\.[0-9]+)?$/D',$n)||!is_finite((float)$n)||(float)$n>1e15) break;
+                $v[]=(float)$n;
+            }
+            if(count($v)!==5||min(array_slice($v,0,4))<=0||$v[1]<max($v[0],$v[2],$v[3])||$v[2]>min($v[0],$v[3])||floor($v[4])!==$v[4]){$excluded++;continue;}
+            $rows[]=['date'=>$date,'open'=>$v[0],'high'=>$v[1],'low'=>$v[2],'close'=>$v[3],'volume'=>$v[4]];
+        }
+        if(!$rows) throw new \RuntimeException('II_TWSE_MONTH_NO_VALID_ROWS');
+        return ['rows'=>$rows,'excluded'=>$excluded,'sha256'=>hash('sha256',$raw)];
+    }
+
+    public function run(int $owner,string $code,string $month): array
+    {
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||$month<'2010-01'||$month>=now('Asia/Taipei')->format('Y-m')) throw new \InvalidArgumentException('II_TWSE_MONTH_SCOPE');
+        return Cache::lock('ii-twse-monthly-global',90)->block(2,function()use($owner,$code,$month){
+            $key=['user_id'=>$owner,'code'=>$code,'month'=>$month];
+            $table=DB::table('ii_twse_monthly_receipts');
+            $old=(clone $table)->where($key)->first();
+            if($old && $old->status==='STORED') return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>(int)$old->observations];
+            if((clone $table)->where('status','BLOCKED_COST')->exists()) return ['status'=>'BLOCKED_COST','requests'=>0];
+            if((clone $table)->where('next_attempt_at','>',now('UTC'))->exists()) return ['status'=>'WAIT','requests'=>0];
+            $url=self::URL.'?date='.str_replace('-','',$month).'01&stockNo='.$code.'&response=json';
+            app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
+            (clone $table)->updateOrInsert($key,['status'=>'PENDING','next_attempt_at'=>now('UTC')->addSeconds(30),'updated_at'=>now('UTC')]);
+            try{
+                $response=Http::connectTimeout(5)->timeout(20)->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->get($url);
+                $stream=$response->toPsrResponse()->getBody();
+                try{
+                    if($response->status()===402) throw new \RuntimeException('II_PAYMENT_REQUIRED');
+                    if($response->status()===429) throw new \RuntimeException('II_FREE_QUOTA_EXHAUSTED');
+                    if($response->status()!==200) throw new \RuntimeException('II_TWSE_MONTH_HTTP');
+                    $raw='';
+                    while(!$stream->eof()){
+                        $chunk=$stream->read(65536);
+                        if($chunk===''&&!$stream->eof()) throw new \RuntimeException('II_TWSE_MONTH_READ');
+                        $raw.=$chunk;
+                        if(strlen($raw)>1048576) throw new \RuntimeException('II_TWSE_MONTH_SIZE');
+                    }
+                } finally {$stream->close();}
+                $r=$this->normalize($raw,$code,$month);
+                DB::transaction(function()use($key,$owner,$code,$r,$raw,$url){
+                    $id=DB::table('ii_twse_monthly_receipts')->where($key)->value('id');
+                    foreach($r['rows'] as $row){
+                        $priceKey=['user_id'=>$owner,'identity'=>$code.'@XTAI','date'=>$row['date']];
+                        $v=array_diff_key($row,['date'=>true]);
+                        $existing=DB::table('ii_twse_history')->where($priceKey)->first();
+                        if($existing){
+                            foreach($v as $k=>$n) if((float)$existing->$k!==$n) throw new \RuntimeException('II_TWSE_HISTORY_CONFLICT');
+                        }else{
+                            DB::table('ii_twse_history')->insert($priceKey+$v+['currency'=>'TWD','source_sha256'=>$r['sha256'],'archive_id'=>$id,'price_basis'=>'SOURCE_REPORTED_UNVERIFIED','archive_kind'=>'MONTHLY']);
+                        }
+                    }
+                    DB::table('ii_twse_monthly_receipts')->where($key)->update(['status'=>'STORED','raw_base64'=>base64_encode($raw),'source_sha256'=>$r['sha256'],'source_url'=>$url,'rights_reference'=>self::RIGHTS,'observations'=>count($r['rows']),'updated_at'=>now('UTC')]);
+                });
+                return ['status'=>'STORED','requests'=>1,'observations'=>count($r['rows']),'excluded'=>$r['excluded'],'trading_authorized'=>false];
+            }catch(\Throwable $e){
+                $status=match($e->getMessage()){'II_PAYMENT_REQUIRED'=>'BLOCKED_COST','II_FREE_QUOTA_EXHAUSTED'=>'WAIT_QUOTA',default=>'RETRY'};
+                DB::table('ii_twse_monthly_receipts')->where($key)->update(['status'=>$status,'next_attempt_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
+                return ['status'=>$status,'requests'=>1,'observations'=>0];
+            }
+        });
+    }
+}

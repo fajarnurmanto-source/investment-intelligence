@@ -134,8 +134,8 @@ final class GlobalMarketWorkspaceController extends Controller
                     $research->storePinned($owner,$input['identity']??'',$raw,$input['rights_reference']??'');
                     break;
                 case 'twse':
-                    $snapshot=app(\App\Services\TwseDailySource::class)->acquire();
-                    $research->storeTwse($owner,$snapshot['raw']);
+                    $result=app(\App\Services\TwseSnapshotFallback::class)->acquire($owner);
+                    if ($result['fallback']) return redirect()->route('ii.global-market.index')->with('global_research_notice',$result['date']?'Sumber belum tersedia; menggunakan arsip lokal tanggal '.$result['date'].'.':'Sumber belum tersedia; belum ada arsip lokal.');
                     break;
             }
             return redirect()->route('ii.global-market.index')->with('global_research_notice','Perubahan penelitian berhasil disimpan.');
