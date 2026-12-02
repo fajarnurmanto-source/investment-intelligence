@@ -20,7 +20,7 @@
 @if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
 @if($errors->any())<div class="error" role="alert">Periksa pilihan, masukan dan izin penggunaan data.</div>@endif
 @php
-$tabs=['market'=>'Pasar','screener'=>'Screener','watchlist'=>'Watchlist','history'=>'Histori','data'=>'Pengaturan data'];
+$tabs=['market'=>'Pasar','screener'=>'Screener','watchlist'=>'Watchlist','history'=>'Histori','chart'=>'Grafik','data'=>'Pengaturan data'];
 $tab=$history?'history':($screen?'screener':(request()->has('twq')||request()->has('tws')||$search||$profile?'market':request()->query('tab','market')));
 if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 @endphp
@@ -126,6 +126,8 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 <label class="gm-check"><input type="checkbox" name="rights" value="1" required> Saya memiliki izin mengambil dan menelaah arsip sumber ini.</label><button class="button" type="submit">Buka dan analisis</button></form>
 </section>
 
+@elseif($tab==='chart')
+@include('ii.partials.tradingview-workspace')
 @elseif($tab==='data')
 <section class="panel"><h2>Pengisian histori otomatis Taiwan</h2><p>{{ $bulkEnabled?'Aktif':'Nonaktif' }} · {{ number_format(array_sum($bulkStatus),0,',','.') }} pekerjaan tersimpan.</p><div class="gm-tiles">@foreach(['QUEUED'=>'Antrean','OFFICIAL_STORED'=>'Selesai resmi','ALTERNATIVE_STORED'=>'Selesai alternatif','RETRY'=>'Coba kembali','WAIT'=>'Menunggu','RUNNING'=>'Berjalan','NEEDS_REVIEW'=>'Perlu diperiksa'] as $key=>$label)<div class="gm-tile"><span class="caption">{{ $label }}</span><strong>{{ number_format($bulkStatus[$key]??0,0,',','.') }}</strong></div>@endforeach</div></section>
 <section class="panel"><h2>Pembaruan harga harian</h2><p>TWSE · sumber resmi · pembaruan setelah penutupan.</p><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<button class="button" name="action" value="twse">Ambil dan simpan data harian</button></form></section>
