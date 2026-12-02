@@ -146,8 +146,15 @@ try{
 }catch(Throwable){$o['dependencies']['status']='MANIFEST_REVIEW';}
 echo json_encode($o,JSON_THROW_ON_ERROR);
 '@
-  $raw=($probe | & $php.Source 2>$null | Out-String).Trim()
-  $report.php.exit_code=$LASTEXITCODE
+  # A temporary script avoids Windows PowerShell 5.1 native stdin encoding/CLI behavior.
+  # Only this disposable probe is written, outside the application/runtime.
+  $probePath=Join-Path ([IO.Path]::GetTempPath()) ('ii-audit-'+[Guid]::NewGuid().ToString('N')+'.php')
+  try{
+   [IO.File]::WriteAllText($probePath,$probe,[Text.UTF8Encoding]::new($false))
+   $raw=(& $php.Source -f $probePath 2>$null | Out-String).Trim()
+   $report.php.exit_code=$LASTEXITCODE
+  }finally{if(Test-Path -LiteralPath $probePath){Remove-Item -LiteralPath $probePath -Force}}
+  if($report.php.exit_code -ne 0){throw 'PHP_READ_ONLY_PROBE_EXIT'}
   if($raw.Length -gt 1000000){throw 'PHP_OUTPUT_LIMIT'}
   $parsed=$raw | ConvertFrom-Json
   $report.php.version=$parsed.php_version

@@ -22,7 +22,7 @@ jobs:
         with:
           php-version: '8.4'
           extensions: mbstring, sqlite3, pdo_sqlite, zip, dom
-          coverage: none
+          coverage: xdebug
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: cp .env.example .env
       - run: touch database/database.sqlite
@@ -68,7 +68,10 @@ jobs:
           Write-Host "II_ALL_TRACKED_POWERSHELL_PARSE=$($files.Count)"
       - name: Verify Laravel Tinker one-shot execution
         run: php artisan tinker --execute="echo 'II_TINKER_CI=PASS';"
-      - run: php artisan test
+      - name: Execute regression with application method and line coverage
+        run: XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-clover "$RUNNER_TEMP/ii-coverage.xml" --coverage-text
+      - name: Account for every named application function
+        run: php ../tools/testing/ii-function-coverage.php "$RUNNER_TEMP/ii-coverage.xml" app
       - run: php artisan route:list
       - name: Assert active Laravel app has no Python runtime bridge
         run: '! grep -R -E "127\.0\.0\.1:8811|FastAPI|subprocess.*python|python(3)? " app config routes resources --exclude-dir=vendor'

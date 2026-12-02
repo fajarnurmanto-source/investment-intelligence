@@ -27,7 +27,10 @@ $db->exec('CREATE TABLE ii_audit_fixture (date TEXT, status TEXT)');
 $db->exec("INSERT INTO ii_audit_fixture VALUES ('2025-01-02','STORED')");
 $db->close();
 '@
-  $php | & php
+  $fixturePhp=Join-Path $fixture 'fixture.php'
+  [IO.File]::WriteAllText($fixturePhp,$php,[Text.UTF8Encoding]::new($false))
+  $cli=Get-Command php -CommandType Application -ErrorAction Stop | Select-Object -First 1
+  & $cli.Source -f $fixturePhp
   if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $db)){throw 'II_AUDIT_FIXTURE_SQLITE'}
  }finally{[Environment]::SetEnvironmentVariable('II_AUDIT_FIXTURE_DB',$old,'Process')}
  & git -C $root init -q
