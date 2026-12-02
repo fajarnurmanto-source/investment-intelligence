@@ -172,7 +172,7 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertCount(1,$r['series']);self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$r['information_mode']);
         self::assertFalse($r['series'][0]['pit_verified']);self::assertFalse($r['predictive_admitted']);
         $tw=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-02','2025-01-05');
-        self::assertArrayHasKey('TAIWAN_LOCAL',$tw['excluded_sources']);self::assertTrue($tw['partial']);
+        self::assertSame([],$tw['series']);self::assertFalse($tw['predictive_admitted']);
         Http::assertNothingSent();
     }
 }

@@ -25,7 +25,8 @@ final class SecFundamentalArchive
   if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw))||$a->rights_reference!==self::RIGHTS||$a->source_url!=='https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json')throw new \RuntimeException('II_SEC_ARCHIVE_INTEGRITY');
   $r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw);
   if($r['cik']!==$cik||$r['period_count']!==(int)$a->period_count)throw new \RuntimeException('II_SEC_ARCHIVE_PARITY');
-  return $r+['archive_id'=>$a->id,'origin'=>$origin,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$obs['observed_at'],'content_first_fetched_at'=>$a->fetched_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'publication_vintage_verified'=>false,'trading_authorized'=>false];
+  if($asOf!==null)$r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw,$asOf);
+  return $r+['filing_cutoff'=>$asOf,'archive_id'=>$a->id,'origin'=>$origin,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$obs['observed_at'],'content_first_fetched_at'=>$a->fetched_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'publication_vintage_verified'=>false,'trading_authorized'=>false];
  }
  public function importRaw(int $owner,string $cik,string $raw):array {
   $cik=$this->scope($owner,$cik);

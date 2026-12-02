@@ -67,4 +67,48 @@ final class TaiwanLocalHistory
   $sma=$n>=20 && !$conflicts && !$errors && $official===$n?array_sum(array_slice($close,-20))/20:null;
   return ['identity'=>$code.'@XTAI','rows'=>$rows,'provider_series'=>$providerRows,'official'=>$official,'alternative'=>$n-$official,'alternative_months'=>$months,'conflicts'=>$conflicts,'last'=>$last,'sma20'=>$sma,'requests'=>0,'calendar_verified'=>false,'provider_errors'=>$errors,'partial'=>!empty($errors),'trading_authorized'=>false];
  }
+
+ /** Reconstruct cutoff views from original receipts, never from the mutable
+  * derived TWSE price table. Monthly and daily sources remain separate. */
+ public function at(int $owner,string $code,string $from,string $to,string $asOf):array {
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||!UnifiedHistoricalMarketData::date($asOf)||$from>$to||$to>=$asOf)throw new \InvalidArgumentException('II_TAIWAN_HISTORY_SCOPE');
+  $out=[];$errors=[];$cutoff=$asOf.' 00:00:00';
+  $attempt=function(string $provider,callable $read)use(&$out,&$errors){
+   try{$out[$provider]=$read();}
+   catch(\Throwable $e){$errors[$provider]=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TAIWAN_PROVIDER_UNAVAILABLE';\Illuminate\Support\Facades\Log::warning('II_TAIWAN_CUTOFF_REVIEW',['provider'=>$provider,'reason'=>$errors[$provider]]);}
+  };
+  foreach(['TWSE_MONTHLY'=>'ii_twse_monthly_receipts','FINMIND'=>'ii_finmind_history_receipts'] as $provider=>$table){
+   $attempt($provider,function()use($owner,$code,$from,$to,$cutoff,$provider,$table){
+    $rows=[];$observed=null;
+    foreach(DB::table($table)->where(['user_id'=>$owner,'code'=>$code,'status'=>'STORED'])->whereBetween('month',[substr($from,0,7),substr($to,0,7)])->where('updated_at','<',$cutoff)->orderBy('month')->cursor() as $a){
+     $tw=$provider==='TWSE_MONTHLY';
+     $expected=$tw?TwseMonthlyHistorySource::URL.'?date='.str_replace('-','',$a->month).'01&stockNo='.$code.'&response=json':FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id='.$code.'&start_date='.$a->month.'-01&end_date='.(new \DateTimeImmutable($a->month.'-01'))->format('Y-m-t');
+     if(!is_string($a->raw_base64)||strlen($a->raw_base64)>1398104||$a->rights_reference!==($tw?TwseMonthlyHistorySource::RIGHTS:FinMindHistoryFallback::RIGHTS)||$a->source_url!==$expected)throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
+     $raw=base64_decode($a->raw_base64,true);
+     if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw)))throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
+     $v=$tw?app(TwseMonthlyHistorySource::class)->normalize($raw,$code,$a->month)['rows']:app(FinMindHistoryFallback::class)->normalize($raw,$code,$a->month);
+     if(count($v)!==(int)$a->observations)throw new \RuntimeException('II_TAIWAN_CUTOFF_COUNT');
+     foreach($v as $r)if($r['date']>=$from&&$r['date']<=$to){$rows[$r['date']]=$r+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$a->updated_at];$observed=max($observed??'',$a->updated_at);}
+    }
+    ksort($rows);return ['rows'=>array_values($rows),'locally_observed_at'=>$observed];
+   });
+  }
+  $attempt('TWSE_DAILY',function()use($owner,$code,$from,$to,$asOf){
+   $rows=[];$observed=null;
+   $dates=DB::table('ii_global_price_archives')->where(['user_id'=>$owner,'source'=>'TWSE_DAILY_OPEN_DATA','identity'=>'MARKET@XTAI'])->whereBetween('last_date',[$from,$to])->distinct()->orderBy('last_date')->pluck('last_date');
+   foreach($dates as $date){
+    $obs=app(TemporalEvidence::class)->latest($owner,'MARKET','TWSE_DAILY_OPEN_DATA',$date,$asOf);
+    if(!$obs)continue;
+    $a=DB::table('ii_global_price_archives')->where(['user_id'=>$owner,'source'=>'TWSE_DAILY_OPEN_DATA','identity'=>'MARKET@XTAI','last_date'=>$date,'source_sha256'=>$obs['content_sha256']])->first();
+    if(!$a||$a->rights_reference!==TwseDailySource::RIGHTS||!hash_equals($a->payload_sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_TAIWAN_DAILY_INTEGRITY');
+    $r=app(TwseDailySource::class)->normalize(json_decode($a->payload,true,32,JSON_THROW_ON_ERROR)['raw']);
+    if(!hash_equals($a->source_sha256,$r['source_sha256'])||$r['date']!==$date||count($r['rows'])!==(int)$a->observations)throw new \RuntimeException('II_TAIWAN_DAILY_COUNT');
+    foreach($r['rows'] as $v)if($v['identity']===$code.'@XTAI'){
+     $rows[]=$v+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$obs['observed_at']];$observed=max($observed??'',$obs['observed_at']);break;
+    }
+   }
+   return ['rows'=>$rows,'locally_observed_at'=>$observed];
+  });
+  return ['provider_series'=>$out,'provider_errors'=>$errors,'partial'=>!empty($errors),'publication_vintage_verified'=>false,'requests'=>0,'predictive_admitted'=>false];
+ }
 }

@@ -40,3 +40,5 @@ Consolidation follow-up: separate SEC discovery, explicit country/security linka
 43ea391 baseline 15/15 PASS. Unified Temporal Evidence & Version Tracking prioritized; additive shared observation ledger over existing deduplicated archive content, MARKET/REFERENCE/FUNDAMENTAL/ECONOMIC integrated. A→B→A fixture regression, cutoff, no network for local reads. Legacy history incomplete; original release vintages, feature-store integration and other mutable sources open. No deployment or GAP closure.
 
 Temporal initial CI failure is a changed exact integrity-error contract, not accepted corrupt data; separate missing-reference and raw corruption assertions, transaction timestamp and economic feed provenance, legacy rollback and owner guard, SEC read/analysis cutoff added. Latest CI pending.
+
+9da7c4e CI 15/15 PASS, 298 tests/2642 assertions. Taiwan original archive cutoff, daily A→B→A ledger, SEC reported filing cutoff before accession selection added; new CI pending. No true vintage claim or deployment.

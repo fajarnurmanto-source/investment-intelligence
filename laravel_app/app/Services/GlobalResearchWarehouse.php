@@ -82,14 +82,16 @@ final class GlobalResearchWarehouse
         return Cache::lock('ii-global-price-'.$owner,60)->block(2,function()use($owner,$key,$payload,$sha,$review){
             $this->owner($owner);
             return DB::transaction(function()use($key,$payload,$sha,$review){
+                $observed=now('UTC')->format('Y-m-d H:i:s');
                 $old=DB::table('ii_global_price_archives')->where($key)->first();
                 if($old){
                     if($old->payload!==$payload||!hash_equals($old->payload_sha256,$sha)) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
                 } else {
                     DB::table('ii_global_price_archives')->insert($key+['payload_sha256'=>$sha,'payload'=>$payload,
                         'rights_reference'=>TwseDailySource::RIGHTS,'currency'=>'TWD','price_basis'=>$review['price_basis'],
-                        'last_date'=>$review['date'],'observations'=>count($review['rows']),'created_at'=>now('UTC')]);
+                        'last_date'=>$review['date'],'observations'=>count($review['rows']),'created_at'=>$observed]);
                 }
+                app(TemporalEvidence::class)->record($key['user_id'],'MARKET','TWSE_DAILY_OPEN_DATA',$review['date'],$review['source_sha256'],$observed);
                 return ['status'=>$old?'UNCHANGED':'STORED_RESEARCH_ONLY','date'=>$review['date'],'age_days'=>$review['age_days'],
                     'observations'=>count($review['rows']),'excluded'=>$review['excluded'],'stored'=>true,'trading_authorized'=>false];
             });

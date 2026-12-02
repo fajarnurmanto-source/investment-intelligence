@@ -51,7 +51,7 @@ final class UnifiedHistoricalMarketData
                 // Preserve source rounding but do not repair invalid records.
                 $tol=max($bar['open'],$bar['high'],$bar['low'],$bar['close'])*1e-12;
                 if(min($bar['open'],$bar['high'],$bar['low'],$bar['close'])<=0||$bar['volume']<0||$bar['high']+$tol<max($bar['open'],$bar['close'],$bar['low'])||$bar['low']-$tol>min($bar['open'],$bar['close']))throw new \RuntimeException('II_HISTORY_OHLCV');
-                $out[]=$bar+['source_sha256'=>$r['source_sha256']??$sha];
+                $out[]=$bar+['source_sha256'=>$r['source_sha256']??$sha,'locally_observed_at'=>$r['locally_observed_at']??$observedAt];
             }
             if($out)$series[]=['source'=>$source,'price_basis'=>$basis,'currency'=>$currency,'integrity'=>$integrity,'locally_observed_at'=>$observedAt,'observations'=>count($out),'first_date'=>$out[0]['date'],'last_date'=>$out[array_key_last($out)]['date'],'rows'=>$out,'calendar_verified'=>false,'identity_verified'=>false,'pit_verified'=>false];
         };
@@ -68,7 +68,14 @@ final class UnifiedHistoricalMarketData
             });
         }
         if($mic==='XTAI'&&preg_match('/^[0-9]{4}$/D',$code)){
-            if($asOf!==null){$excluded['TAIWAN_LOCAL']='MUTABLE_DERIVED_ROWS_NO_HISTORICAL_SNAPSHOT';}
+            if($asOf!==null){
+                $p=$attempt('TAIWAN_LOCAL',fn()=>app(TaiwanLocalHistory::class)->at($owner,$code,$from,$to,$asOf));
+                if($p!==null){
+                    foreach($p['provider_series'] as $provider=>$v)if($v['rows'])
+                        $attempt($provider,fn()=>$append($provider,'SOURCE_REPORTED_UNVERIFIED','TWD',$v['rows'],null,'RAW_HASH_VERIFIED',$v['locally_observed_at']));
+                    foreach($p['provider_errors'] as $provider=>$reason)$sourceErrors[$provider]=$reason;
+                }
+            }
             else{
             $p=$attempt('TAIWAN_LOCAL',fn()=>app(TaiwanLocalHistory::class)->read($owner,$code,true,true));
             if($p!==null){

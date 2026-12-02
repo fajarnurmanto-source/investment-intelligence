@@ -14,7 +14,7 @@ final class TemporalEvidence
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TEMPORAL_OWNER');
         if(!preg_match('/^[A-Z0-9_]{1,32}$/D',$source)||$subject===''||strlen($subject)>96||preg_match('/[\x00-\x1f\x7f]/',$subject))throw new \InvalidArgumentException('II_TEMPORAL_SCOPE');
         [$table,$hash,$time,$scope]=match($domain){
-            'MARKET'=>['ii_market_history_evidence','sha256','acquired_at',['source'=>$source,'identity'=>$subject]],
+            'MARKET'=>$source==='TWSE_DAILY_OPEN_DATA'?['ii_global_price_archives','source_sha256','created_at',['source'=>$source,'identity'=>'MARKET@XTAI','last_date'=>$subject]]:['ii_market_history_evidence','sha256','acquired_at',['source'=>$source,'identity'=>$subject]],
             'REFERENCE'=>['ii_official_market_reference_archives','sha256','acquired_at',['source'=>$source,'subject'=>$subject]],
             'FUNDAMENTAL'=>match($source){
                 'SEC_OFFICIAL_API'=>['ii_sec_fundamental_archives','source_sha256','fetched_at',['cik'=>$subject]],

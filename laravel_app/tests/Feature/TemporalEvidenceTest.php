@@ -104,4 +104,28 @@ final class TemporalEvidenceTest extends TestCase
   $this->expectExceptionMessage('II_TEMPORAL_OWNER');
   app(TemporalEvidence::class)->history($other->id,'MARKET','FRED','DGS10');
  }
+
+ public function test_taiwan_cutoff_uses_originals_and_daily_recurrence():void {
+  $u=$this->owner();$this->travelTo(now('UTC')->setDate(2025,2,1)->startOfDay());
+  $make=fn($close)=>json_encode([['Date'=>'20250102','Code'=>'2330','Name'=>'TSMC','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>(string)$close,'TradeVolume'=>'1000']]);
+  $w=app(\App\Services\GlobalResearchWarehouse::class);$a=$make(105);$b=$make(106);
+  foreach([$a,$b,$a] as $i=>$raw){if($i)$this->travel(1)->days();$w->storeTwse($u->id,$raw);}
+  $this->timeline($u->id,'MARKET','TWSE_DAILY_OPEN_DATA','2025-01-02',hash('sha256',$a),hash('sha256',$b));
+  $s=app(\App\Services\UnifiedHistoricalMarketData::class);
+  Http::preventStrayRequests();Http::fake();
+  self::assertSame([],$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-31','2025-02-01')['series']);
+  $r=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-31','2025-02-03');
+  self::assertSame('TWSE_DAILY',$r['series'][0]['source']);self::assertSame(106.0,$r['series'][0]['rows'][0]['close']);
+  $r=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-31','2025-02-04');
+  self::assertSame(105.0,$r['series'][0]['rows'][0]['close']);self::assertFalse($r['predictive_admitted']);Http::assertNothingSent();
+ }
+ public function test_filing_cutoff_selects_earlier_accession_before_restatement():void {
+  $fact=['start'=>'2024-01-01','end'=>'2024-12-31','val'=>1000,'accn'=>'0000320193-25-000001','fp'=>'FY','form'=>'10-K','filed'=>'2025-01-15'];
+  $amended=array_replace($fact,['val'=>1200,'accn'=>'0000320193-25-000002','form'=>'10-K/A','filed'=>'2025-03-01']);
+  $raw=json_encode(['cik'=>320193,'entityName'=>'Fixture','facts'=>['us-gaap'=>['Revenues'=>['units'=>['USD'=>[$fact,$amended]]]]]]);
+  $s=app(\App\Services\SecCompanyFactsNormalizationService::class);
+  self::assertSame('1000',$s->convertRaw($raw,'2025-03-01')['periods'][0]['revenue']);
+  self::assertSame('1200',$s->convertRaw($raw,'2025-03-02')['periods'][0]['revenue']);
+  self::assertSame(0,$s->convertRaw($raw,'2025-01-15')['period_count']);
+ }
 }
