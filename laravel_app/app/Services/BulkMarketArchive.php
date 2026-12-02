@@ -14,7 +14,7 @@ final class BulkMarketArchive
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_BULK_OWNER');
     }
-    private static function group(string $group):array{
+    public static function group(string $group):array{
         if(!in_array($group,self::GROUPS,true))throw new \InvalidArgumentException('II_BULK_GROUP');
         return json_decode(file_get_contents(resource_path('data/bulk-global/'.$group.'.json')),true,16,JSON_THROW_ON_ERROR);
     }
@@ -29,7 +29,7 @@ final class BulkMarketArchive
         if(!str_starts_with($url,self::PREFIX))return false;
         $path=substr($url,strlen(self::PREFIX));
         if(!preg_match('#^([a-z0-9]+)/(?:constituents/([A-Za-z0-9_.-]{1,64})/prices_daily|index_prices_daily)\.csv$#D',$path,$m))return false;
-        try{return self::spec($m[1].'/'.($m[2]??'@INDEX'))['url']===$url;}catch(\Throwable){return false;}
+        try{return self::spec($m[1].'/'.(($m[2]??'')!==''?$m[2]:'@INDEX'))['url']===$url;}catch(\Throwable){return false;}
     }
     public function configure(int $owner,bool $enabled,string $rights=''):void{
         $this->owner($owner);$rights=trim($rights);
@@ -89,8 +89,8 @@ final class BulkMarketArchive
     private function archive(int $owner,array $spec):?array{
         $a=DB::table('ii_bulk_market_archives')->where(['user_id'=>$owner,'source_commit'=>self::COMMIT,'blob'=>$spec['blob']])->first();
         if(!$a)return null;
-        if(strlen($a->raw_base64)>ceil($spec['bytes']/3)*4||trim($a->rights_reference)==='')throw new \RuntimeException('II_BULK_ARCHIVE');
-        $raw=base64_decode($a->raw_base64,true);
+        if(trim($a->rights_reference)==='')throw new \RuntimeException('II_BULK_ARCHIVE');
+        $raw=MarketHistoryCompression::decode($a->raw_base64,$spec['bytes'],$a->encoding);
         if($raw===false||strlen($raw)!==$spec['bytes']||!hash_equals($a->sha256,hash('sha256',$raw))||!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_BULK_ARCHIVE');
         return ['raw'=>$raw,'rights_reference'=>$a->rights_reference];
     }
@@ -137,7 +137,7 @@ final class BulkMarketArchive
                 // Retain exact verified original even if schema/price semantics need review.
                 try{self::normalize($j->candidate,$raw);$state='STORED';}catch(\Throwable){$state='REVIEW_REQUIRED';}
                 DB::transaction(function()use($owner,$spec,$raw,$policy,$job,$state){
-                    DB::table('ii_bulk_market_archives')->insert(['user_id'=>$owner,'source_commit'=>self::COMMIT,'blob'=>$spec['blob'],'sha256'=>hash('sha256',$raw),'raw_base64'=>base64_encode($raw),'rights_reference'=>$policy->rights_reference,'acquired_at'=>now('UTC')]);
+                    DB::table('ii_bulk_market_archives')->insert(['user_id'=>$owner,'source_commit'=>self::COMMIT,'blob'=>$spec['blob'],'sha256'=>hash('sha256',$raw),'raw_base64'=>MarketHistoryCompression::encode($raw),'encoding'=>'gzip_base64','rights_reference'=>$policy->rights_reference,'acquired_at'=>now('UTC')]);
                     $job->update(['status'=>$state,'next_at'=>null]);
                 });
             }catch(\Throwable $e){

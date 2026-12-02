@@ -275,3 +275,18 @@ Artisan::command('ii:issuer-country {action : import|search} {--user=} {--file=}
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_ISSUER_COUNTRY_FAILED');return 1;}
 })->purpose('Country-based equity research and owner-attested profile intake');
+
+Artisan::command('ii:extended-market-history {action : acquire|read|inventory} {--user=} {--source=FRED} {--identity=} {--as-of=} {--refresh} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_OWNER');
+  $s=app(\App\Services\ExtendedMarketHistory::class);$source=(string)$this->option('source');$id=(string)$this->option('identity');
+  $r=match($this->argument('action')){
+   'acquire'=>$this->option('personal-research')?$s->acquire($owner,$source,$id,(bool)$this->option('refresh')):throw new \InvalidArgumentException('II_EXTENDED_SCOPE'),
+   'read'=>$s->read($owner,$source,$id,$this->option('as-of')),
+   'inventory'=>$s->inventory($owner),
+   default=>throw new \InvalidArgumentException('II_EXTENDED_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_EXTENDED_MARKET_HISTORY_FAILED');return 1;}
+})->purpose('Acquire full IDX originals or cross-asset FRED series and read immutable local snapshots');

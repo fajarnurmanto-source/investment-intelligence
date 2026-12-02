@@ -60,6 +60,10 @@ final class UnifiedHistoricalMarketData
             if($p['conflicts'])$issues['taiwan_overlap_conflicts']=$p['conflicts'];
         }
         if($mic==='XIDX'){
+            if(preg_match('/^[A-Z0-9]{4}$/D',$code)&&(isset(IdxHistoricalSnapshotSource::BLOBS[$code])||isset(app(IdxHistoricalCatalog::class)->entries()[$code]))){
+                $full=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code);
+                if($full){$append('IDX_FULL_ARCHIVE','SOURCE_REPORTED_UNVERIFIED','IDR',$full['rows'],$full['source_sha256'],'RAW_HASH_VERIFIED');$issues['idx_excluded_dates']=$full['excluded_dates'];$issues['idx_share_basis_changes']=$full['share_basis_changes'];}
+            }
             $latest=null;
             foreach(app(SignalInsightService::class)->validVersions($owner) as $d){
                 if(($d['provider_identity']??null)!==$identity||($d['lineage_source_status']??null)!=='REGISTERED'||($d['acquisition_mode']??null)!=='PINNED_HISTORICAL_SNAPSHOT')continue;
@@ -70,7 +74,7 @@ final class UnifiedHistoricalMarketData
                 $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED');
             }
             $rows=[];
-            foreach(DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->orderBy('b.session_date')->cursor() as $r){
+            foreach(DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->select('r.payload','b.review_json','b.review_sha256','b.source_sha256','b.session_date')->orderBy('b.session_date')->cursor() as $r){
                 $meta=json_decode($r->review_json,true,12,JSON_THROW_ON_ERROR);
                 $v=json_decode($r->payload,true,12,JSON_THROW_ON_ERROR);
                 if(!hash_equals($r->review_sha256,hash('sha256',$r->review_json))||($meta['document_sha256']??null)!==$r->source_sha256||($meta['session_date']??null)!==$r->session_date||($meta['source_url']??null)!==IdxOfficialExportIntake::SOURCE||($meta['rights_confirmed']??null)!==true||($meta['local_retention_confirmed']??null)!==true||($meta['direct_cost_idr']??null)!==0||array_keys($v)!==IdxDailyEvidenceWarehouse::HEADERS||$v['Stock Code']!==$code||$v['Last Trading Date']!==(new \DateTimeImmutable($r->session_date))->format('d M Y'))throw new \RuntimeException('II_HISTORY_IDX_EVIDENCE');
@@ -101,6 +105,6 @@ final class UnifiedHistoricalMarketData
             $counts[$table]=DB::table($table)->where('user_id',$owner)->count();
         }
         $counts['ii_idx_evidence_rows']=DB::table('ii_idx_evidence_rows')->whereIn('batch_id',DB::table('ii_idx_evidence_batches')->where('user_id',$owner)->select('id'))->count();
-        return ['catalog'=>$catalog,'store_row_counts'=>$counts,'pinned_verified_inventory'=>app(GlobalStoredHistoryReader::class)->inventory($owner),'references'=>app(HistoricalReferenceArchive::class)->inventory($owner),'bulk'=>app(BulkMarketArchive::class)->status($owner),'requests'=>0,'predictive_admitted'=>false];
+        return ['catalog'=>$catalog,'store_row_counts'=>$counts,'pinned_verified_inventory'=>app(GlobalStoredHistoryReader::class)->inventory($owner),'references'=>app(HistoricalReferenceArchive::class)->inventory($owner),'bulk'=>app(BulkMarketArchive::class)->status($owner),'extended'=>app(ExtendedMarketHistory::class)->inventory($owner),'requests'=>0,'predictive_admitted'=>false];
     }
 }

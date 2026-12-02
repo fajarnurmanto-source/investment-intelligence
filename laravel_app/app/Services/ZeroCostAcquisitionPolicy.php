@@ -46,6 +46,7 @@ class ZeroCostAcquisitionPolicy
         foreach (EconomicEventWarehouse::SOURCES as $source) if ((string)$uri===$source[0]) return;
         foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
         if (BulkMarketArchive::allowedUrl((string)$uri)) return;
+        if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 
