@@ -404,3 +404,19 @@ Artisan::command('ii:pit-features {action : definitions|build|read|label|read-la
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FEATURE_FAILED');return 1;}
 })->purpose('Build immutable cutoff-scoped research features and separate matured outcome labels; no training export');
+
+Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FACTOR_OWNER');
+  $ids=function($raw){if($raw===null||$raw==='')return [];if(!preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',$raw))throw new \InvalidArgumentException('II_FACTOR_IDS');return array_map('intval',explode(',',$raw));};
+  $s=app(\App\Services\UnifiedFactorResearch::class);
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis')),
+   'readiness'=>$s->evaluationReadiness($owner,$ids($this->option('snapshots')),$ids($this->option('labels'))),
+   default=>throw new \InvalidArgumentException('II_FACTOR_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
+})->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');

@@ -1,0 +1,66 @@
+<?php
+namespace Tests\Feature;
+use App\Models\User;
+use App\Services\FactorStatistics;
+use App\Services\UnifiedFactorResearch;
+use App\Services\PointInTimeFeatureStore;
+use App\Services\GlobalResearchWarehouse;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class UnifiedFactorResearchTest extends TestCase {
+ use RefreshDatabase;
+ public function test_ties_redundancy_and_ic_primitives():void{
+  $s=app(FactorStatistics::class);
+  self::assertSame(['a'=>1.0,'b'=>2.5,'c'=>2.5,'d'=>4.0],$s->ranks(['a'=>1,'b'=>2,'c'=>2,'d'=>4]));
+  self::assertSame(1.0,$s->spearman([1,2,3,4,5],[2,4,6,8,10]));
+  self::assertSame(-1.0,$s->spearman([1,2,3,4,5],[5,4,3,2,1]));
+  self::assertNull($s->spearman([1,1,1,1,1],[1,2,3,4,5]));
+  self::assertNull($s->spearman([1,2,3],[3,2,1]));
+  $r=$s->summarizeIc([0.2,-0.2,null,0.6]);
+  self::assertSame(3,$r['periods']);self::assertEqualsWithDelta(0.2,$r['mean_ic'],1e-9);self::assertTrue($r['weak_sample']);
+ }
+ private function owner():User{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  Http::preventStrayRequests();Http::fake();return $u;
+ }
+ public function test_same_cutoff_factor_study_and_no_training_admission():void{
+  $u=$this->owner();$this->travelTo(now('UTC')->setDate(2025,2,1)->startOfDay());
+  $codes=['2330','2317','2303','2454','2308'];
+  for($i=0;$i<21;$i++){
+   $day=(new \DateTimeImmutable('2025-01-01'))->modify('+'.$i.' days')->format('Ymd');$rows=[];
+   foreach($codes as $k=>$code){
+    $close=100+($k+1)*$i;
+    $rows[]=['Date'=>$day,'Code'=>$code,'Name'=>'Fixture','OpeningPrice'=>(string)$close,'HighestPrice'=>(string)($close+1),'LowestPrice'=>(string)($close-1),'ClosingPrice'=>(string)$close,'TradeVolume'=>(string)(1000*($k+1))];
+   }
+   app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+  }
+  $this->travel(1)->days();$store=app(PointInTimeFeatureStore::class);$ids=[];
+  foreach($codes as $code)$ids[]=$store->build($u->id,$code.'@XTAI','TWSE_DAILY','2025-01-01','2025-01-21','2025-02-02')['id'];
+  $s=app(UnifiedFactorResearch::class);$r=$s->study($u->id,$ids);$g=reset($r['groups']);$by=array_column($r['rows'],null,'identity');
+  self::assertSame(5,$g['members']);self::assertSame(0.0,$by['2330@XTAI']['percentiles']['momentum_20']);
+  self::assertSame(100.0,$by['2308@XTAI']['percentiles']['momentum_20']);
+  self::assertNull($by['2308@XTAI']['percentiles']['value']);
+  self::assertSame('HOLD_REQUIRED_EVIDENCE',$g['factors']['value']['status']);
+  self::assertNotEmpty(array_filter($g['correlations'],fn($p)=>$p['redundancy_review']));
+  self::assertSame($r['study_sha256'],$s->study($u->id,array_reverse($ids))['study_sha256']);
+  self::assertFalse($r['model_training_admitted']);self::assertNull($s->evaluationReadiness($u->id,$ids,[])['ic']);
+  self::assertGreaterThan(0,$s->study($u->id,$ids,'domicile')['unclassified']);
+  Http::assertNothingSent();
+  $this->expectExceptionMessage('II_FACTOR_IDS');$s->study($u->id,[$ids[0],$ids[0]]);
+ }
+ public function test_legacy_snapshot_stays_readable_and_unknown_fields_are_null():void{
+  $u=$this->owner();$s=app(PointInTimeFeatureStore::class);
+  $p=$s->build($u->id,'2330@XTAI','TWSE_DAILY','2025-01-01','2025-01-21','2025-02-02');
+  $v=array_diff_key($p,array_flip(['id','snapshot_sha256','created_at','requests','country_context']));
+  $v['contract']=PointInTimeFeatureStore::LEGACY_CONTRACT;
+  unset($v['market']['values']['mean_close_times_volume_20'],$v['fundamental']['values']['revenue_growth_pct']);
+  $raw=json_encode($v,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION);
+  $id=DB::table('ii_pit_feature_snapshots')->insertGetId(['user_id'=>$u->id,'identity'=>$v['identity'],'decision_cutoff'=>$v['decision_cutoff'],'contract'=>$v['contract'],'snapshot_sha256'=>hash('sha256',$raw),'payload'=>$raw,'created_at'=>now('UTC')]);
+  self::assertSame('II_PIT_FEATURE_V1',$s->read($u->id,$id)['contract']);
+  $r=app(UnifiedFactorResearch::class)->study($u->id,[$id]);self::assertNull($r['rows'][0]['raw']['growth']);self::assertNull($r['rows'][0]['raw']['liquidity_proxy']);
+ }
+}
