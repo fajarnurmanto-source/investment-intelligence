@@ -10,23 +10,31 @@ final class SecFundamentalArchive
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{1,10}$/D',$cik)||(int)$cik<1)throw new \InvalidArgumentException('II_SEC_ARCHIVE_SCOPE');
   return str_pad($cik,10,'0',STR_PAD_LEFT);
  }
- public function read(int $owner,string $cik,bool $allowUpload=true):?array {
+ public function read(int $owner,string $cik,bool $allowUpload=true,?string $asOf=null):?array {
   $cik=$this->scope($owner,$cik);
-  $a=DB::table('ii_sec_fundamental_archives')->where('user_id',$owner)->where('cik',$cik)->latest('id')->first();
-  $origin='SEC_OFFICIAL_API';
-  if(!$a&&$allowUpload){$a=DB::table('ii_sec_uploaded_archives')->where('user_id',$owner)->where('cik',$cik)->latest('id')->first();$origin='USER_ATTESTED_SEC_JSON';}
-  if(!$a)return null;
+  $origin='SEC_OFFICIAL_API';$table='ii_sec_fundamental_archives';
+  $obs=app(TemporalEvidence::class)->latest($owner,'FUNDAMENTAL',$origin,$cik,$asOf);
+  if(!$obs&&$allowUpload){
+   $origin='USER_ATTESTED_SEC_JSON';$table='ii_sec_uploaded_archives';
+   $obs=app(TemporalEvidence::class)->latest($owner,'FUNDAMENTAL',$origin,$cik,$asOf);
+  }
+  if(!$obs)return null;
+  $a=DB::table($table)->where(['user_id'=>$owner,'cik'=>$cik,'source_sha256'=>$obs['content_sha256']])->first();
+  if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
   $raw=base64_decode($a->raw_base64,true);
   if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw))||$a->rights_reference!==self::RIGHTS||$a->source_url!=='https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json')throw new \RuntimeException('II_SEC_ARCHIVE_INTEGRITY');
   $r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw);
   if($r['cik']!==$cik||$r['period_count']!==(int)$a->period_count)throw new \RuntimeException('II_SEC_ARCHIVE_PARITY');
-  return $r+['archive_id'=>$a->id,'origin'=>$origin,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$a->fetched_at,'trading_authorized'=>false];
+  return $r+['archive_id'=>$a->id,'origin'=>$origin,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$obs['observed_at'],'content_first_fetched_at'=>$a->fetched_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'publication_vintage_verified'=>false,'trading_authorized'=>false];
  }
  public function importRaw(int $owner,string $cik,string $raw):array {
   $cik=$this->scope($owner,$cik);
   $r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw);
   if($r['cik']!==$cik)throw new \InvalidArgumentException('II_SEC_UPLOAD_CIK_MISMATCH');
-  $inserted=DB::table('ii_sec_uploaded_archives')->insertOrIgnore(['user_id'=>$owner,'cik'=>$cik,'source_sha256'=>$r['source_sha256'],'raw_base64'=>base64_encode($raw),'source_url'=>$r['source_url'],'rights_reference'=>self::RIGHTS,'period_count'=>$r['period_count'],'fetched_at'=>now('UTC')]);
+  $inserted=DB::transaction(function()use($owner,$cik,$raw,$r){
+   $n=DB::table('ii_sec_uploaded_archives')->insertOrIgnore(['user_id'=>$owner,'cik'=>$cik,'source_sha256'=>$r['source_sha256'],'raw_base64'=>base64_encode($raw),'source_url'=>$r['source_url'],'rights_reference'=>self::RIGHTS,'period_count'=>$r['period_count'],'fetched_at'=>now('UTC')]);
+   app(TemporalEvidence::class)->record($owner,'FUNDAMENTAL','USER_ATTESTED_SEC_JSON',$cik,$r['source_sha256']);return $n;
+  });
   return ['status'=>$inserted?'UPLOADED':'ALREADY_UPLOADED','cik'=>$cik,'source_sha256'=>$r['source_sha256'],'origin'=>'USER_ATTESTED_SEC_JSON','requests'=>0,'trading_authorized'=>false];
  }
  public function acquire(int $owner,string $cik,string $contact,bool $refresh=false):array {
@@ -51,8 +59,11 @@ final class SecFundamentalArchive
    }
    $raw=$r['raw'];
    if(!hash_equals($r['source_sha256'],hash('sha256',$raw))||$r['cik']!==$cik)throw new \RuntimeException('II_SEC_SOURCE_PARITY');
+   DB::transaction(function()use($owner,$cik,$raw,$r,$t){
    DB::table('ii_sec_fundamental_archives')->insertOrIgnore(['user_id'=>$owner,'cik'=>$cik,'source_sha256'=>$r['source_sha256'],'raw_base64'=>base64_encode($raw),'source_url'=>$r['fetch_url'],'rights_reference'=>self::RIGHTS,'period_count'=>$r['period_count'],'fetched_at'=>now('UTC')]);
+   app(TemporalEvidence::class)->record($owner,'FUNDAMENTAL','SEC_OFFICIAL_API',$cik,$r['source_sha256']);
    (clone $t)->where('provider','SEC')->update(['status'=>'STORED','updated_at'=>now('UTC')]);
+   });
    return array_replace($this->read($owner,$cik,false),['status'=>'STORED','requests'=>1]);
   });
  }

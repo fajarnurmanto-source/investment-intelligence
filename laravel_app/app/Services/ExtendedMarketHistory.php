@@ -65,16 +65,13 @@ final class ExtendedMarketHistory
     }
     public function read(int $owner,string $source,string $id,?string $asOf=null):?array{
         $this->owner($owner);$spec=self::spec($source,$id);
-        $q=DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$id]);
-        if($asOf!==null){
-            if(!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_EXTENDED_CUTOFF');
-            $q->where('acquired_at','<',$asOf.' 00:00:00');
-        }
-        $a=$q->orderByDesc('acquired_at')->orderByDesc('id')->first();
-        if(!$a)return null;
+        $obs=app(TemporalEvidence::class)->latest($owner,'MARKET',$source,$id,$asOf);
+        if(!$obs)return null;
+        $a=DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$id,'sha256'=>$obs['content_sha256']])->first();
+        if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
         $raw=MarketHistoryCompression::decode($a->compressed_base64,$spec['max']);
         if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$spec['url'])throw new \RuntimeException('II_EXTENDED_INTEGRITY');
-        return self::normalize($source,$id,$raw)+['acquired_at'=>$a->acquired_at,'source_url'=>$a->source_url,'requests'=>0];
+        return self::normalize($source,$id,$raw)+['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_url'=>$a->source_url,'requests'=>0];
     }
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
@@ -90,6 +87,7 @@ final class ExtendedMarketHistory
                 $r=self::normalize($source,$id,$raw);
                 DB::transaction(function()use($key,$spec,$raw,$r){
                     DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>now('UTC')]);
+                    app(TemporalEvidence::class)->record($key['user_id'],'MARKET',$key['source'],$key['identity'],$r['source_sha256']);
                     DB::table('ii_market_history_runs')->where($key)->update(['status'=>'STORED','next_at'=>now('UTC')->addDay()]);
                 });
                 return ['status'=>'STORED','requests'=>1,'observations'=>$r['observations'],'excluded'=>count($r['excluded_dates']),'source_sha256'=>$r['source_sha256']];

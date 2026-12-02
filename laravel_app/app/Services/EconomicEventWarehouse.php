@@ -46,6 +46,16 @@ final class EconomicEventWarehouse
         foreach ($rows as $row) if (!hash_equals($row->version_hash,hash('sha256',$row->payload))) throw new \RuntimeException('II_ECON_INTEGRITY');
         return ['events'=>$rows,'runs'=>DB::table('ii_economic_feed_runs')->where('user_id',$owner)->get(),'trading_authorized'=>false];
     }
+    public function event(int $owner,string $provider,string $eventKey,?string $asOf=null):?array
+    {
+        $this->owner($owner);
+        if(!isset(self::SOURCES[$provider])||!preg_match('/^[a-f0-9]{64}$/D',$eventKey))throw new \InvalidArgumentException('II_ECON_EVENT_SCOPE');
+        $obs=app(TemporalEvidence::class)->latest($owner,'ECONOMIC',$provider,$eventKey,$asOf);
+        if(!$obs)return null;
+        $row=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$provider,'event_key'=>$eventKey,'version_hash'=>$obs['content_sha256']])->first();
+        if(!$row||!hash_equals($row->version_hash,hash('sha256',$row->payload)))throw new \RuntimeException('II_ECON_INTEGRITY');
+        return ['event'=>(array)$row,'locally_observed_at'=>$obs['observed_at'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
+    }
     public function acquire(int $owner,string $provider): array
     {
         $this->owner($owner);$spec=self::SOURCES[$provider]??null;
@@ -67,7 +77,12 @@ final class EconomicEventWarehouse
                 ]);
                 $rows=self::parse($provider,$raw);$sha=hash('sha256',$raw);
                 $inserted=DB::transaction(function()use($rows,$key,$sha){
-                    $count=0;foreach($rows as $row)$count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>now('UTC')]);return $count;
+                    $count=0;
+                    foreach($rows as $row){
+                        $count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>now('UTC')]);
+                        app(TemporalEvidence::class)->record($key['user_id'],'ECONOMIC',$key['provider'],$row['event_key'],$row['version_hash']);
+                    }
+                    return $count;
                 });
                 $status='STORED';
             } catch (\Throwable $e) {

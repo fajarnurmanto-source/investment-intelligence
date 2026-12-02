@@ -62,16 +62,13 @@ final class OfficialMarketReferenceArchive
  }
  public function read(int $owner,string $source,string $subject,?string $asOf=null):?array{
   $this->owner($owner);$url=self::spec($source,$subject);
-  $q=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject]);
-  if($asOf!==null){
-   if(!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_CUTOFF');
-   $q->where('acquired_at','<',$asOf.' 00:00:00');
-  }
-  $a=$q->orderByDesc('acquired_at')->orderByDesc('id')->first();
-  if(!$a)return null;
+  $obs=app(TemporalEvidence::class)->latest($owner,'REFERENCE',$source,$subject,$asOf);
+  if(!$obs)return null;
+  $a=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$obs['content_sha256']])->first();
+  if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
   $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
   if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
-  return self::normalize($source,$subject,$raw)+['acquired_at'=>$a->acquired_at,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'requests'=>0,'status'=>'OFFICIAL_SOURCE_OBSERVATION'];
+  return self::normalize($source,$subject,$raw)+['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_url'=>$url,'rights_reference'=>$a->rights_reference,'requests'=>0,'status'=>'OFFICIAL_SOURCE_OBSERVATION'];
  }
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
@@ -96,6 +93,7 @@ final class OfficialMarketReferenceArchive
     $r=self::normalize($source,$subject,$raw);
     DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
      DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>now('UTC')]);
+     app(TemporalEvidence::class)->record($owner,'REFERENCE',$source,$subject,$r['source_sha256']);
      $q->update(['status'=>'STORED','next_at'=>now('UTC')->addMinutes(5)]);
     });
     return ['status'=>'STORED','observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'requests'=>1,'predictive_admitted'=>false];

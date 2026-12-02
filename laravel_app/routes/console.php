@@ -362,3 +362,12 @@ Artisan::command('ii:official-market-reference {action : acquire|read|issuer|com
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_OFFICIAL_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Archive official SEC mappings and TWSE observed index sessions; no historical certification');
+
+Artisan::command('ii:temporal-evidence {--user=} {--domain=} {--source=} {--subject=} {--as-of=} {--page=1}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TEMPORAL_OWNER');
+  $r=app(\App\Services\TemporalEvidence::class)->history($owner,(string)$this->option('domain'),(string)$this->option('source'),(string)$this->option('subject'),$this->option('as-of'),(int)$this->option('page'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TEMPORAL_EVIDENCE_FAILED');return 1;}
+})->purpose('Read local observation timeline; no network or predictive admission');
