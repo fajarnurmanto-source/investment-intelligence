@@ -1,0 +1,111 @@
+<?php
+namespace App\Services;
+
+/** Source-specific adapters. Announced terms are not verified execution;
+ * SEC filing metadata are discovery leads, not parsed transaction terms. */
+final class CorporateLifecycleSources
+{
+ public const TWSE_ACTIONS='https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL';
+ public const TWSE_DELISTINGS='https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml';
+ public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_SUBMISSIONS'];
+ public static function url(string $source,string $subject):?string{
+  return match(true){
+   $source==='TWSE_ACTION_NOTICES'&&$subject==='ALL'=>self::TWSE_ACTIONS,
+   $source==='TWSE_DELISTINGS'&&$subject==='ALL'=>self::TWSE_DELISTINGS,
+   $source==='SEC_SUBMISSIONS'&&preg_match('/^[0-9]{10}$/D',$subject)&&(int)$subject>0=>'https://data.sec.gov/submissions/CIK'.$subject.'.json',
+   default=>null
+  };
+ }
+ private static function day(mixed $v):string{
+  if(!is_string($v)||!UnifiedHistoricalMarketData::date($v))throw new \RuntimeException('II_LIFECYCLE_DATE');
+  return $v;
+ }
+ private static function roc(mixed $v,bool $slash):string{
+  $pattern=$slash?'/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D':'/^([0-9]{3})([0-9]{2})([0-9]{2})$/D';
+  if(!is_string($v)||!preg_match($pattern,$v,$m))throw new \RuntimeException('II_LIFECYCLE_ROC');
+  return self::day(sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]));
+ }
+ private static function text(mixed $v,int $max=500):string{
+  if(!is_string($v)||strlen($v)>$max||!preg_match('//u',$v))throw new \RuntimeException('II_LIFECYCLE_TEXT');
+  return trim($v);
+ }
+ private static function decimal(mixed $v):?string{
+  $v=self::text($v,100);
+  if($v===''||in_array($v,['尚未公告','--','N/A'],true))return null;
+  $v=str_replace(',','',$v);
+  if(!preg_match('/^[0-9]+(?:\.[0-9]+)?$/D',$v)||!is_finite((float)$v)||(float)$v>1e15)throw new \RuntimeException('II_LIFECYCLE_DECIMAL');
+  return $v; // preserve source decimal precision
+ }
+ private static function code(mixed $v):string{
+  if(!is_string($v)||!preg_match('/^[A-Z0-9]{2,16}$/D',$v))throw new \RuntimeException('II_LIFECYCLE_CODE');
+  return $v.'@XTAI';
+ }
+ public static function normalize(string $source,string $subject,array $j):array{
+  if(self::url($source,$subject)===null)throw new \InvalidArgumentException('II_LIFECYCLE_SCOPE');
+  if($source==='SEC_SUBMISSIONS')return self::sec($subject,$j);
+  if(!array_is_list($j)||count($j)>20000)throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
+  $rows=[];$seen=[];
+  foreach($j as $r){
+   if(!is_array($r))throw new \RuntimeException('II_LIFECYCLE_ROW');
+   if($source==='TWSE_DELISTINGS'){
+    foreach(['DelistingDate','Company','Code'] as $f)if(!array_key_exists($f,$r))throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
+    $row=['kind'=>'DELISTING_REPORTED','effective_date'=>self::roc($r['DelistingDate'],true),'candidate_identity'=>self::code($r['Code']),'name'=>self::text($r['Company']),'consideration_cash_per_old'=>null,'consideration_currency'=>null,'successor_identity'=>null,'historical_security_id'=>null,'executed_verified'=>false];
+   }else{
+    foreach(['Date','Code','Name','Exdividend','StockDividendRatio','SubscriptionRatio','SubscriptionPricePerShare','CashDividend','SharesOffered','SharesEmpOwner','SharesholderOwner','StockHoldingRatio'] as $f)if(!array_key_exists($f,$r))throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
+    $type=match($r['Exdividend']){'息'=>'DIVIDEND_NOTICE','權'=>'RIGHTS_NOTICE','權息'=>'COMBINED_NOTICE',default=>throw new \RuntimeException('II_LIFECYCLE_NOTICE_TYPE')};
+    $row=['kind'=>$type,'announced_ex_date'=>self::roc($r['Date'],false),'candidate_identity'=>self::code($r['Code']),'name'=>self::text($r['Name']),'cash_dividend_reported'=>self::decimal($r['CashDividend']),'stock_dividend_ratio_reported'=>self::decimal($r['StockDividendRatio']),'subscription_ratio_reported'=>self::decimal($r['SubscriptionRatio']),'subscription_price_reported'=>self::decimal($r['SubscriptionPricePerShare']),'currency'=>'TWD','executed_verified'=>false,'new_per_old'=>null,'cash_per_old'=>null];
+   }
+   if($row['name']==='')throw new \RuntimeException('II_LIFECYCLE_NAME');
+   $key=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+   if(!isset($seen[$key])){$seen[$key]=true;$rows[]=$row;}
+  }
+  return $rows;
+ }
+ private static function sec(string $cik,array $j):array{
+  if(!isset($j['cik'])||(!is_int($j['cik'])&&!is_string($j['cik']))||!preg_match('/^[0-9]{1,10}$/D',(string)$j['cik'])||str_pad((string)$j['cik'],10,'0',STR_PAD_LEFT)!==$cik)throw new \RuntimeException('II_LIFECYCLE_CIK');
+  $issuer='SEC:'.$cik;$name=self::text($j['name']??null);if($name==='')throw new \RuntimeException('II_LIFECYCLE_NAME');
+  $rows=[['kind'=>'CURRENT_ISSUER_PROFILE','issuer_id'=>$issuer,'name'=>$name,'ticker_candidates'=>[],'exchange_candidates'=>[],'historical_security_id'=>null]];
+  foreach(['tickers'=>'ticker_candidates','exchanges'=>'exchange_candidates'] as $k=>$out){
+   if(!is_array($j[$k]??null)||!array_is_list($j[$k])||count($j[$k])>500)throw new \RuntimeException('II_LIFECYCLE_SEC_PROFILE');
+   foreach($j[$k] as $v)$rows[0][$out][]=self::text($v,100);
+  }
+  if(!is_array($j['formerNames']??null)||!array_is_list($j['formerNames'])||count($j['formerNames'])>2000)throw new \RuntimeException('II_LIFECYCLE_FORMER_NAMES');
+  foreach($j['formerNames'] as $v){
+   if(!is_array($v))throw new \RuntimeException('II_LIFECYCLE_FORMER_NAMES');
+   $from=self::day(substr(self::text($v['from']??null,40),0,10));$to=self::day(substr(self::text($v['to']??null,40),0,10));
+   if($from>$to)throw new \RuntimeException('II_LIFECYCLE_FORMER_RANGE');
+   $rows[]=['kind'=>'FORMER_ISSUER_NAME','issuer_id'=>$issuer,'name'=>self::text($v['name']??null),'reported_from'=>$from,'reported_to'=>$to,'historical_security_id'=>null];
+  }
+  $f=$j['filings']['recent']??null;
+  if(!is_array($f))throw new \RuntimeException('II_LIFECYCLE_FILINGS');
+  $keys=['accessionNumber','filingDate','reportDate','acceptanceDateTime','form','items','primaryDocument'];$n=null;
+  foreach($keys as $k){
+   if(!is_array($f[$k]??null)||!array_is_list($f[$k])||count($f[$k])>30000||($n!==null&&count($f[$k])!==$n))throw new \RuntimeException('II_LIFECYCLE_FILINGS');
+   $n=count($f[$k]);
+  }
+  for($i=0;$i<$n;$i++){
+   $form=self::text($f['form'][$i],40);$items=self::text($f['items'][$i],500);$codes=preg_split('/\s*,\s*/',$items,-1,PREG_SPLIT_NO_EMPTY);
+   $tags=[];
+   if(in_array($form,['25','25-NSE','25/A','25-NSE/A'],true))$tags[]='REMOVAL_FILING';
+   if(in_array($form,['15-12B','15-12G','15-15D','15-12B/A','15-12G/A','15-15D/A'],true))$tags[]='DEREGISTRATION_FILING';
+   if(in_array($form,['8-K','8-K/A'],true)){
+    foreach(['2.01'=>'ACQUISITION_OR_DISPOSITION','3.01'=>'LISTING_NOTICE','3.03'=>'SECURITY_RIGHTS_CHANGE','5.01'=>'CONTROL_CHANGE','5.03'=>'CHARTER_CHANGE'] as $code=>$tag)if(in_array($code,$codes,true))$tags[]=$tag;
+   }
+   if(in_array($form,['S-4','S-4/A','F-4','F-4/A'],true))$tags[]='REGISTRATION_TRANSACTION_CANDIDATE';
+   if(!$tags)continue;
+   $accession=self::text($f['accessionNumber'][$i],30);$doc=self::text($f['primaryDocument'][$i],200);
+   if(!preg_match('/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/D',$accession)||!preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$/D',$doc)||str_contains($doc,'..'))throw new \RuntimeException('II_LIFECYCLE_SEC_DOCUMENT');
+   $filed=self::day($f['filingDate'][$i]);$report=$f['reportDate'][$i]===''?null:self::day($f['reportDate'][$i]);
+   $accepted=self::text($f['acceptanceDateTime'][$i],50);
+   $rows[]=['kind'=>'FILING_CANDIDATE','issuer_id'=>$issuer,'form'=>$form,'tags'=>$tags,'accession'=>$accession,'filing_date'=>$filed,'report_date'=>$report,'acceptance_reported'=>$accepted,'document_url'=>'https://www.sec.gov/Archives/edgar/data/'.(int)$cik.'/'.str_replace('-','',$accession).'/'.$doc,'effective_date'=>null,'successor_identity'=>null,'consideration_cash_per_old'=>null,'executed_verified'=>false];
+  }
+  $older=$j['filings']['files']??null;
+  if(!is_array($older)||!array_is_list($older)||count($older)>5000)throw new \RuntimeException('II_LIFECYCLE_OLDER');
+  foreach($older as $v){
+   if(!is_array($v)||!is_string($v['name']??null)||!preg_match('/^CIK'.preg_quote($cik,'/').'-submissions-[0-9]{3,6}\.json$/D',$v['name']))throw new \RuntimeException('II_LIFECYCLE_OLDER');
+   $from=self::day($v['filingFrom']??null);$to=self::day($v['filingTo']??null);if($from>$to)throw new \RuntimeException('II_LIFECYCLE_OLDER');
+   $rows[]=['kind'=>'OLDER_FILING_INDEX_CANDIDATE','issuer_id'=>$issuer,'reported_from'=>$from,'reported_to'=>$to,'source_url'=>'https://data.sec.gov/submissions/'.$v['name'],'acquired'=>false];
+  }
+  return $rows;
+ }
+}

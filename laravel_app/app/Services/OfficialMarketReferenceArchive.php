@@ -17,6 +17,7 @@ final class OfficialMarketReferenceArchive
  }
  public static function spec(string $source,string $subject):string{
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
+  if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
   throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_SCOPE');
@@ -26,7 +27,9 @@ final class OfficialMarketReferenceArchive
   if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
-  if($source==='SEC_TICKERS'){
+  if(in_array($source,CorporateLifecycleSources::SOURCES,true)){
+   $rows=CorporateLifecycleSources::normalize($source,$subject,$j);
+  }elseif($source==='SEC_TICKERS'){
    if(($j['fields']??null)!==['cik','name','ticker','exchange']||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>30000)throw new \RuntimeException('II_SEC_TICKER_SCHEMA');
    $seen=[];
    foreach($j['data'] as $r){
@@ -55,8 +58,8 @@ final class OfficialMarketReferenceArchive
     $rows[]=['date'=>$d,'open'=>$v[0],'high'=>$v[1],'low'=>$v[2],'close'=>$v[3]];
    }
   }
-  if(!$rows)throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
-  return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+  if(!$rows&&!in_array($source,['TWSE_ACTION_NOTICES','TWSE_DELISTINGS'],true))throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
+  return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'corporate_action_coverage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
  }
  public function read(int $owner,string $source,string $subject,?string $asOf=null):?array{
   $this->owner($owner);$url=self::spec($source,$subject);
@@ -74,7 +77,7 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
-  if($source==='SEC_TICKERS'&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
+  if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   return Cache::lock('ii-official-market-reference-'.$source,120)->block(2,function()use($owner,$source,$subject,$url,$rights,$contact,$refresh){
    $this->owner($owner);
    $q=DB::table('ii_official_market_reference_runs')->where('source',$source);$old=$q->first();
@@ -85,7 +88,7 @@ final class OfficialMarketReferenceArchive
    DB::table('ii_official_market_reference_runs')->updateOrInsert(['source'=>$source],['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
    try{
     $headers=['Accept'=>'application/json'];
-    if($source==='SEC_TICKERS')$headers['User-Agent']='Investment Intelligence Research '.$contact;
+    if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
     $response=Http::withHeaders($headers)->withRequestMiddleware(function($r){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($r);return $r;})->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($url);
     $stream=$response->toPsrResponse()->getBody();$raw='';
     try{
@@ -111,6 +114,22 @@ final class OfficialMarketReferenceArchive
     return ['status'=>$s,'requests'=>1,'local_available'=>$local!==null,'predictive_admitted'=>false];
    }
   });
+ }
+ /** Versioned source observations; never collapse corrected or disappearing notices. */
+ public function lifecycleHistory(int $owner,string $source,string $subject,?string $identity=null,?string $asOf=null,int $page=1):array{
+  $this->owner($owner);$url=self::spec($source,$subject);
+  if(!in_array($source,CorporateLifecycleSources::SOURCES,true)||$page<1||$page>10000||($identity!==null&&($source==='SEC_SUBMISSIONS'||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)))||($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
+  $q=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject]);
+  if($asOf!==null)$q->where('acquired_at','<',$asOf.' 00:00:00');
+  $total=(clone $q)->count();$versions=[];
+  foreach($q->orderByDesc('acquired_at')->orderByDesc('id')->forPage($page,5)->get() as $a){
+   $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
+   if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+   $r=self::normalize($source,$subject,$raw);
+   $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>($v['candidate_identity']??null)===$identity));
+   $versions[]=['acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rows'=>$rows,'observations'=>count($rows)];
+  }
+  return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
  }
  /** A current SEC map is a discovery aid; ambiguous aliases stay ambiguous. */
  public function issuerCandidates(int $owner,string $identity,?string $asOf=null):array{

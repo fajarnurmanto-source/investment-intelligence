@@ -22,7 +22,7 @@ final class HistoricalMarketReferenceEvidence
     }
     public static function validate(array $p):void{
         $kind=$p['kind']??null;$subject=$p['subject']??null;
-        if(!in_array($kind,['calendar','identity','actions'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
+        if(!in_array($kind,['calendar','identity','actions','lifecycle'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
         $url=$p['source_url']??null;$u=is_string($url)?parse_url($url):false;
         if(!$u||strlen($url)>1000||($u['scheme']??null)!=='https'||empty($u['host'])||isset($u['user'])||isset($u['pass'])||isset($u['port'])||preg_match('/[\x00-\x20\x7f]/',$url)||($p['rights_confirmed']??null)!==true||($p['coverage_attested']??null)!==true)throw new \InvalidArgumentException('II_REFERENCE_PROVENANCE');
         $rows=$p['rows']??null;
@@ -39,6 +39,14 @@ final class HistoricalMarketReferenceEvidence
         foreach($rows as $r){
             if(!is_array($r)||!self::day($r['date']??null)||$r['date']<$p['from']||$r['date']>$p['to']||$r['date']<=$previous)throw new \InvalidArgumentException('II_REFERENCE_DATE');
             $previous=$r['date'];
+            if($kind==='lifecycle'){
+                $type=$r['type']??null;
+                if(!in_array($type,['LISTING','TICKER_CHANGE','EXCHANGE_TRANSFER','MERGER','SPINOFF','DELISTING','RELISTING','LIQUIDATION'],true)||!is_string($r['security_id']??null)||!preg_match('/^[A-Z0-9:_\\-]{3,80}$/D',$r['security_id'])||!is_string($r['issuer_id']??null)||!preg_match('/^[A-Z0-9:_\\-]{3,80}$/D',$r['issuer_id']))throw new \InvalidArgumentException('II_REFERENCE_LIFECYCLE');
+                foreach(['successor_identity','successor_security_id','cash_per_old','shares_per_old','currency'] as $f)if(!array_key_exists($f,$r))throw new \InvalidArgumentException('II_REFERENCE_LIFECYCLE_TERMS');
+                if(($r['successor_identity']!==null&&(!is_string($r['successor_identity'])||!self::validIdentity($r['successor_identity'])))||($r['successor_security_id']!==null&&(!is_string($r['successor_security_id'])||!preg_match('/^[A-Z0-9:_\\-]{3,80}$/D',$r['successor_security_id'])))||($r['currency']!==null&&(!is_string($r['currency'])||!preg_match('/^[A-Z]{3}$/D',$r['currency']))))throw new \InvalidArgumentException('II_REFERENCE_LIFECYCLE_TERMS');
+                foreach(['cash_per_old','shares_per_old'] as $f)if($r[$f]!==null&&(!self::number($r[$f])||$r[$f]<0))throw new \InvalidArgumentException('II_REFERENCE_LIFECYCLE_TERMS');
+                if(($r['cash_per_old']!==null&&$r['currency']===null)||($r['shares_per_old']!==null&&$r['shares_per_old']>0&&($r['successor_security_id']===null||$r['successor_identity']===null)))throw new \InvalidArgumentException('II_REFERENCE_LIFECYCLE_TERMS');
+            }
             if($kind==='actions'){
                 $type=$r['type']??null;
                 if(!in_array($type,['SPLIT','REVERSE_SPLIT','BONUS','CASH_DIVIDEND','STOCK_DIVIDEND','COMBINED','RIGHTS','MERGER','SPINOFF','DELISTING','OTHER'],true))throw new \InvalidArgumentException('II_REFERENCE_ACTION');

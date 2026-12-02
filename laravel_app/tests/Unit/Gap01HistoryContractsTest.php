@@ -32,4 +32,21 @@ final class Gap01HistoryContractsTest extends TestCase
   self::assertNull($r['rows'][1]['candidate_identity']);
   self::assertFalse($r['historical_identity_verified']);
  }
+ public function test_twse_notices_preserve_unknown_and_future_terms():void{
+  $j=[['Date'=>'1151210','Code'=>'2330','Name'=>'TSMC','Exdividend'=>'息','StockDividendRatio'=>'','SubscriptionRatio'=>'','SubscriptionPricePerShare'=>'','CashDividend'=>'7.000001','SharesOffered'=>'','SharesEmpOwner'=>'','SharesholderOwner'=>'','StockHoldingRatio'=>'']];
+  $r=\App\Services\OfficialMarketReferenceArchive::normalize('TWSE_ACTION_NOTICES','ALL',json_encode($j,JSON_THROW_ON_ERROR));
+  self::assertSame('2026-12-10',$r['rows'][0]['announced_ex_date']);
+  self::assertSame('7.000001',$r['rows'][0]['cash_dividend_reported']);
+  self::assertNull($r['rows'][0]['cash_per_old']);
+  self::assertFalse($r['corporate_action_coverage_verified']);
+  self::assertFalse($r['rows'][0]['executed_verified']);
+ }
+ public function test_delisting_does_not_infer_zero_terminal_value():void{
+  $j=[['DelistingDate'=>'099/03/18','Company'=>'Example','Code'=>'3009']];
+  $r=\App\Services\OfficialMarketReferenceArchive::normalize('TWSE_DELISTINGS','ALL',json_encode($j,JSON_THROW_ON_ERROR));
+  self::assertSame('2010-03-18',$r['rows'][0]['effective_date']);
+  self::assertNull($r['rows'][0]['consideration_cash_per_old']);
+  self::assertNull($r['rows'][0]['successor_identity']);
+  self::assertFalse($r['historical_identity_verified']);
+ }
 }
