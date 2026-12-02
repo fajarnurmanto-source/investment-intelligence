@@ -42,3 +42,5 @@ Consolidation follow-up: separate SEC discovery, explicit country/security linka
 Temporal initial CI failure is a changed exact integrity-error contract, not accepted corrupt data; separate missing-reference and raw corruption assertions, transaction timestamp and economic feed provenance, legacy rollback and owner guard, SEC read/analysis cutoff added. Latest CI pending.
 
 9da7c4e CI 15/15 PASS, 298 tests/2642 assertions. Taiwan original archive cutoff, daily A→B→A ledger, SEC reported filing cutoff before accession selection added; new CI pending. No true vintage claim or deployment.
+
+CPIAUCSL/FEDFUNDS configured-owner raw capture unified with FRED ledger, no second request; IDX reviewed export local cutoff, 10k observation synthetic growth benchmark. True vintage evidence and registered normalized IDX cutoff remain open. New CI pending; no deployment.

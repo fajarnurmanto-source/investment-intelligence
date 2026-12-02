@@ -59,6 +59,11 @@ final class IdxDailyEvidenceWarehouseTest extends TestCase
             $this->assertSame('UNCHANGED',$warehouse->ingest($owner->id,$file,$review,true)['status']);
             $this->assertDatabaseCount('ii_idx_evidence_rows',2);
             $this->assertFalse($warehouse->status($owner->id)['admitted']);
+            $s=app(\App\Services\UnifiedHistoricalMarketData::class);
+            $this->assertSame([],$s->read($owner->id,'BBCA@XIDX','2024-02-01','2024-02-01',now('UTC')->toDateString())['series']);
+            $r=$s->read($owner->id,'BBCA@XIDX','2024-02-01','2024-02-01',now('UTC')->addDay()->toDateString());
+            $this->assertSame(['IDX_REVIEWED_EXPORT'],array_column($r['series'],'source'));
+            $this->assertFalse($r['series'][0]['pit_verified']);
             $other=User::factory()->create(['ii_research_role'=>'analyst']);
             try {
                 $warehouse->status($other->id);

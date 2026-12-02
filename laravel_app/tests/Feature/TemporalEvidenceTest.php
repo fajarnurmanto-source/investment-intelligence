@@ -128,4 +128,21 @@ final class TemporalEvidenceTest extends TestCase
   self::assertSame('1200',$s->convertRaw($raw,'2025-03-02')['periods'][0]['revenue']);
   self::assertSame(0,$s->convertRaw($raw,'2025-01-15')['period_count']);
  }
+
+ public function test_bounded_temporal_growth_benchmark():void {
+  $u=$this->owner();$a="observation_date,DGS10\n2025-01-02,4.1\n";$b="observation_date,DGS10\n2025-01-02,4.2\n";
+  $hashes=[hash('sha256',$a),hash('sha256',$b)];
+  foreach([$a,$b] as $i=>$raw)DB::table('ii_market_history_evidence')->insert(['user_id'=>$u->id,'source'=>'FRED','identity'=>'DGS10','sha256'=>$hashes[$i],'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>ExtendedMarketHistory::spec('FRED','DGS10')['url'],'acquired_at'=>'2025-02-01 00:00:00']);
+  $scope=['user_id'=>$u->id,'domain'=>'MARKET','source'=>'FRED','subject'=>'DGS10'];
+  $t=hrtime(true);
+  for($offset=0;$offset<10000;$offset+=100){
+   $chunk=[];for($i=$offset;$i<$offset+100;$i++)$chunk[]=$scope+['content_sha256'=>$hashes[$i%2],'observed_at'=>'2025-02-01 00:00:00'];
+   DB::table('ii_temporal_observations')->insert($chunk);
+  }
+  $write=(hrtime(true)-$t)/1e6;$s=app(TemporalEvidence::class);
+  $t=hrtime(true);$r=$s->history($u->id,'MARKET','FRED','DGS10');$read=(hrtime(true)-$t)/1e6;
+  self::assertSame(10000,$r['total_observations']);self::assertCount(50,$r['observations']);self::assertSame($hashes[1],$r['observations'][0]['content_sha256']);
+  self::assertDatabaseCount('ii_market_history_evidence',2);
+  fwrite(STDOUT,'II_TEMPORAL_BENCHMARK='.json_encode(['observations'=>10000,'unique_payloads'=>2,'batch_insert_ms'=>round($write,3),'page_count_read_ms'=>round($read,3),'peak_php_bytes'=>memory_get_peak_usage(true),'fixture'=>'synthetic_sqlite_memory_not_production'],JSON_THROW_ON_ERROR)."\n");
+ }
 }

@@ -15,6 +15,10 @@ final class ExtendedMarketHistory
         'DEXCHUS'=>['fx','CNY/USD','CN','Chinese yuan per USD'],
         'DEXTAUS'=>['fx','TWD/USD','TW','Taiwan dollar per USD'],
     ];
+    public const MACRO=[
+        'CPIAUCSL'=>['inflation','index 1982-1984=100','US','Consumer price index'],
+        'FEDFUNDS'=>['policy_rate','percent','US','Effective federal funds rate'],
+    ];
     private function owner(int $owner):void {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_OWNER');
     }
@@ -23,7 +27,7 @@ final class ExtendedMarketHistory
             $r=app(IdxHistoricalCatalog::class)->resolve($id);
             return ['url'=>'https://raw.githubusercontent.com/wildangunawan/Dataset-Saham-IDX/'.IdxHistoricalSnapshotSource::COMMIT.'/'.$r['path'],'blob'=>$r['blob'],'max'=>IdxHistoricalSnapshotSource::MAX_BYTES];
         }
-        if($source==='FRED'&&isset(self::FRED[$id]))return ['url'=>'https://fred.stlouisfed.org/graph/fredgraph.csv?id='.$id,'max'=>5000000];
+        if($source==='FRED'&&isset((self::FRED+self::MACRO)[$id]))return ['url'=>'https://fred.stlouisfed.org/graph/fredgraph.csv?id='.$id,'max'=>5000000];
         throw new \InvalidArgumentException('II_EXTENDED_SOURCE');
     }
     public static function normalize(string $source,string $id,string $raw):array{
@@ -60,7 +64,7 @@ final class ExtendedMarketHistory
                 $shares=$bar['listed_shares'];$rows[]=$bar;
             }
             if(!$rows)throw new \RuntimeException('II_EXTENDED_EMPTY');
-            return ['source'=>$source,'identity'=>$id,'rows'=>$rows,'observations'=>count($rows),'source_rows'=>$seen,'excluded_dates'=>$excluded,'share_basis_changes'=>$changes,'source_sha256'=>hash('sha256',$raw),'metadata'=>$source==='FRED'?self::FRED[$id]:['price_basis'=>'SOURCE_REPORTED_UNVERIFIED','currency'=>'IDR'],'pit_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+            return ['source'=>$source,'identity'=>$id,'rows'=>$rows,'observations'=>count($rows),'source_rows'=>$seen,'excluded_dates'=>$excluded,'share_basis_changes'=>$changes,'source_sha256'=>hash('sha256',$raw),'metadata'=>$source==='FRED'?(self::FRED+self::MACRO)[$id]:['price_basis'=>'SOURCE_REPORTED_UNVERIFIED','currency'=>'IDR'],'pit_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         }finally{fclose($fp);}
     }
     public function read(int $owner,string $source,string $id,?string $asOf=null):?array{
@@ -72,6 +76,17 @@ final class ExtendedMarketHistory
         $raw=MarketHistoryCompression::decode($a->compressed_base64,$spec['max']);
         if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$spec['url'])throw new \RuntimeException('II_EXTENDED_INTEGRITY');
         return self::normalize($source,$id,$raw)+['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_url'=>$a->source_url,'requests'=>0];
+    }
+    /** Preserve already-fetched public macro content without another request.
+     * Caller owns the surrounding successful ingestion transaction. */
+    public function storeMacroObservation(int $owner,string $id,string $raw):array{
+        $this->owner($owner);
+        if(!isset(self::MACRO[$id])||DB::transactionLevel()<1)throw new \InvalidArgumentException('II_MACRO_TEMPORAL_SCOPE');
+        $r=self::normalize('FRED',$id,$raw);$spec=self::spec('FRED',$id);
+        $observed=now('UTC')->format('Y-m-d H:i:s');
+        DB::table('ii_market_history_evidence')->insertOrIgnore(['user_id'=>$owner,'source'=>'FRED','identity'=>$id,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>$observed]);
+        app(TemporalEvidence::class)->record($owner,'MARKET','FRED',$id,$r['source_sha256'],$observed);
+        return ['source_sha256'=>$r['source_sha256'],'observations'=>$r['observations'],'publication_vintage_verified'=>false];
     }
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);

@@ -96,7 +96,7 @@ final class UnifiedHistoricalMarketData
                 if($full){$append('IDX_FULL_ARCHIVE','SOURCE_REPORTED_UNVERIFIED','IDR',$full['rows'],$full['source_sha256'],'RAW_HASH_VERIFIED',$full['acquired_at']);$issues['idx_excluded_dates']=$full['excluded_dates'];$issues['idx_share_basis_changes']=$full['share_basis_changes'];}
                 });
             }
-            if($asOf!==null){$excluded['IDX_PINNED_NORMALIZED']='LOCAL_OBSERVATION_CUTOFF_NOT_VERIFIED';$excluded['IDX_REVIEWED_EXPORT']='LOCAL_OBSERVATION_CUTOFF_NOT_VERIFIED';}
+            if($asOf!==null){$excluded['IDX_PINNED_NORMALIZED']='LOCAL_OBSERVATION_CUTOFF_NOT_VERIFIED';}
             else{
             $attempt('IDX_PINNED_NORMALIZED',function()use($owner,$identity,$append){
             $latest=null;
@@ -109,17 +109,21 @@ final class UnifiedHistoricalMarketData
                 $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED');
             }
             });
-            $attempt('IDX_REVIEWED_EXPORT',function()use($owner,$code,$from,$to,$append){
+            }
+            $attempt('IDX_REVIEWED_EXPORT',function()use($owner,$code,$from,$to,$append,$asOf){
+            $observed=null;
             $rows=[];
-            foreach(DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->select('r.payload','b.review_json','b.review_sha256','b.source_sha256','b.session_date')->orderBy('b.session_date')->cursor() as $r){
+            $query=DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->select('r.payload','b.review_json','b.review_sha256','b.source_sha256','b.session_date','b.created_at')->orderBy('b.session_date');
+            if($asOf!==null)$query->where('b.created_at','<',$asOf.' 00:00:00');
+            foreach($query->cursor() as $r){
+                $observed=max($observed??'',$r->created_at);
                 $meta=json_decode($r->review_json,true,12,JSON_THROW_ON_ERROR);
                 $v=json_decode($r->payload,true,12,JSON_THROW_ON_ERROR);
                 if(!hash_equals($r->review_sha256,hash('sha256',$r->review_json))||($meta['document_sha256']??null)!==$r->source_sha256||($meta['session_date']??null)!==$r->session_date||($meta['source_url']??null)!==IdxOfficialExportIntake::SOURCE||($meta['rights_confirmed']??null)!==true||($meta['local_retention_confirmed']??null)!==true||($meta['direct_cost_idr']??null)!==0||array_keys($v)!==IdxDailyEvidenceWarehouse::HEADERS||$v['Stock Code']!==$code||$v['Last Trading Date']!==(new \DateTimeImmutable($r->session_date))->format('d M Y'))throw new \RuntimeException('II_HISTORY_IDX_EVIDENCE');
-                $rows[]=['date'=>$r->session_date,'open'=>$v['Open Price'],'high'=>$v['High'],'low'=>$v['Low'],'close'=>$v['Close'],'volume'=>$v['Volume'],'source_sha256'=>$r->source_sha256];
+                $rows[]=['date'=>$r->session_date,'open'=>$v['Open Price'],'high'=>$v['High'],'low'=>$v['Low'],'close'=>$v['Close'],'volume'=>$v['Volume'],'source_sha256'=>$r->source_sha256,'locally_observed_at'=>$r->created_at];
             }
-            $append('IDX_REVIEWED_EXPORT','SOURCE_REPORTED_UNVERIFIED','IDR',$rows,null,'USER_ATTESTED_ORIGINAL_NOT_REHASHED');
+            if($rows)$append('IDX_REVIEWED_EXPORT','SOURCE_REPORTED_UNVERIFIED','IDR',$rows,null,'USER_ATTESTED_ORIGINAL_NOT_REHASHED',$observed);
             });
-            }
         }
         $calendar=$asOf!==null?null:$attempt('REFERENCE_CALENDAR',fn()=>app(HistoricalReferenceArchive::class)->calendar($owner,$mic,$from,$to));
         if($calendar!==null){
