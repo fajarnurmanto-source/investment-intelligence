@@ -4,7 +4,7 @@ namespace App\Services;
 
 final class GlobalEquityHistoryReview
 {
-    public function review(string $identity, string $raw, bool $includeChart = false): array
+    public function review(string $identity, string $raw, bool $includeChart = false, bool $includeRows = false): array
     {
         $manifest=json_decode(file_get_contents(resource_path('data/global-equity-history-pilot.json')),true,32,JSON_THROW_ON_ERROR);
         $spec=null;
@@ -31,7 +31,7 @@ final class GlobalEquityHistoryReview
             || $insight['decision']!=='HOLD' || $insight['trading_authorized']) {
             throw new \RuntimeException('II_EQUITY_HISTORY_PARITY');
         }
-        unset($result['rows']);
+        if (!$includeRows) unset($result['rows']);
         if ($includeChart) {
             // Moving averages include observations before the displayed window.
             $chart=[]; $sum20=0.0; $sum50=0.0;

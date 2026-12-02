@@ -217,3 +217,20 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
+
+Artisan::command('ii:historical-data {action : inventory|read|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--personal-research}',function(){
+ try {
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
+  $s=app(\App\Services\UnifiedHistoricalMarketData::class);$r=app(\App\Services\HistoricalReferenceArchive::class);
+  $result=match($this->argument('action')){
+   'inventory'=>$s->inventory($owner),
+   'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to')),
+   'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
+   'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
+   'universe'=>$r->universe($owner,(string)$this->option('to')),
+   default=>throw new \InvalidArgumentException('II_HISTORY_ACTION')
+  };
+  $this->line(json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_HISTORICAL_DATA_FAILED');return 1;}
+})->purpose('Read unified local histories and acquire pinned market reference archives');

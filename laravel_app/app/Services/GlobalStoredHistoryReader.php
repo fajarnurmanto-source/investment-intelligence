@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\DB;
 
 final class GlobalStoredHistoryReader
 {
-    public function read(int $owner,string $identity): ?array
+    public function read(int $owner,string $identity,bool $includeRows=false): ?array
     {
         if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) {
             throw new \InvalidArgumentException('II_GLOBAL_RESEARCH_OWNER_REQUIRED');
@@ -18,7 +18,7 @@ final class GlobalStoredHistoryReader
         }
         if (!$spec) throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
         $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$identity];
-        return DB::transaction(function()use($key,$spec,$identity){
+        return DB::transaction(function()use($key,$spec,$identity,$includeRows){
             $archive=DB::table('ii_global_history_archives')->where($key)->first();
             $receipt=DB::table('ii_global_archive_receipts')->where($key)->first();
             $count=DB::table('ii_global_history_prices')->where($key)->count();
@@ -34,7 +34,7 @@ final class GlobalStoredHistoryReader
             if ($raw===false || !hash_equals($archive->source_sha256,hash('sha256',$raw))) {
                 throw new \RuntimeException('II_GLOBAL_LOCAL_HISTORY_CONFLICT');
             }
-            $result=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true);
+            $result=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true,$includeRows);
             // Research calculations derive from the verified original, not mutable derived rows.
             return array_replace($result,['stored'=>true,'local_archive'=>true]);
         });

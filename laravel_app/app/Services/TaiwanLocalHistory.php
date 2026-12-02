@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\DB;
 
 final class TaiwanLocalHistory
 {
- public function read(int $owner,string $code):array {
+ public function read(int $owner,string $code,bool $includeProvenance=false):array {
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code))throw new \InvalidArgumentException('II_TAIWAN_HISTORY_SCOPE');
   $rows=[];$conflicts=[];$verified=[];
   foreach(DB::table('ii_twse_history')->where('user_id',$owner)->where('identity',$code.'@XTAI')->orderBy('date')->cursor() as $p){
@@ -29,7 +29,7 @@ final class TaiwanLocalHistory
    $v=$verified[$key];$r=$v['rows'][$p->date]??null;
    if(!$r||!hash_equals($v['sha'],$p->source_sha256))throw new \RuntimeException('II_TAIWAN_PRICE_PROVENANCE');
    foreach(['open','high','low','close','volume'] as $f)if((float)$p->$f!==(float)$r[$f])throw new \RuntimeException('II_TAIWAN_PRICE_PARITY');
-   $rows[$p->date]=array_intersect_key($r,array_flip(['date','open','high','low','close','volume']))+['provider'=>'TWSE'];
+   $rows[$p->date]=array_intersect_key($r,array_flip(['date','open','high','low','close','volume']))+['provider'=>'TWSE']+($includeProvenance?['source_sha256'=>$v['sha']]:[]);
   }
   unset($verified);
   $fallback=app(FinMindHistoryFallback::class);
@@ -43,7 +43,7 @@ final class TaiwanLocalHistory
    foreach($alt as $r){
     if(isset($rows[$r['date']])){
      foreach(['open','high','low','close','volume'] as $f)if((float)$rows[$r['date']][$f] !== (float)$r[$f]){$conflicts[]=$r['date'];break;}
-    }else $rows[$r['date']]=$r+['provider'=>'FINMIND'];
+    }else $rows[$r['date']]=$r+['provider'=>'FINMIND']+($includeProvenance?['source_sha256'=>$a->source_sha256]:[]);
    }
   }
   ksort($rows);$rows=array_values($rows);
