@@ -165,7 +165,9 @@ class SecCompanyFactsNormalizationService
         $years = array_slice($years, 0, 5, true);
         ksort($years, SORT_NUMERIC);
         $rows = [];
+        $filings = [];
         foreach ($years as $year => $group) {
+            $filings[] = ['period_end'=>$group['end'],'filed'=>$group['filed'],'accession'=>$group['accn']];
             $rows[] = [
                 'fiscal_year' => $year, 'period_end' => $group['end'], 'restated' => 'false',
                 'revenue' => $group['metrics']['revenue'],
@@ -188,6 +190,7 @@ class SecCompanyFactsNormalizationService
             'source_url' => 'https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json',
             'source_sha256' => hash('sha256', $raw),
             'periods' => $rows,
+            'filings' => $filings,
             'period_count' => count($rows),
             'has_revenue' => count(array_filter($rows, fn ($r) => $r['revenue'] !== null)),
             'has_assets' => count(array_filter($rows, fn ($r) => $r['total_assets'] !== null)),

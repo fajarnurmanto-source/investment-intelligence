@@ -56,17 +56,17 @@ class FundamentalHubController extends Controller
             ? IssuerShareBasisReview::where('user_id', (int) auth()->id())->latest()->limit(30)->get()
             : collect();
 
-        $secArchives=[];$secUploads=[];$secAnalysis=null;$secArchiveError=false;
+        $secArchives=[];$secUploads=[];$secAnalysis=null;$secReadiness=null;$secArchiveError=false;
         $secArchiveOwner=app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id());
         if($secArchiveOwner && request()->query('workspace')==='sec_archive') {
             try {
                 $secArchives=\Illuminate\Support\Facades\DB::table('ii_sec_fundamental_archives')->where('user_id',(int)auth()->id())->selectRaw('cik, count(*) as versions, max(fetched_at) as fetched_at')->groupBy('cik')->orderBy('cik')->limit(100)->get();
                 $secUploads=\Illuminate\Support\Facades\DB::table('ii_sec_uploaded_archives')->where('user_id',(int)auth()->id())->selectRaw('cik, count(*) as versions, max(fetched_at) as fetched_at')->groupBy('cik')->orderBy('cik')->limit(100)->get();
                 $cik=request()->query('cik');
-                if($cik!==null){if(!is_string($cik))throw new \InvalidArgumentException();$secAnalysis=app(\App\Services\SecFundamentalArchive::class)->analysis((int)auth()->id(),$cik);}
+                if($cik!==null){if(!is_string($cik))throw new \InvalidArgumentException();$secAnalysis=app(\App\Services\SecFundamentalArchive::class)->analysis((int)auth()->id(),$cik);$secReadiness=app(\App\Services\SecValuationReadiness::class)->inspect((int)auth()->id(),$cik);}
             }catch(\Throwable){$secArchiveError=true;}
         }
-        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews','secArchives','secUploads','secAnalysis','secArchiveError','secArchiveOwner'))->header('Cache-Control', 'private, no-store');
+        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews','secArchives','secUploads','secAnalysis','secReadiness','secArchiveError','secArchiveOwner'))->header('Cache-Control', 'private, no-store');
     }
 
     /**
