@@ -59,7 +59,7 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertCount(1,$history->inventory($u->id));
         Http::assertSentCount(1);
         DB::table('ii_market_history_evidence')->where('user_id',$u->id)->update(['sha256'=>str_repeat('0',64)]);
-        $this->expectExceptionMessage('II_EXTENDED_INTEGRITY');
+        $this->expectExceptionMessage('II_TEMPORAL_CONTENT_MISSING');
         $history->read($u->id,'FRED','DGS10');
     }
 

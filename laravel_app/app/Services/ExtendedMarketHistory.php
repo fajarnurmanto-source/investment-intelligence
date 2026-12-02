@@ -86,8 +86,9 @@ final class ExtendedMarketHistory
                 $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['max']);
                 $r=self::normalize($source,$id,$raw);
                 DB::transaction(function()use($key,$spec,$raw,$r){
-                    DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>now('UTC')]);
-                    app(TemporalEvidence::class)->record($key['user_id'],'MARKET',$key['source'],$key['identity'],$r['source_sha256']);
+                    $observed=now('UTC')->format('Y-m-d H:i:s');
+                    DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>$observed]);
+                    app(TemporalEvidence::class)->record($key['user_id'],'MARKET',$key['source'],$key['identity'],$r['source_sha256'],$observed);
                     DB::table('ii_market_history_runs')->where($key)->update(['status'=>'STORED','next_at'=>now('UTC')->addDay()]);
                 });
                 return ['status'=>'STORED','requests'=>1,'observations'=>$r['observations'],'excluded'=>count($r['excluded_dates']),'source_sha256'=>$r['source_sha256']];

@@ -92,8 +92,9 @@ final class OfficialMarketReferenceArchive
     $raw=app(GlobalProviderTransport::class)->publicBytes($url,self::MAX_BYTES,$headers);
     $r=self::normalize($source,$subject,$raw);
     DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
-     DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>now('UTC')]);
-     app(TemporalEvidence::class)->record($owner,'REFERENCE',$source,$subject,$r['source_sha256']);
+     $observed=now('UTC')->format('Y-m-d H:i:s');
+     DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>$observed]);
+     app(TemporalEvidence::class)->record($owner,'REFERENCE',$source,$subject,$r['source_sha256'],$observed);
      $q->update(['status'=>'STORED','next_at'=>now('UTC')->addMinutes(5)]);
     });
     return ['status'=>'STORED','observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'requests'=>1,'predictive_admitted'=>false];

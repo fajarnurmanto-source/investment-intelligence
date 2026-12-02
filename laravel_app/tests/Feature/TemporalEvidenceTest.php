@@ -86,4 +86,22 @@ final class TemporalEvidenceTest extends TestCase
   self::assertSame('Revised',$s->event($u->id,'FED_MONETARY',$key,'2025-02-03')['event']['title']);
   self::assertSame('COOLDOWN',$s->acquire($u->id,'FED_MONETARY')['status']);Http::assertSentCount(3);
  }
+ public function test_legacy_content_and_atomic_rollback_are_explicit():void {
+  $u=$this->owner();$this->travelTo(now('UTC')->setDate(2025,2,1)->startOfDay());
+  $s=app(TemporalEvidence::class);$raw="observation_date,DGS10\n2025-01-02,4.1\n";$sha=hash('sha256',$raw);
+  $url=ExtendedMarketHistory::spec('FRED','DGS10')['url'];
+  DB::table('ii_market_history_evidence')->insert(['user_id'=>$u->id,'source'=>'FRED','identity'=>'DGS10','sha256'=>$sha,'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'acquired_at'=>'2025-01-30 00:00:00']);
+  $legacy=$s->latest($u->id,'MARKET','FRED','DGS10');
+  self::assertSame($sha,$legacy['content_sha256']);self::assertFalse((bool)$legacy['recorded']);
+  try{DB::transaction(function()use($s,$u,$sha){$s->record($u->id,'MARKET','FRED','DGS10',$sha);throw new \RuntimeException('FIXTURE_ROLLBACK');});}catch(\RuntimeException $e){self::assertSame('FIXTURE_ROLLBACK',$e->getMessage());}
+  self::assertSame(0,DB::table('ii_temporal_observations')->count());
+  DB::table('ii_market_history_evidence')->update(['compressed_base64'=>\App\Services\MarketHistoryCompression::encode('corrupted bytes')]);
+  $this->expectExceptionMessage('II_EXTENDED_INTEGRITY');
+  app(ExtendedMarketHistory::class)->read($u->id,'FRED','DGS10');
+ }
+ public function test_other_user_cannot_read_temporal_history():void {
+  $this->owner();$other=User::factory()->create();
+  $this->expectExceptionMessage('II_TEMPORAL_OWNER');
+  app(TemporalEvidence::class)->history($other->id,'MARKET','FRED','DGS10');
+ }
 }

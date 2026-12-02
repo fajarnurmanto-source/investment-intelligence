@@ -30,12 +30,15 @@ final class TemporalEvidence
         return ['user_id'=>$owner,'domain'=>$domain,'source'=>$source,'subject'=>$subject];
     }
     /** Caller must persist and verify content in the same transaction. Do not
-     * record local cache hits, failures, or a timestamp supplied by the caller. */
-    public function record(int $owner,string $domain,string $source,string $subject,string $sha):void
+     * record local cache hits, failures, or user-provided timestamps. */
+    public function record(int $owner,string $domain,string $source,string $subject,string $sha,?string $observedAt=null,?string $contextSha=null):void
     {
         [$q,$hash]=$this->archive($owner,$domain,$source,$subject);
         if(DB::transactionLevel()<1||!preg_match('/^[a-f0-9]{64}$/D',$sha)||!$q->where($hash,$sha)->exists())throw new \RuntimeException('II_TEMPORAL_CONTENT_REQUIRED');
-        DB::table('ii_temporal_observations')->insert($this->scope($owner,$domain,$source,$subject)+['content_sha256'=>$sha,'observed_at'=>now('UTC')->format('Y-m-d H:i:s')]);
+        // Only trusted internal acquisition callers pass the transaction timestamp.
+        $observedAt??=now('UTC')->format('Y-m-d H:i:s');
+        if(!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$observedAt)||($contextSha!==null&&!preg_match('/^[a-f0-9]{64}$/D',$contextSha)))throw new \InvalidArgumentException('II_TEMPORAL_OBSERVATION');
+        DB::table('ii_temporal_observations')->insert($this->scope($owner,$domain,$source,$subject)+['content_sha256'=>$sha,'observed_at'=>$observedAt,'context_sha256'=>$contextSha]);
     }
     private function timelineQuery(int $owner,string $domain,string $source,string $subject,?string $asOf):Builder
     {
@@ -48,8 +51,8 @@ final class TemporalEvidence
             $table=$archive->from;
             $q->selectRaw('1')->from('ii_temporal_observations as observed')->where(array_combine(array_map(fn($k)=>'observed.'.$k,array_keys($scope)),array_values($scope)))
                 ->whereColumn('observed.content_sha256',$table.'.'.$hash)->whereColumn('observed.observed_at',$table.'.'.$time);
-        })->selectRaw($hash.' as content_sha256, '.$time.' as observed_at, id as sequence_id, 0 as recorded');
-        $events->selectRaw('content_sha256, observed_at, id as sequence_id, 1 as recorded');
+        })->selectRaw($hash.' as content_sha256, '.$time.' as observed_at, id as sequence_id, 0 as recorded, '.($domain==='ECONOMIC'?'feed_sha256':'NULL').' as context_sha256');
+        $events->selectRaw('content_sha256, observed_at, id as sequence_id, 1 as recorded, context_sha256');
         if($asOf!==null){$legacy->where($time,'<',$asOf.' 00:00:00');$events->where('observed_at','<',$asOf.' 00:00:00');}
         return DB::query()->fromSub($legacy->unionAll($events),'timeline')->orderByDesc('observed_at')->orderByDesc('recorded')->orderByDesc('sequence_id');
     }

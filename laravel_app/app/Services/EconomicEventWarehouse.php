@@ -54,7 +54,7 @@ final class EconomicEventWarehouse
         if(!$obs)return null;
         $row=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$provider,'event_key'=>$eventKey,'version_hash'=>$obs['content_sha256']])->first();
         if(!$row||!hash_equals($row->version_hash,hash('sha256',$row->payload)))throw new \RuntimeException('II_ECON_INTEGRITY');
-        return ['event'=>(array)$row,'locally_observed_at'=>$obs['observed_at'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
+        return ['event'=>(array)$row,'locally_observed_at'=>$obs['observed_at'],'observed_feed_sha256'=>$obs['context_sha256'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
     }
     public function acquire(int $owner,string $provider): array
     {
@@ -77,10 +77,10 @@ final class EconomicEventWarehouse
                 ]);
                 $rows=self::parse($provider,$raw);$sha=hash('sha256',$raw);
                 $inserted=DB::transaction(function()use($rows,$key,$sha){
-                    $count=0;
+                    $count=0;$observed=now('UTC')->format('Y-m-d H:i:s');
                     foreach($rows as $row){
-                        $count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>now('UTC')]);
-                        app(TemporalEvidence::class)->record($key['user_id'],'ECONOMIC',$key['provider'],$row['event_key'],$row['version_hash']);
+                        $count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>$observed]);
+                        app(TemporalEvidence::class)->record($key['user_id'],'ECONOMIC',$key['provider'],$row['event_key'],$row['version_hash'],$observed,$sha);
                     }
                     return $count;
                 });

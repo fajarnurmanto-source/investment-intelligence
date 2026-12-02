@@ -38,3 +38,5 @@ Baseline 9870c25 CI 15/15 PASS. Unified facade exclusive local observation cutof
 Consolidation follow-up: separate SEC discovery, explicit country/security linkage unverified, candidate issuer conflict HOLD, real AAPL cutoff and two-way Taiwan corruption regression. A→B→A deduplicated version recurrence, original vintages, mutable-source cutoff and independently verified security continuity remain open. No GAP closure or deployment.
 
 43ea391 baseline 15/15 PASS. Unified Temporal Evidence & Version Tracking prioritized; additive shared observation ledger over existing deduplicated archive content, MARKET/REFERENCE/FUNDAMENTAL/ECONOMIC integrated. A→B→A fixture regression, cutoff, no network for local reads. Legacy history incomplete; original release vintages, feature-store integration and other mutable sources open. No deployment or GAP closure.
+
+Temporal initial CI failure is a changed exact integrity-error contract, not accepted corrupt data; separate missing-reference and raw corruption assertions, transaction timestamp and economic feed provenance, legacy rollback and owner guard, SEC read/analysis cutoff added. Latest CI pending.
