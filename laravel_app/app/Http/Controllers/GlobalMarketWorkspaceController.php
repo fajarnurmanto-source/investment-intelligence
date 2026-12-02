@@ -162,14 +162,21 @@ final class GlobalMarketWorkspaceController extends Controller
             $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
             $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
         } catch (\Throwable) { $researchUnavailable=true; }
-        $taiwanHistory=null;$taiwanHistoryError=false;$bulkStatus=[];$bulkEnabled=false;
+        $taiwanHistory=null;$taiwanHistoryError=false;$bulkStatus=[];$bulkEnabled=false;$taiwanHistoricalScreen=null;$taiwanScreenError=false;
         try {
             $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
             $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
             $code=request()->query('taiwan_code');
             if($code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
         } catch (\Throwable) { $taiwanHistoryError=true; }
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled'), $status)
+        if(request()->query('tab')==='screener' && request()->query('taiwan_screen')==='1') {
+            try {
+                $sort=request()->query('taiwan_sort','identity');$filter=request()->query('taiwan_filter','all');$page=request()->query('taiwan_page','1');
+                if(!is_string($sort)||!is_string($filter)||!is_scalar($page)||!preg_match('/^[1-9][0-9]{0,3}$/D',(string)$page))throw new \InvalidArgumentException();
+                $taiwanHistoricalScreen=app(\App\Services\TaiwanHistoricalScreener::class)->screen($owner,$sort,$filter,(int)$page);
+            } catch (\Throwable) { $taiwanScreenError=true; }
+        }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }
