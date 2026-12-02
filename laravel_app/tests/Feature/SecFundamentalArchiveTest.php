@@ -29,8 +29,13 @@ final class SecFundamentalArchiveTest extends TestCase {
   $raw=json_encode(['cik'=>320193,'entityName'=>'Synthetic test only','facts'=>['us-gaap'=>['Revenues'=>['units'=>['USD'=>[$fact]]]]]]);
   Http::preventStrayRequests();Http::fake(['https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json'=>Http::response($raw,200,['Content-Type'=>'application/json'])]);
   $s=app(SecFundamentalArchive::class);
+  $upload=$s->importRaw($u->id,'320193',$raw);
+  self::assertSame('UPLOADED',$upload['status']);
+  self::assertSame('ALREADY_UPLOADED',$s->importRaw($u->id,'320193',$raw)['status']);
+  self::assertSame('USER_ATTESTED_SEC_JSON',$s->analysis($u->id,'320193')['origin']);
+  self::assertNull($s->read($u->id,'320193',false));Http::assertNothingSent();
   $a=$s->acquire($u->id,'320193','research@example.com');
-  self::assertSame('STORED',$a['status']);self::assertSame(hash('sha256',$raw),$a['source_sha256']);
+  self::assertSame('STORED',$a['status']);self::assertSame('SEC_OFFICIAL_API',$a['origin']);self::assertSame(hash('sha256',$raw),$a['source_sha256']);
   self::assertSame('ALREADY_STORED',$s->acquire($u->id,'320193','')['status']);
   self::assertFalse($s->analysis($u->id,'320193')['valuation_admitted']);Http::assertSentCount(1);
   DB::table('ii_sec_fundamental_archives')->update(['source_sha256'=>str_repeat('0',64)]);

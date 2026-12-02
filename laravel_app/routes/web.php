@@ -76,6 +76,7 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
         Route::get('/fundamentals/coverage/export.csv', [FundamentalHubController::class, 'exportCoverage'])->middleware(BlockRestrictedByokExports::class)->name('fundamentals.coverage.export');
         Route::post('/fundamentals/sec-companyfacts/normalize', [FundamentalHubController::class, 'normalizeSecCompanyFacts'])
             ->middleware('throttle:3,1')->name('fundamentals.sec-companyfacts.normalize');
+        Route::post('/fundamentals/sec-archive/import', [FundamentalHubController::class, 'importSecArchive'])->middleware('throttle:2,1')->name('fundamentals.sec-archive.import');
         Route::post('/fundamentals/sec-archive', [FundamentalHubController::class, 'acquireSecArchive'])->middleware('throttle:2,1')->name('fundamentals.sec-archive.acquire');
         Route::post('/fundamentals/sec-companyfacts/live', [FundamentalHubController::class, 'fetchSecCompanyFacts'])
             ->middleware('throttle:2,1')->name('fundamentals.sec-companyfacts.live');
