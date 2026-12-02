@@ -41,28 +41,41 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         // depend on cURL's different CLI/web CA autodiscovery behavior.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',$url));
         $tlsOptions = self::tlsOptions();
+        // Native CLI trust is retained: Schannel uses the Windows certificate store.
+        // Record only transport timing and numeric error metadata, never headers or contact.
+        $transport = [];
+        $tlsOptions['on_stats'] = static function (\GuzzleHttp\TransferStats $stats) use (&$transport): void {
+            $h = $stats->getHandlerStats();
+            foreach (['namelookup_time','connect_time','appconnect_time','starttransfer_time','total_time','http_code','size_download'] as $key) {
+                if (isset($h[$key]) && is_numeric($h[$key])) $transport[$key] = $h[$key];
+            }
+        };
         try {
             $response = Http::withHeaders([
                 // SEC's published fair-access pattern identifies the
                 // requesting research organization and a reachable contact.
                 'User-Agent' => 'Investment Intelligence Research '.$contact,
                 'Accept' => 'application/json',
-            ])->connectTimeout(5)->timeout(15)
+            ])->connectTimeout(10)->timeout(60)
                 ->withOptions($tlsOptions)
                 ->get($url);
         } catch (ConnectionException $exception) {
             // Do not log user contact or raw exception text. Expose a useful,
             // non-sensitive root-cause category rather than vague outages.
             if (str_contains($exception->getMessage(), 'cURL error 60')) {
-                throw new \InvalidArgumentException('SEC_TLS_CA_INVALID: Sertifikat CA FrankenPHP gagal diverifikasi. Jalankan pemeriksaan lingkungan II; jangan matikan verifikasi SSL.');
+                throw new \InvalidArgumentException('SEC_TLS_CA_INVALID: Sertifikat CA runtime gagal diverifikasi. Jalankan pemeriksaan lingkungan II; jangan matikan verifikasi SSL.');
             }
             if (str_contains($exception->getMessage(), 'cURL error 6')) {
                 throw new \InvalidArgumentException('SEC_DNS_FAILURE: Nama host resmi SEC tidak dapat diresolusikan; data tidak disimpan.');
             }
             if (str_contains($exception->getMessage(), 'cURL error 28')) {
-                throw new \InvalidArgumentException('SEC_TIMEOUT: SEC tidak menyelesaikan respons dalam batas waktu; data tidak disimpan.');
+                $stage = ($transport['starttransfer_time'] ?? 0) > 0 ? 'BODY' : (($transport['appconnect_time'] ?? 0) > 0 ? 'HTTP' : (($transport['connect_time'] ?? 0) > 0 ? 'TLS' : 'CONNECT'));
+                throw new \InvalidArgumentException('SEC_TIMEOUT_'.$stage.': SEC tidak menyelesaikan respons dalam batas waktu; data tidak disimpan.');
             }
-            throw new \InvalidArgumentException('SEC_TRANSPORT_FAILURE: Koneksi SEC gagal pada runtime web; data tidak disimpan.');
+            foreach ([7=>'CONNECT_FAILURE',35=>'TLS_HANDSHAKE_FAILURE',52=>'EMPTY_RESPONSE',56=>'RECEIVE_FAILURE'] as $errno=>$reason) {
+                if (preg_match('/cURL error '.$errno.'\b/', $exception->getMessage())) throw new \InvalidArgumentException('SEC_'.$reason.': Transport SEC gagal; data tidak disimpan.');
+            }
+            throw new \InvalidArgumentException('SEC_TRANSPORT_FAILURE: Koneksi SEC gagal pada runtime; data tidak disimpan.');
         }
 
         if ($response->status() === 404) {
@@ -117,17 +130,17 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
      * bundle is the only missing web-SAPI dependency, not a new HTTP engine.
      * Explicit VERIFY path still verifies hostnames and certificate chains.
      */
-    public static function tlsOptions(?string $runtimeRoot = null, ?string $sapi = null): array
+    public static function tlsOptions(?string $runtimeRoot = null, ?string $sapi = null, bool $useRuntimeForCli = false): array
     {
         $sapi ??= PHP_SAPI;
         $runtimeRoot ??= (string) (getenv('II_RUNTIME_ROOT') ?: '');
         $options = ['allow_redirects' => false, 'verify' => true];
 
-        if ($sapi !== 'frankenphp') {
+        if ($sapi !== 'frankenphp' && (!$useRuntimeForCli || trim($runtimeRoot) === '')) {
             return $options;
         }
         if (trim($runtimeRoot) === '') {
-            throw new \InvalidArgumentException('SEC_TLS_CA_MISSING: II_RUNTIME_ROOT tidak tersedia pada FrankenPHP.');
+            throw new \InvalidArgumentException('SEC_TLS_CA_MISSING: II_RUNTIME_ROOT tidak tersedia.');
         }
         $inspection = RuntimeCaBundleService::inspect($runtimeRoot);
         if (! $inspection['ready']) {
