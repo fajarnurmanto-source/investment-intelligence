@@ -1,0 +1,60 @@
+<?php
+namespace App\Services;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+
+final class SecFundamentalArchive
+{
+ public const RIGHTS='SEC public disclosure; individual internal research only; no redistribution; https://www.sec.gov/search-filings/edgar-application-programming-interfaces';
+ private function scope(int $owner,string $cik):string {
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{1,10}$/D',$cik)||(int)$cik<1)throw new \InvalidArgumentException('II_SEC_ARCHIVE_SCOPE');
+  return str_pad($cik,10,'0',STR_PAD_LEFT);
+ }
+ public function read(int $owner,string $cik):?array {
+  $cik=$this->scope($owner,$cik);
+  $a=DB::table('ii_sec_fundamental_archives')->where('user_id',$owner)->where('cik',$cik)->latest('id')->first();
+  if(!$a)return null;
+  $raw=base64_decode($a->raw_base64,true);
+  if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw))||$a->rights_reference!==self::RIGHTS||$a->source_url!=='https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json')throw new \RuntimeException('II_SEC_ARCHIVE_INTEGRITY');
+  $r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw);
+  if($r['cik']!==$cik||$r['period_count']!==(int)$a->period_count)throw new \RuntimeException('II_SEC_ARCHIVE_PARITY');
+  return $r+['archive_id'=>$a->id,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$a->fetched_at,'trading_authorized'=>false];
+ }
+ public function acquire(int $owner,string $cik,string $contact,bool $refresh=false):array {
+  $cik=$this->scope($owner,$cik);
+  return Cache::lock('ii-sec-fundamental-global',90)->block(2,function()use($owner,$cik,$contact,$refresh){
+   $local=$this->read($owner,$cik);
+   if($local&&!$refresh)return $local+['status'=>'ALREADY_STORED'];
+   $t=DB::table('ii_sec_fundamental_limits');
+   $limit=(clone $t)->where('provider','SEC')->first();
+   if($limit&&$limit->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
+   if($limit&&$limit->next_attempt_at&&now('UTC')->lt(\Illuminate\Support\Carbon::parse($limit->next_attempt_at,'UTC')))return ['status'=>'WAIT','requests'=>0];
+   if(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact))throw new \InvalidArgumentException('II_SEC_CONTACT_REQUIRED');
+   (clone $t)->updateOrInsert(['provider'=>'SEC'],['status'=>'PENDING','next_attempt_at'=>now('UTC')->addMinute(),'updated_at'=>now('UTC')]);
+   try{
+    $r=app(SecOfficialCompanyFactsService::class)->downloadAndNormalize($cik,$contact,true);
+   }catch(\InvalidArgumentException $e){
+    $msg=$e->getMessage();
+    $state=str_contains($msg,'status 402')?'BLOCKED_COST':(str_contains($msg,'SEC_HTTP_429')?'WAIT_QUOTA':(str_contains($msg,'SEC_HTTP_403')?'ACCESS_DENIED':'RETRY'));
+    (clone $t)->where('provider','SEC')->update(['status'=>$state,'next_attempt_at'=>$state==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
+    return ['status'=>$state,'requests'=>1,'stored'=>false,'trading_authorized'=>false];
+   }
+   $raw=$r['raw'];
+   if(!hash_equals($r['source_sha256'],hash('sha256',$raw))||$r['cik']!==$cik)throw new \RuntimeException('II_SEC_SOURCE_PARITY');
+   DB::table('ii_sec_fundamental_archives')->insertOrIgnore(['user_id'=>$owner,'cik'=>$cik,'source_sha256'=>$r['source_sha256'],'raw_base64'=>base64_encode($raw),'source_url'=>$r['fetch_url'],'rights_reference'=>self::RIGHTS,'period_count'=>$r['period_count'],'fetched_at'=>now('UTC')]);
+   (clone $t)->where('provider','SEC')->update(['status'=>'STORED','updated_at'=>now('UTC')]);
+   return array_replace($this->read($owner,$cik),['status'=>'STORED','requests'=>1]);
+  });
+ }
+ public function analysis(int $owner,string $cik):?array {
+  $r=$this->read($owner,$cik);if(!$r)return null;
+  $rows=[];$previous=null;
+  $ratio=fn($a,$b)=>$a!==null&&$b!==null&&(float)$b>0?round(100*(float)$a/(float)$b,4):null;
+  foreach($r['periods'] as $p){
+   $growth=$previous&&(int)$p['fiscal_year']===(int)$previous['fiscal_year']+1&&$p['revenue']!==null&&$previous['revenue']!==null&&(float)$previous['revenue']>0?round(100*((float)$p['revenue']/(float)$previous['revenue']-1),4):null;
+   $rows[]=$p+['net_margin_pct'=>$ratio($p['net_income_attributable'],$p['revenue']),'roe_end_pct'=>$ratio($p['net_income_attributable'],$p['equity_attributable']),'roa_end_pct'=>$ratio($p['net_income_attributable'],$p['total_assets']),'revenue_growth_pct'=>$growth,'ocf_margin_pct'=>$ratio($p['operating_cash_flow'],$p['revenue'])];
+   $previous=$p;
+  }
+  return ['cik'=>$r['cik'],'entity_name'=>$r['entity_name'],'currency'=>'USD','periods'=>$rows,'source_sha256'=>$r['source_sha256'],'source_url'=>$r['source_url'],'archive_id'=>$r['archive_id'],'requests'=>0,'requires_user_reconciliation'=>true,'valuation_admitted'=>false,'trading_authorized'=>false];
+ }
+}
