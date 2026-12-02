@@ -123,6 +123,12 @@ final class GlobalMarketWorkspaceTest extends TestCase
                     ->assertViewHas('history',fn($h)=>$h['source_rows']===$item['count'] && $h['source_sha256']===$sourceSha && $h['source_blob']===$item['blob'] && !$h['stored'] && !$h['admitted'] && !$h['trading_authorized'] && $h['insight']['state']==='STALE');
                 $h=$response->original->getData()['history'];
                 self::assertCount(250,$h['chart']);
+                foreach ($h['chart'] as $bar) {
+                    self::assertArrayHasKey('open',$bar);
+                    self::assertArrayHasKey('high',$bar);
+                    self::assertArrayHasKey('low',$bar);
+                    self::assertGreaterThanOrEqual(0,$bar['volume']);
+                }
                 self::assertSame($item['last'],$h['chart'][249]['date']);
                 self::assertEqualsWithDelta($h['insight']['price'],$h['chart'][249]['close'],0.00005);
                 self::assertEqualsWithDelta($h['insight']['sma20'],$h['chart'][249]['sma20'],0.00005);
