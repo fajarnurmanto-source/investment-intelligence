@@ -12,6 +12,7 @@
     <h1>Ekonomi makro</h1>
     <p class="lead">Pantau indikator ekonomi dari FRED dan pelajari perubahan dari waktu ke waktu.</p>
     <div class="boundary"><strong>Konteks penelitian.</strong> Data makro bukan sinyal beli/jual. This product uses FRED data but is not endorsed or certified by the Federal Reserve Bank of St. Louis.</div>
+    <section class="panel"><h2>Kalender dan berita ekonomi</h2><p class="muted">Bandingkan jadwal rilis, aktual, konsensus dan nilai sebelumnya pada sumber eksternal. Belum ada impor kalender atau berita otomatis.</p><p><a href="https://www.investing.com/economic-calendar" target="_blank" rel="noopener noreferrer">Kalender ekonomi</a> · <a href="https://www.federalreserve.gov/newsevents.htm" target="_blank" rel="noopener noreferrer">Federal Reserve</a> · <a href="https://www.bi.go.id/" target="_blank" rel="noopener noreferrer">Bank Indonesia</a> · <a href="https://www.bps.go.id/" target="_blank" rel="noopener noreferrer">BPS</a></p></section>
     <div class="section-header">
         <h2>Ringkasan ekonomi</h2>
         @if(($rights['status'] ?? 'DENIED') === 'REVIEWED_ALLOWED_LOCAL_NONCOMMERCIAL')
