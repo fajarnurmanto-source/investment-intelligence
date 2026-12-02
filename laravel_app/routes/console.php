@@ -194,3 +194,16 @@ Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_SEC_ARCHIVE_FAILED');return 1;}
 })->purpose('Archive official annual SEC facts for local research; contact from II_SEC_CONTACT');
+
+Artisan::command('ii:economic-events {action : acquire|read} {--user=}',function(){
+ try {
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_ECON_OWNER');
+  $s=app(\App\Services\EconomicEventWarehouse::class);
+  $action=$this->argument('action');
+  if($action==='read')$r=$s->read($owner);
+  elseif($action==='acquire'){$r=[];foreach(array_keys(\App\Services\EconomicEventWarehouse::SOURCES) as $provider)$r[]=$s->acquire($owner,$provider);}
+  else throw new \InvalidArgumentException('II_ECON_ACTION');
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_ECON_EVENTS_FAILED');return 1;}
+})->purpose('Acquire official publication notices or read the local event warehouse');
