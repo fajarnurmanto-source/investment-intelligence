@@ -207,3 +207,13 @@ Artisan::command('ii:economic-events {action : acquire|read} {--user=}',function
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_ECON_EVENTS_FAILED');return 1;}
 })->purpose('Acquire official publication notices or read the local event warehouse');
+
+Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_MH_OWNER');
+  $s=app(\App\Services\MarketHistoryRawPilot::class);
+  $r=match($this->argument('action')){'acquire'=>$s->acquire($owner),'read'=>$s->read($owner),default=>throw new \InvalidArgumentException('II_MH_ACTION')};
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
+})->purpose('Free keyless raw US equity price pilot, local research only');

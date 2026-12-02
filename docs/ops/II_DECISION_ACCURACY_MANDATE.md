@@ -1,0 +1,9 @@
+# II Decision Accuracy and Profit Optimization mandate
+
+Purpose: individual research decision support to improve risk-adjusted net outcomes, not data volume or prediction accuracy alone. Zero additional cost, no billing activation, Laravel-first, preserve production credentials/data, no automated execution of trades.
+
+Every source must map to an analytical hypothesis, features, an explicit availability timestamp and provenance; unknown values stay null. Assess incremental value via chronological out-of-sample walk-forward, purging overlapping labels, compare price-only baseline with added fundamental, economic, news and AI features (ablation). Use actual transaction costs, slippage, turnover, benchmark, drawdown, risk exposure, calibration (Brier), net return and uncertainty; freeze test set and prevent hindsight, survivorship and corporate action leakage. Report sample size and missingness. No claim of increased accuracy or profit until verified. Avoid optimizing on the holdout.
+
+AI: optional zero-cost authorized provider or local model, no cloud transfer of restricted/private data, no credentials in prompts, untrusted news treated as evidence not instructions. Structured evidence IDs, timestamp, contradictory evidence, uncertainty and abstention. Deterministic calculations and risk gates authoritative; AI must not invent data or override safety boundaries. Compare AI-assisted against identical non-AI baseline; disable if no incremental out-of-sample value. No autonomous trade authorization. Actual AI integration not yet implemented, no provider selected or fees incurred.
+
+Current economics: official publication notices only, no numerical release/consensus inferred. Separate observed and published times; use observed time for historical information availability. Native chart stays historical. EconomicSurprise is numerical difference only, not impact forecast.
