@@ -28,16 +28,17 @@ final class SecFundamentalArchive
    $t=DB::table('ii_sec_fundamental_limits');
    $limit=(clone $t)->where('provider','SEC')->first();
    if($limit&&$limit->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
-   if($limit&&$limit->next_attempt_at&&now('UTC')->lt(\Illuminate\Support\Carbon::parse($limit->next_attempt_at,'UTC')))return ['status'=>'WAIT','requests'=>0];
+   if($limit&&$limit->next_attempt_at&&now('UTC')->lt(\Illuminate\Support\Carbon::parse($limit->next_attempt_at,'UTC')))return ['status'=>'WAIT','requests'=>0,'previous_status'=>$limit->status,'next_attempt_at'=>$limit->next_attempt_at];
    if(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact))throw new \InvalidArgumentException('II_SEC_CONTACT_REQUIRED');
    (clone $t)->updateOrInsert(['provider'=>'SEC'],['status'=>'PENDING','next_attempt_at'=>now('UTC')->addMinute(),'updated_at'=>now('UTC')]);
    try{
     $r=app(SecOfficialCompanyFactsService::class)->downloadAndNormalize($cik,$contact,true);
    }catch(\InvalidArgumentException $e){
     $msg=$e->getMessage();
+    $reason=preg_match('/^(SEC_[A-Z0-9_]+):/D',$msg,$match)?$match[1]:'SEC_RESPONSE_REJECTED';
     $state=str_contains($msg,'status 402')?'BLOCKED_COST':(str_contains($msg,'SEC_HTTP_429')?'WAIT_QUOTA':(str_contains($msg,'SEC_HTTP_403')?'ACCESS_DENIED':'RETRY'));
     (clone $t)->where('provider','SEC')->update(['status'=>$state,'next_attempt_at'=>$state==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
-    return ['status'=>$state,'requests'=>1,'stored'=>false,'trading_authorized'=>false];
+    return ['status'=>$state,'reason'=>$reason,'requests'=>1,'stored'=>false,'trading_authorized'=>false];
    }
    $raw=$r['raw'];
    if(!hash_equals($r['source_sha256'],hash('sha256',$raw))||$r['cik']!==$cik)throw new \RuntimeException('II_SEC_SOURCE_PARITY');

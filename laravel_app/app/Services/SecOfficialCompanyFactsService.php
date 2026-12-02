@@ -47,14 +47,14 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
                 // requesting research organization and a reachable contact.
                 'User-Agent' => 'Investment Intelligence Research '.$contact,
                 'Accept' => 'application/json',
-            ])->connectTimeout(5)->timeout(15)
+            ])->connectTimeout(10)->timeout(60)
                 ->withOptions($tlsOptions)
                 ->get($url);
         } catch (ConnectionException $exception) {
             // Do not log user contact or raw exception text. Expose a useful,
             // non-sensitive root-cause category rather than vague outages.
             if (str_contains($exception->getMessage(), 'cURL error 60')) {
-                throw new \InvalidArgumentException('SEC_TLS_CA_INVALID: Sertifikat CA FrankenPHP gagal diverifikasi. Jalankan pemeriksaan lingkungan II; jangan matikan verifikasi SSL.');
+                throw new \InvalidArgumentException('SEC_TLS_CA_INVALID: Sertifikat CA runtime gagal diverifikasi. Jalankan pemeriksaan lingkungan II; jangan matikan verifikasi SSL.');
             }
             if (str_contains($exception->getMessage(), 'cURL error 6')) {
                 throw new \InvalidArgumentException('SEC_DNS_FAILURE: Nama host resmi SEC tidak dapat diresolusikan; data tidak disimpan.');
@@ -62,7 +62,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
             if (str_contains($exception->getMessage(), 'cURL error 28')) {
                 throw new \InvalidArgumentException('SEC_TIMEOUT: SEC tidak menyelesaikan respons dalam batas waktu; data tidak disimpan.');
             }
-            throw new \InvalidArgumentException('SEC_TRANSPORT_FAILURE: Koneksi SEC gagal pada runtime web; data tidak disimpan.');
+            throw new \InvalidArgumentException('SEC_TRANSPORT_FAILURE: Koneksi SEC gagal pada runtime; data tidak disimpan.');
         }
 
         if ($response->status() === 404) {
@@ -123,11 +123,11 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         $runtimeRoot ??= (string) (getenv('II_RUNTIME_ROOT') ?: '');
         $options = ['allow_redirects' => false, 'verify' => true];
 
-        if ($sapi !== 'frankenphp') {
+        if ($sapi !== 'frankenphp' && trim($runtimeRoot) === '') {
             return $options;
         }
         if (trim($runtimeRoot) === '') {
-            throw new \InvalidArgumentException('SEC_TLS_CA_MISSING: II_RUNTIME_ROOT tidak tersedia pada FrankenPHP.');
+            throw new \InvalidArgumentException('SEC_TLS_CA_MISSING: II_RUNTIME_ROOT tidak tersedia.');
         }
         $inspection = RuntimeCaBundleService::inspect($runtimeRoot);
         if (! $inspection['ready']) {
