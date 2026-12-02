@@ -56,7 +56,16 @@ class FundamentalHubController extends Controller
             ? IssuerShareBasisReview::where('user_id', (int) auth()->id())->latest()->limit(30)->get()
             : collect();
 
-        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews'))->header('Cache-Control', 'private, no-store');
+        $secArchives=[];$secAnalysis=null;$secArchiveError=false;
+        $secArchiveOwner=app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id());
+        if($secArchiveOwner && request()->query('workspace')==='sec_archive') {
+            try {
+                $secArchives=\Illuminate\Support\Facades\DB::table('ii_sec_fundamental_archives')->where('user_id',(int)auth()->id())->selectRaw('cik, count(*) as versions, max(fetched_at) as fetched_at')->groupBy('cik')->orderBy('cik')->limit(100)->get();
+                $cik=request()->query('cik');
+                if($cik!==null){if(!is_string($cik))throw new \InvalidArgumentException();$secAnalysis=app(\App\Services\SecFundamentalArchive::class)->analysis((int)auth()->id(),$cik);}
+            }catch(\Throwable){$secArchiveError=true;}
+        }
+        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews','secArchives','secAnalysis','secArchiveError','secArchiveOwner'))->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -101,6 +110,30 @@ class FundamentalHubController extends Controller
         }
 
         return $this->secCsvResponse($result);
+    }
+
+    public function acquireSecArchive(Request $request, \App\Services\SecFundamentalArchive $archive)
+    {
+        $owner=(int)$request->user()->id;
+        abort_unless(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner)
+            && in_array($request->ip(),['127.0.0.1','::1'],true)
+            && in_array(strtolower($request->getHost()),['localhost','127.0.0.1','::1'],true),403);
+        $data=$request->validate(['cik'=>['required','string','regex:/^[0-9]{1,10}$/D'],'contact'=>['required','email:rfc','max:180'],'rights'=>['accepted'],'refresh'=>['nullable','boolean']]);
+        try {
+            $r=$archive->acquire($owner,$data['cik'],$data['contact'],(bool)($data['refresh']??false));
+            $status=$r['status'];
+            $notice=match($status){
+                'STORED'=>'Arsip resmi berhasil disimpan.',
+                'ALREADY_STORED'=>'Arsip lokal digunakan tanpa unduhan ulang.',
+                'BLOCKED_COST'=>'Akses dihentikan: biaya terdeteksi.',
+                'WAIT','WAIT_QUOTA'=>'Akses ditunda sesuai pembatasan penyedia.',
+                'ACCESS_DENIED'=>'SEC menolak akses. Periksa kebijakan akses.',
+                default=>'Sumber belum tersedia. Arsip lama tidak dihapus.',
+            };
+            return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive','cik'=>$data['cik']])->with('fundamental_notice',$notice);
+        }catch(\Throwable){
+            return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive'])->withErrors(['cik'=>'Arsip belum dapat diperiksa atau disimpan.']);
+        }
     }
 
     private function secCsvResponse(array $result)

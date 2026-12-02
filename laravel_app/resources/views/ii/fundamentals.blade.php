@@ -27,7 +27,7 @@
 @section('content')
     @php($fmt = fn($value, $decimals = 0) => $value === null ? 'N/A' : number_format((float)$value, $decimals))
     @php($requestedWorkspace = request()->query('workspace', 'overview'))
-    @php($workspace = in_array($requestedWorkspace, ['overview', 'sources', 'prices', 'reconciliation', 'activation'], true) ? $requestedWorkspace : 'overview')
+    @php($workspace = in_array($requestedWorkspace, ['overview', 'sources', 'prices', 'reconciliation', 'activation','sec_archive'], true) ? $requestedWorkspace : 'overview')
     @php($readyCount = collect($records)->filter(fn ($item) => str_starts_with((string) ($item['valuation_status'] ?? ''), 'AVAILABLE_'))->count())
     <p class="eyebrow">Riset perusahaan</p><h1>Laporan keuangan</h1>
     <p class="lead">Impor dokumen, CSV normalisasi, atau XBRL yang diperoleh secara sah. II menyimpan versi sumber secara immutable, menormalkan satuan, menilai kelengkapan, dan hanya menghitung rasio saat semua input wajib tersedia.</p>
@@ -40,6 +40,7 @@
         <a href="{{ route('ii.fundamentals.index', ['workspace' => 'prices']) }}" @if($workspace === 'prices') aria-current="page" @endif>Harga pasar</a>
         <a href="{{ route('ii.fundamentals.index', ['workspace' => 'reconciliation']) }}" @if($workspace === 'reconciliation') aria-current="page" @endif>Rekonsiliasi</a>
         <a href="{{ route('ii.fundamentals.index', ['workspace' => 'activation']) }}" @if($workspace === 'activation') aria-current="page" @endif>Aktivasi Data</a>
+        @if($secArchiveOwner)<a href="{{ route('ii.fundamentals.index',['workspace'=>'sec_archive']) }}" @if($workspace==='sec_archive') aria-current="page" @endif>Arsip SEC</a>@endif
     </nav>
     <div class="workspace-summary" aria-label="Ringkasan data pengguna">
         <div class="stat"><span>Emiten</span><strong>{{ count($records) }}</strong></div>
@@ -47,8 +48,10 @@
         <div class="stat"><span>Harga ditampilkan</span><strong>{{ $marketPrices->count() }}</strong></div>
         <div class="stat"><span>Valuasi tersedia</span><strong>{{ $readyCount }} / {{ count($records) }}</strong></div>
     </div>
-    <div @class(['finance-layout', 'single-view' => in_array($workspace, ['overview', 'activation'], true)])><div>
-        @if($workspace === 'activation')
+    <div @class(['finance-layout', 'single-view' => in_array($workspace, ['overview', 'activation','sec_archive'], true)])><div>
+        @if($workspace==='sec_archive')
+        @include('ii.partials.sec-fundamental-archive')
+        @elseif($workspace === 'activation')
         <section class="panel" aria-labelledby="v9-title">
             <span class="badge blue">V9 · EVIDENCE-LED INTAKE</span>
             <h2 id="v9-title" style="margin-top:12px">Aktivasi sumber dan cakupan emiten</h2>
