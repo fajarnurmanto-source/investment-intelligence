@@ -7,6 +7,12 @@ use Tests\TestCase;
 
 final class PublicAcquisitionTransportTest extends TestCase
 {
+    protected function setUp():void{
+        parent::setUp();
+        // Parent intentionally stubs the policy for historical connector fixture tests.
+        // Transport/security contracts must exercise the real production policy.
+        $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+    }
     private const URL='https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL';
     public function test_original_bytes_are_returned():void{
         Http::preventStrayRequests();
@@ -23,11 +29,12 @@ final class PublicAcquisitionTransportTest extends TestCase
         Http::assertNothingSent();
     }
     public function test_statuses_remain_distinguishable():void{
-        foreach([402=>'BLOCKED_COST',429=>'WAIT_QUOTA',403=>'ACCESS_DENIED',302=>'II_PUBLIC_TRANSPORT_HTTP'] as $code=>$expected){
-            Http::fake([self::URL=>Http::response('', $code)]);
+        Http::fake([self::URL=>Http::sequence()->push('',402)->push('',429)->push('',403)->push('',302)]);
+        foreach(['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP'] as $expected){
             try{app(GlobalProviderTransport::class)->publicBytes(self::URL,100);$this->fail('Expected failure');}
             catch(\RuntimeException $e){$this->assertSame($expected,$e->getMessage());}
         }
+        Http::assertSentCount(4);
     }
     public function test_oversize_and_secret_headers_are_rejected():void{
         Http::fake([self::URL=>Http::response('12345',200)]);
