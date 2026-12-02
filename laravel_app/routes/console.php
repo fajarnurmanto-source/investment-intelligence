@@ -195,13 +195,14 @@ Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=
  }catch(\Throwable $e){$this->error('II_SEC_ARCHIVE_FAILED');return 1;}
 })->purpose('Archive official annual SEC facts for local research; contact from II_SEC_CONTACT');
 
-Artisan::command('ii:economic-events {action : acquire|read} {--user=}',function(){
+Artisan::command('ii:economic-events {action : acquire|read|event} {--user=} {--source=} {--event-key=} {--as-of=}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_ECON_OWNER');
   $s=app(\App\Services\EconomicEventWarehouse::class);
   $action=$this->argument('action');
   if($action==='read')$r=$s->read($owner);
+  elseif($action==='event')$r=$s->event($owner,(string)$this->option('source'),(string)$this->option('event-key'),$this->option('as-of'));
   elseif($action==='acquire'){$r=[];foreach(array_keys(\App\Services\EconomicEventWarehouse::SOURCES) as $provider)$r[]=$s->acquire($owner,$provider);}
   else throw new \InvalidArgumentException('II_ECON_ACTION');
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;

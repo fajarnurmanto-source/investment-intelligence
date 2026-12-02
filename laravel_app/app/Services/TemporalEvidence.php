@@ -57,11 +57,11 @@ final class TemporalEvidence
         $r=$this->timelineQuery($owner,$domain,$source,$subject,$asOf)->first();
         return $r?(array)$r:null;
     }
-    public function history(int $owner,string $domain,string $source,string $subject,?string $asOf=null,int $page=1):array{
-        if($page<1||$page>10000)throw new \InvalidArgumentException('II_TEMPORAL_PAGE');
+    public function history(int $owner,string $domain,string $source,string $subject,?string $asOf=null,int $page=1,int $pageSize=50):array{
+        if($page<1||$page>10000||$pageSize<1||$pageSize>50)throw new \InvalidArgumentException('II_TEMPORAL_PAGE');
         $q=$this->timelineQuery($owner,$domain,$source,$subject,$asOf);
         $total=(clone $q)->reorder()->count();
-        return ['observations'=>$q->forPage($page,50)->get()->map(fn($r)=>(array)$r)->all(),'total_observations'=>$total,'page'=>$page,
+        return ['observations'=>$q->forPage($page,$pageSize)->get()->map(fn($r)=>(array)$r)->all(),'total_observations'=>$total,'page'=>$page,
             'scope'=>['domain'=>$domain,'source'=>$source,'subject'=>$subject],'as_of'=>$asOf,'historical_recurrence_complete'=>false,'publication_vintage_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
     }
 }

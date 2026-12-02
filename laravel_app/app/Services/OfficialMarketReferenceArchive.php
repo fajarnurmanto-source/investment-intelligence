@@ -108,17 +108,18 @@ final class OfficialMarketReferenceArchive
  public function lifecycleHistory(int $owner,string $source,string $subject,?string $identity=null,?string $asOf=null,int $page=1):array{
   $this->owner($owner);$url=self::spec($source,$subject);
   if(!in_array($source,CorporateLifecycleSources::SOURCES,true)||$page<1||$page>10000||($identity!==null&&(in_array($source,['SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)))||($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
-  $q=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject]);
-  if($asOf!==null)$q->where('acquired_at','<',$asOf.' 00:00:00');
-  $total=(clone $q)->count();$versions=[];
-  foreach($q->orderByDesc('acquired_at')->orderByDesc('id')->forPage($page,5)->get() as $a){
+  $history=app(TemporalEvidence::class)->history($owner,'REFERENCE',$source,$subject,$asOf,$page,5);
+  $total=$history['total_observations'];$versions=[];
+  foreach($history['observations'] as $obs){
+   $a=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$obs['content_sha256']])->first();
+   if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
    $r=self::normalize($source,$subject,$raw);
    $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>($v['candidate_identity']??null)===$identity));
-   $versions[]=['acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rows'=>$rows,'observations'=>count($rows)];
+   $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rows'=>$rows,'observations'=>count($rows)];
   }
-  return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+  return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'total_observations'=>$total,'historical_recurrence_complete'=>false,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
  }
  /** A current SEC map is a discovery aid; ambiguous aliases stay ambiguous. */
  public function issuerCandidates(int $owner,string $identity,?string $asOf=null):array{
@@ -135,7 +136,7 @@ final class OfficialMarketReferenceArchive
   if(!$r)return ['status'=>'MISSING','requests'=>0,'calendar_complete_verified'=>false];
   $from=$month.'-01';$to=(new \DateTimeImmutable($from))->format('Y-m-t');
   $dates=array_column($r['rows'],'date');
-  $fixture=app(HistoricalReferenceArchive::class)->calendar($owner,'XTAI',$from,$to);
+  $fixture=$asOf===null?app(HistoricalReferenceArchive::class)->calendar($owner,'XTAI',$from,$to):null;
   $f=$fixture&&$fixture['range_covered']?array_column($fixture['sessions'],'date'):null;
   return ['status'=>$f===null?'OFFICIAL_OBSERVED_SESSIONS':($f===$dates?'OBSERVED_AGREEMENT':'SESSION_DISAGREEMENT'),'observed_dates'=>$dates,'fixture_only'=>$f===null?null:array_values(array_diff($f,$dates)),'official_only'=>$f===null?null:array_values(array_diff($dates,$f)),'source_sha256'=>$r['source_sha256'],'acquired_at'=>$r['acquired_at'],'calendar_complete_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
  }
