@@ -95,6 +95,21 @@ final class UnifiedHistoricalMarketData
         }
         return ['identity'=>$identity,'country_context'=>IssuerCountryContext::context(app(IssuerCountryContext::class)->profiles($owner,$to),$identity),'from'=>$from,'to'=>$to,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':'NO_LOCAL_SERIES','reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
+    /** A source candidate remains separate until its identity interval is attested.
+     * Do not present index-member-only observations as continuous trading history. */
+    public function candidate(int $owner,string $candidate,string $from,string $to):array
+    {
+        $this->owner($owner);
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_HISTORY_RANGE');
+        $spec=BulkMarketArchive::spec($candidate);
+        $r=app(BulkMarketArchive::class)->read($owner,$candidate);
+        if(!$r)return ['status'=>'NO_LOCAL_SERIES','candidate'=>$candidate,'requests'=>0,'predictive_admitted'=>false];
+        $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
+        $r['observations']=count($r['rows']);
+        $r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
+        $r['identity_evidence']=$spec['is_index']?null:app(HistoricalMarketReferenceEvidence::class)->covering($owner,'identity',$candidate,$from,$to);
+        $r['status']='RESEARCH_ONLY';return $r;
+    }
     public function inventory(int $owner): array
     {
         $this->owner($owner);

@@ -149,6 +149,17 @@ final class BulkMarketArchive
             return ['candidate'=>$j->candidate,'status'=>$state,'requests'=>1,'predictive_admitted'=>false,'trading_authorized'=>false];
         });
     }
+    public function candidates(int $owner,string $group,int $page=1):array{
+        $this->owner($owner);
+        if($page<1||$page>1000)throw new \InvalidArgumentException('II_BULK_PAGE');
+        $manifest=self::group($group);ksort($manifest);
+        $symbols=array_slice(array_keys($manifest),($page-1)*100,100);
+        $jobs=DB::table('ii_bulk_market_jobs')->where('user_id',$owner)->where('source_commit',self::COMMIT)->whereIn('candidate',array_map(fn($s)=>$group.'/'.$s,$symbols))->pluck('status','candidate')->all();
+        $out=[];foreach($symbols as $s){
+            $id=$group.'/'.$s;$out[]=self::spec($id)+['status'=>$jobs[$id]??'NOT_QUEUED'];
+        }
+        return ['rows'=>$out,'total'=>count($manifest),'page'=>$page,'pages'=>max(1,(int)ceil(count($manifest)/100)),'requests'=>0,'predictive_admitted'=>false];
+    }
     public function status(int $owner):array{
         $this->owner($owner);$coverage=[];
         foreach(self::GROUPS as $g)$coverage[$g]=count(self::group($g));

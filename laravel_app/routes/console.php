@@ -290,3 +290,25 @@ Artisan::command('ii:extended-market-history {action : acquire|read|inventory} {
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_EXTENDED_MARKET_HISTORY_FAILED');return 1;}
 })->purpose('Acquire full IDX originals or cross-asset FRED series and read immutable local snapshots');
+
+Artisan::command('ii:market-reference {action : import|read|candidate|candidates} {--user=} {--file=} {--kind=} {--subject=} {--from=} {--to=} {--as-of=} {--page=1} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_REFERENCE_OWNER');
+  $s=app(\App\Services\HistoricalMarketReferenceEvidence::class);
+  $action=$this->argument('action');
+  if($action==='import'){
+   $file=(string)$this->option('file');
+   if(!$this->option('personal-research')||!is_file($file)||filesize($file)>5000000)throw new \InvalidArgumentException('II_REFERENCE_INPUT');
+   $raw=file_get_contents($file,false,null,0,5000001);
+   if(!is_string($raw))throw new \InvalidArgumentException('II_REFERENCE_INPUT');
+   $r=$s->import($owner,$raw);
+  }else $r=match($action){
+   'read'=>$s->covering($owner,(string)$this->option('kind'),(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'candidate'=>app(\App\Services\UnifiedHistoricalMarketData::class)->candidate($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to')),
+   'candidates'=>app(\App\Services\BulkMarketArchive::class)->candidates($owner,(string)$this->option('subject'),(int)$this->option('page')),
+   default=>throw new \InvalidArgumentException('II_REFERENCE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
+})->purpose('Import reference coverage, read provenance and browse bulk market candidates');
