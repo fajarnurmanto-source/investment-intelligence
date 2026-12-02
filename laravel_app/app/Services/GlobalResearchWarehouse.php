@@ -128,16 +128,22 @@ final class GlobalResearchWarehouse
         return array_replace($r,['coverage'=>count($r['rows']),'matched'=>count($rows),'rows'=>array_slice($rows,0,100)]);
     }
 
-    public function stored(int $owner): array
+    public function stored(int $owner, ?array &$issues = null): array
     {
         $this->owner($owner);
         $rows=[];
-        foreach(DB::table('ii_global_price_archives')->where('user_id',$owner)->orderBy('identity')->get() as $r) {
+        foreach(DB::table('ii_global_price_archives')->where('user_id',$owner)->orderBy('identity')->cursor() as $r) {
+            try{
             if (!hash_equals($r->payload_sha256,hash('sha256',$r->payload))) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
             $data=json_decode($r->payload,true,32,JSON_THROW_ON_ERROR);
             if (!hash_equals($r->source_sha256,hash('sha256',$data['raw'])) || count($data['rows'])!==(int)$r->observations) throw new \RuntimeException('II_GLOBAL_PRICE_CONFLICT');
             $rows[]=['identity'=>$r->identity,'last_date'=>$r->last_date,'observations'=>(int)$r->observations,
                 'currency'=>$r->currency,'source'=>$r->source,'source_sha256'=>$r->source_sha256];
+            }catch(\Throwable $e){
+                if($issues===null)throw $e;
+                $issues[]='ARCHIVE_REVIEW_REQUIRED';
+                \Illuminate\Support\Facades\Log::warning('II_GLOBAL_ARCHIVE_INVENTORY_REVIEW',['exception_class'=>get_class($e)]);
+            }
         }
         return $rows;
     }

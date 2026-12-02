@@ -157,22 +157,42 @@ final class GlobalMarketWorkspaceController extends Controller
         $research=app(\App\Services\GlobalResearchWarehouse::class);
         $owner=(int)request()->user()->id;
         $watchlist=[];$archives=[];$taiwan=['rows'=>[],'date'=>null,'age_days'=>null];$researchUnavailable=false;
-        try {
-            $watchlist=$research->watchlist($owner);
-            $archives=$research->stored($owner);
-            foreach(app(\App\Services\GlobalStoredHistoryReader::class)->inventory($owner) as $entry) {
-                $archives=array_values(array_filter($archives,fn($old)=>$old['identity']!==$entry['identity'] || $old['source_sha256']!==$entry['source_sha256']));
-                $archives[]=$entry;
-            }
-            $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
-            $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
-        } catch (\Throwable) { $researchUnavailable=true; }
+        $tab=$history?'history':($screen?'screener':(request()->has('twq')||request()->has('tws')||$search||$profile?'market':request()->query('tab','market')));
+        if(!is_string($tab)||!in_array($tab,['market','country','screener','watchlist','history','chart','data'],true))$tab='market';
+        try{$watchlist=$research->watchlist($owner);}catch(\Throwable){$researchUnavailable=true;}
+        // Archive integrity checks are needed only on the tab that renders them.
+        // Retain the existing verification rules; never replace them with row counts.
+        if($tab==='data'){
+            $archiveIssues=[];$pinnedIssues=[];
+            try{$archives=$research->stored($owner,$archiveIssues);}catch(\Throwable){$researchUnavailable=true;}
+            try{
+                foreach(app(\App\Services\GlobalStoredHistoryReader::class)->inventory($owner,$pinnedIssues) as $entry){
+                    $archives=array_values(array_filter($archives,fn($old)=>$old['identity']!==$entry['identity'] || $old['source_sha256']!==$entry['source_sha256']));
+                    $archives[]=$entry;
+                }
+            }catch(\Throwable){$researchUnavailable=true;}
+            $researchUnavailable=$researchUnavailable||!empty($archiveIssues)||!empty($pinnedIssues);
+        }
+        // All non-chart tabs show latest Taiwan coverage; only market needs sorting/filtering.
+        if($tab!=='chart'){
+            try{
+                if($tab==='market'){
+                    $twq=request()->query('twq','');$tws=request()->query('tws','identity');
+                    $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
+                }else{
+                    $taiwan=$research->latestTaiwan($owner);
+                    $taiwan['coverage']=count($taiwan['rows']);$taiwan['rows']=[];
+                }
+            }catch(\Throwable){$researchUnavailable=true;}
+        }
         $taiwanHistory=null;$taiwanHistoryError=false;$bulkStatus=[];$bulkEnabled=false;$taiwanHistoricalScreen=null;$taiwanScreenError=false;
         try {
-            $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
-            $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
+            if($tab==='data'){
+                $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
+                $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
+            }
             $code=request()->query('taiwan_code');
-            if($code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
+            if($tab==='history'&&$code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
         } catch (\Throwable) { $taiwanHistoryError=true; }
         if(request()->query('tab')==='screener' && request()->query('taiwan_screen')==='1') {
             try {

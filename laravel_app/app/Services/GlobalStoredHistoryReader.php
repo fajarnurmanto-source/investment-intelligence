@@ -40,11 +40,18 @@ final class GlobalStoredHistoryReader
         });
     }
 
-    public function inventory(int $owner): array
+    public function inventory(int $owner, ?array &$issues = null): array
     {
+        if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_GLOBAL_RESEARCH_OWNER_REQUIRED');
         $out=[];
         foreach (PinnedGlobalHistorySource::manifest()['series'] as $item) {
-            $h=$this->read($owner,$item['id']);
+            try{$h=$this->read($owner,$item['id']);}
+            catch(\Throwable $e){
+                if($issues===null)throw $e;
+                $issues[$item['id']]='REVIEW_REQUIRED';
+                \Illuminate\Support\Facades\Log::warning('II_GLOBAL_INVENTORY_REVIEW',['exception_class'=>get_class($e)]);
+                continue;
+            }
             if ($h!==null) $out[]=['identity'=>$h['identity'],'last_date'=>$h['insight']['last_date'],
                 'observations'=>$h['source_rows'],'currency'=>$h['currency'],'source'=>'PERMANENT_GLOBAL_ARCHIVE',
                 'source_sha256'=>$h['source_sha256']];

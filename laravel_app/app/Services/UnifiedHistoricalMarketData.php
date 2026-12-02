@@ -22,7 +22,18 @@ final class UnifiedHistoricalMarketData
         if (!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)
             || !self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')) throw new \InvalidArgumentException('II_HISTORY_SCOPE');
         [$code,$mic]=explode('@',$identity);
-        $series=[];$issues=[];
+        $series=[];$issues=[];$sourceErrors=[];
+        // Failure isolation is local to each source. Authorization and scope
+        // validation above are never caught or downgraded.
+        $attempt=function(string $source,callable $read)use(&$sourceErrors){
+            try{return $read();}
+            catch(\Throwable $e){
+                $reason=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_HISTORY_SOURCE_UNAVAILABLE';
+                $sourceErrors[$source]=$reason;
+                \Illuminate\Support\Facades\Log::warning('II_HISTORY_SOURCE_REVIEW',['source'=>$source,'reason'=>$reason,'exception_class'=>get_class($e)]);
+                return null;
+            }
+        };
         $append=function(string $source,string $basis,string $currency,array $rows,?string $sha,string $integrity)use(&$series,$from,$to){
             $out=[];$last='';
             foreach($rows as $r){
@@ -43,27 +54,36 @@ final class UnifiedHistoricalMarketData
             if($out)$series[]=['source'=>$source,'price_basis'=>$basis,'currency'=>$currency,'integrity'=>$integrity,'observations'=>count($out),'first_date'=>$out[0]['date'],'last_date'=>$out[array_key_last($out)]['date'],'rows'=>$out,'calendar_verified'=>false,'identity_verified'=>false,'pit_verified'=>false];
         };
         if(in_array($identity,array_column(PinnedGlobalHistorySource::manifest()['series'],'id'),true)){
-            $p=app(GlobalStoredHistoryReader::class)->read($owner,$identity,true);
-            if($p)$append('PINNED_GLOBAL_ARCHIVE',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED');
+            $attempt('PINNED_GLOBAL_ARCHIVE',function()use($owner,$identity,$append){
+                $p=app(GlobalStoredHistoryReader::class)->read($owner,$identity,true);
+                if($p)$append('PINNED_GLOBAL_ARCHIVE',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED');
+            });
         }
         if($identity==='AAPL@XNAS'){
-            $p=app(MarketHistoryRawPilot::class)->read($owner);
-            if($p)$append('MARKET_HISTORY',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED');
+            $attempt('MARKET_HISTORY',function()use($owner,$append){
+                $p=app(MarketHistoryRawPilot::class)->read($owner);
+                if($p)$append('MARKET_HISTORY',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED');
+            });
         }
         if($mic==='XTAI'&&preg_match('/^[0-9]{4}$/D',$code)){
-            $p=app(TaiwanLocalHistory::class)->read($owner,$code,true);
+            $p=$attempt('TAIWAN_LOCAL',fn()=>app(TaiwanLocalHistory::class)->read($owner,$code,true));
+            if($p!==null){
             // The existing reader prioritizes official overlap and reports disagreements.
             foreach(['TWSE','FINMIND'] as $provider){
                 $rows=$p['provider_series'][$provider];
                 $append($provider,'SOURCE_REPORTED_UNVERIFIED','TWD',$rows,null,'RAW_HASH_VERIFIED');
             }
             if($p['conflicts'])$issues['taiwan_overlap_conflicts']=$p['conflicts'];
+            }
         }
         if($mic==='XIDX'){
             if(preg_match('/^[A-Z0-9]{4}$/D',$code)&&(isset(IdxHistoricalSnapshotSource::BLOBS[$code])||isset(app(IdxHistoricalCatalog::class)->entries()[$code]))){
+                $attempt('IDX_FULL_ARCHIVE',function()use($owner,$code,$append,&$issues){
                 $full=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code);
                 if($full){$append('IDX_FULL_ARCHIVE','SOURCE_REPORTED_UNVERIFIED','IDR',$full['rows'],$full['source_sha256'],'RAW_HASH_VERIFIED');$issues['idx_excluded_dates']=$full['excluded_dates'];$issues['idx_share_basis_changes']=$full['share_basis_changes'];}
+                });
             }
+            $attempt('IDX_PINNED_NORMALIZED',function()use($owner,$identity,$append){
             $latest=null;
             foreach(app(SignalInsightService::class)->validVersions($owner) as $d){
                 if(($d['provider_identity']??null)!==$identity||($d['lineage_source_status']??null)!=='REGISTERED'||($d['acquisition_mode']??null)!=='PINNED_HISTORICAL_SNAPSHOT')continue;
@@ -73,6 +93,8 @@ final class UnifiedHistoricalMarketData
                 $m=MarketSourceMetadataService::fromDocument($latest);
                 $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED');
             }
+            });
+            $attempt('IDX_REVIEWED_EXPORT',function()use($owner,$code,$from,$to,$append){
             $rows=[];
             foreach(DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->select('r.payload','b.review_json','b.review_sha256','b.source_sha256','b.session_date')->orderBy('b.session_date')->cursor() as $r){
                 $meta=json_decode($r->review_json,true,12,JSON_THROW_ON_ERROR);
@@ -81,8 +103,9 @@ final class UnifiedHistoricalMarketData
                 $rows[]=['date'=>$r->session_date,'open'=>$v['Open Price'],'high'=>$v['High'],'low'=>$v['Low'],'close'=>$v['Close'],'volume'=>$v['Volume'],'source_sha256'=>$r->source_sha256];
             }
             $append('IDX_REVIEWED_EXPORT','SOURCE_REPORTED_UNVERIFIED','IDR',$rows,null,'USER_ATTESTED_ORIGINAL_NOT_REHASHED');
+            });
         }
-        $calendar=app(HistoricalReferenceArchive::class)->calendar($owner,$mic,$from,$to);
+        $calendar=$attempt('REFERENCE_CALENDAR',fn()=>app(HistoricalReferenceArchive::class)->calendar($owner,$mic,$from,$to));
         if($calendar!==null){
             $dates=array_column($calendar['sessions'],'date');
             foreach($series as &$s){
@@ -93,7 +116,8 @@ final class UnifiedHistoricalMarketData
             }
             unset($s);
         }
-        return ['identity'=>$identity,'country_context'=>IssuerCountryContext::context(app(IssuerCountryContext::class)->profiles($owner,$to),$identity),'from'=>$from,'to'=>$to,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':'NO_LOCAL_SERIES','reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $profiles=$attempt('ISSUER_COUNTRY',fn()=>app(IssuerCountryContext::class)->profiles($owner,$to));
+        return ['identity'=>$identity,'country_context'=>IssuerCountryContext::context($profiles??[],$identity),'from'=>$from,'to'=>$to,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
     /** A source candidate remains separate until its identity interval is attested.
      * Do not present index-member-only observations as continuous trading history. */

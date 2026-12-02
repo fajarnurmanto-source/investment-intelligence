@@ -3,7 +3,6 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 
 final class EconomicEventWarehouse
 {
@@ -54,28 +53,26 @@ final class EconomicEventWarehouse
         return Cache::lock('ii-econ-feed-'.$provider,90)->block(2,function()use($owner,$provider,$spec){
             $this->owner($owner);
             $key=['user_id'=>$owner,'provider'=>$provider];
+            // Provider cost stop is persistent across owners; no retry when payment is requested.
+            if(DB::table('ii_economic_feed_runs')->where('provider',$provider)->where('status','BLOCKED_COST')->exists())
+                return ['provider'=>$provider,'status'=>'BLOCKED_COST','requests'=>0,'inserted'=>0,'trading_authorized'=>false];
             $old=DB::table('ii_economic_feed_runs')->where($key)->first();
             if ($old && $old->next_at>now('UTC')->format('Y-m-d H:i:s')) return ['provider'=>$provider,'status'=>'COOLDOWN','requests'=>0,'next_at'=>$old->next_at];
             DB::table('ii_economic_feed_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addHours(6),'inserted'=>0]);
             $status='RETRY';$inserted=0;$sha=null;
             try {
-                $response=Http::withRequestMiddleware(function($request){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($request);return $request;})
-                    ->withOptions(['allow_redirects'=>false,'stream'=>true,'verify'=>true])->connectTimeout(10)->timeout(30)
-                    ->withHeaders(['Accept'=>'application/rss+xml, application/xml, text/xml','User-Agent'=>'InvestmentIntelligence/1.0 personal RSS reader'])->get($spec[0]);
-                $code=$response->status();
-                if ($code===402) $status='BLOCKED_COST';
-                elseif ($code===429) $status='WAIT_QUOTA';
-                elseif (in_array($code,[401,403],true)) $status='ACCESS_DENIED';
-                elseif ($code===200) {
-                    $stream=$response->toPsrResponse()->getBody();$raw='';
-                    try {while(!$stream->eof() && strlen($raw)<=1048576){$part=$stream->read(8192);if($part==='')break;$raw.=$part;}} finally {$stream->close();}
-                    $rows=self::parse($provider,$raw);$sha=hash('sha256',$raw);
-                    $inserted=DB::transaction(function()use($rows,$key,$sha){
-                        $count=0;foreach($rows as $row)$count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>now('UTC')]);return $count;
-                    });
-                    $status='STORED';
-                }
-            } catch (\Throwable) {$status='RETRY';}
+                $raw=app(GlobalProviderTransport::class)->publicBytes($spec[0],1048576,[
+                    'Accept'=>'application/rss+xml, application/xml, text/xml',
+                    'User-Agent'=>'InvestmentIntelligence/1.0 personal RSS reader',
+                ]);
+                $rows=self::parse($provider,$raw);$sha=hash('sha256',$raw);
+                $inserted=DB::transaction(function()use($rows,$key,$sha){
+                    $count=0;foreach($rows as $row)$count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>now('UTC')]);return $count;
+                });
+                $status='STORED';
+            } catch (\Throwable $e) {
+                $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
+            }
             $next=now('UTC')->addHours($status==='STORED'?6:24);
             DB::table('ii_economic_feed_runs')->where($key)->update(['status'=>$status,'next_at'=>$next,'inserted'=>$inserted,'feed_sha256'=>$sha]);
             return ['provider'=>$provider,'status'=>$status,'requests'=>1,'inserted'=>$inserted,'feed_sha256'=>$sha,'next_at'=>$next->toIso8601String(),'trading_authorized'=>false];
