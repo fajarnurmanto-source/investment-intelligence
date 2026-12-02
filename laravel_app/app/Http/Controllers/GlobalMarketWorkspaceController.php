@@ -176,7 +176,29 @@ final class GlobalMarketWorkspaceController extends Controller
                 $taiwanHistoricalScreen=app(\App\Services\TaiwanHistoricalScreener::class)->screen($owner,$sort,$filter,(int)$page);
             } catch (\Throwable) { $taiwanScreenError=true; }
         }
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError'), $status)
+        $tvMatches=[];$tvCandidate=null;$tvError=false;
+        if (request()->query('tab')==='chart' && $status===200 && $catalog && $catalog['stored']) {
+            try {
+                $warehouse=app(GlobalCatalogWarehouse::class);
+                $query=request()->query('tv_q','');
+                $identity=request()->query('tv_identity');
+                if (!is_string($query)||strlen($query)>128||!preg_match('//u',$query)) throw new \InvalidArgumentException();
+                if (trim($query)!=='') {
+                    foreach ($warehouse->search($owner,$query)['matches'] as $row) {
+                        $candidate=\App\Services\TradingViewSymbol::candidate($row);
+                        if ($candidate!==null) $tvMatches[]=['identity'=>$row['identity'],'name'=>$row['name'],'symbol'=>$candidate];
+                    }
+                }
+                if ($identity!==null) {
+                    if (!is_string($identity)||strlen($identity)>64) throw new \InvalidArgumentException();
+                    $row=$warehouse->instrument($owner,$identity);
+                    $candidate=$row?\App\Services\TradingViewSymbol::candidate($row):null;
+                    if (!$candidate) throw new \InvalidArgumentException();
+                    $tvCandidate=['identity'=>$identity,'symbol'=>$candidate,'name'=>$row['name']];
+                }
+            } catch (\Throwable) { $tvError=true;$tvMatches=[];$tvCandidate=null; }
+        }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError','tvMatches','tvCandidate','tvError'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }

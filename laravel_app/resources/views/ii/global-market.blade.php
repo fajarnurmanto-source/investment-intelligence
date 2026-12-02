@@ -9,12 +9,14 @@
 @endpush
 @section('content')
 <div class="gm">
+@if(request()->query('tab')!=='chart')
 <header class="gm-hero"><p>Riset saham / Internasional</p><h1>Pasar global</h1><p>Cari instrumen, pantau harga penutupan, dan teliti tren pasar.</p></header>
 <div class="gm-tiles">
 <div class="gm-tile"><span class="caption">Instrumen tersimpan</span><strong>{{ $catalog === null ? '—' : number_format($catalog['rows'],0,',','.') }}</strong><span class="note">Katalog penelitian Anda</span></div>
 <div class="gm-tile"><span class="caption">Harga harian Taiwan</span><strong>{{ $taiwan['date'] ? number_format($taiwan['coverage'],0,',','.') : '—' }}</strong><span class="note">{{ $taiwan['date'] ? $taiwan['date'] . ' · usia ' . $taiwan['age_days'] . ' hari' : 'Belum ada data tersimpan' }}</span></div>
 <div class="gm-tile"><span class="caption">Watchlist</span><strong>{{ count($watchlist) }}</strong><span class="note">Instrumen pilihan</span></div>
 </div>
+@endif
 @if(session('global_research_notice'))<p role="status">{{ session('global_research_notice') }}</p>@endif
 @if($researchUnavailable)<p role="alert">Sebagian data penelitian belum dapat diperiksa.</p>@endif
 @if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
