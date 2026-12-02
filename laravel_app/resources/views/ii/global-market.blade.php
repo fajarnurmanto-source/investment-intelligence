@@ -103,6 +103,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 </section>
 
 @elseif($tab==='history')
+@include('ii.partials.taiwan-local-history')
 @if($history)
 <section class="panel" id="gm-result" aria-label="Hasil analisis">
 <div class="gm-status" role="status">Arsip berhasil diperiksa. {{ $history['stored'] ? 'Dari penyimpanan lokal.' : 'Dari sumber penelitian.' }} Data historis, bukan harga saat ini.</div>
@@ -125,6 +126,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 </section>
 
 @elseif($tab==='data')
+<section class="panel"><h2>Pengisian histori otomatis Taiwan</h2><p>{{ $bulkEnabled?'Aktif':'Nonaktif' }} · {{ number_format(array_sum($bulkStatus),0,',','.') }} pekerjaan tersimpan.</p><div class="gm-tiles">@foreach(['QUEUED'=>'Antrean','OFFICIAL_STORED'=>'Selesai resmi','ALTERNATIVE_STORED'=>'Selesai alternatif','RETRY'=>'Coba kembali','WAIT'=>'Menunggu','RUNNING'=>'Berjalan','NEEDS_REVIEW'=>'Perlu diperiksa'] as $key=>$label)<div class="gm-tile"><span class="caption">{{ $label }}</span><strong>{{ number_format($bulkStatus[$key]??0,0,',','.') }}</strong></div>@endforeach</div></section>
 <section class="panel"><h2>Pembaruan harga harian</h2><p>TWSE · sumber resmi · pembaruan setelah penutupan.</p><form method="post" action="{{ route('ii.global-market.research') }}">@csrf<button class="button" name="action" value="twse">Ambil dan simpan data harian</button></form></section>
 <section class="panel"><h2>Cakupan katalog referensi</h2><p>{{ number_format(array_sum(array_column($exchanges,4)),0,',','.') }} instrumen dalam sumber referensi, bukan jumlah harga tersedia.</p>
 @foreach($exchanges as $exchange=>$spec)<div class="gm-bourse"><span>{{ $exchange }} <small class="note">{{ $spec[2] }}</small></span><strong>{{ number_format($spec[4],0,',','.') }}</strong></div>@endforeach

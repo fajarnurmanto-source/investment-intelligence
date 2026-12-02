@@ -162,7 +162,14 @@ final class GlobalMarketWorkspaceController extends Controller
             $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
             $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
         } catch (\Throwable) { $researchUnavailable=true; }
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable'), $status)
+        $taiwanHistory=null;$taiwanHistoryError=false;$bulkStatus=[];$bulkEnabled=false;
+        try {
+            $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
+            $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
+            $code=request()->query('taiwan_code');
+            if($code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
+        } catch (\Throwable) { $taiwanHistoryError=true; }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }
