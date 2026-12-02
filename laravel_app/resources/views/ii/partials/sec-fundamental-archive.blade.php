@@ -9,16 +9,26 @@
 <button class="button">Ambil atau buka arsip</button></form>
 <p class="caption">Tanpa API key atau biaya. Kontak diteruskan ke SEC sebagai identitas akses, bukan disimpan di arsip fundamental. <a href="https://www.sec.gov/search-filings/edgar-application-programming-interfaces">Dokumentasi SEC</a>.</p>
 @if($secArchiveError)<p role="alert">Arsip belum dapat diverifikasi.</p>@endif
-<h3>Arsip tersimpan</h3>
+<h3>Impor arsip yang sudah diperoleh secara sah</h3>
+<p class="caption">Gunakan berkas Companyfacts JSON asli yang telah tersedia. Jangan mengulang akses SEC selama pembatasan berlaku. Unggahan tidak dianggap sebagai respons API yang diverifikasi II.</p>
+<form method="POST" action="{{ route('ii.fundamentals.sec-archive.import') }}" enctype="multipart/form-data">@csrf
+<div class="field"><label for="upload-cik">Nomor CIK</label><input id="upload-cik" name="cik" pattern="[0-9]{1,10}" maxlength="10" required></div>
+<div class="field"><label for="companyfacts-file">Berkas JSON asli (maks. 20 MB)</label><input id="companyfacts-file" type="file" name="companyfacts" accept=".json,application/json" required></div>
+<label class="checkline"><input type="checkbox" name="rights" value="1" required> Saya menyatakan berkas berasal dari SEC dan diperoleh secara sah untuk riset pribadi, tanpa redistribusi.</label>
+<button class="button">Simpan arsip lokal</button></form>
+<h3>Arsip API tersimpan</h3>
 @forelse($secArchives as $a)<div class="status-line"><a href="{{ route('ii.fundamentals.index',['workspace'=>'sec_archive','cik'=>$a->cik]) }}">CIK {{ $a->cik }}</a><small>{{ $a->versions }} versi · {{ $a->fetched_at }} UTC</small></div>@empty<p>Belum ada arsip.</p>@endforelse
+<h3>Arsip unggahan</h3>
+@forelse($secUploads as $a)<div class="status-line"><a href="{{ route('ii.fundamentals.index',['workspace'=>'sec_archive','cik'=>$a->cik]) }}">CIK {{ $a->cik }}</a><small>{{ $a->versions }} versi · asal dinyatakan pengguna</small></div>@empty<p>Belum ada unggahan.</p>@endforelse
 @if($secAnalysis)
+<p><strong>{{ $secAnalysis['origin']==='SEC_OFFICIAL_API'?'Respons API SEC langsung':'Unggahan pengguna — asal belum diverifikasi II' }}</strong></p>
 <h3>{{ $secAnalysis['entity_name'] }} · CIK {{ $secAnalysis['cik'] }}</h3>
 <p>USD · {{ count($secAnalysis['periods']) }} periode · pembacaan lokal tanpa permintaan eksternal.</p>
 <div class="tablewrap"><table><thead><tr><th>Periode akhir</th><th>Pendapatan (USD)</th><th>Laba bersih (USD)</th><th>Margin (%)</th><th>ROE akhir (%)</th><th>ROA akhir (%)</th><th>Pertumbuhan pendapatan (%)</th><th>Margin arus kas operasi (%)</th></tr></thead><tbody>
 @foreach($secAnalysis['periods'] as $p)<tr><td>{{ $p['period_end'] }}</td>@foreach(['revenue','net_income_attributable','net_margin_pct','roe_end_pct','roa_end_pct','revenue_growth_pct','ocf_margin_pct'] as $field)<td>{{ $fmt($p[$field],in_array($field,['revenue','net_income_attributable'],true)?0:2) }}</td>@endforeach</tr>@endforeach
 </tbody></table></div>
 <p class="caption">ROE dan ROA menggunakan saldo akhir, bukan rata-rata. Pertumbuhan tahunan hanya jika tahun berurutan. Tidak tersedia bukan berarti nol. Valuasi ditahan hingga basis saham, harga, dan rekonsiliasi terpenuhi.</p>
-<details><summary>Bukti sumber</summary><p class="mono">{{ $secAnalysis['source_sha256'] }}</p><a href="{{ $secAnalysis['source_url'] }}">Sumber resmi SEC</a></details>
+<details><summary>Bukti sumber</summary><p class="mono">{{ $secAnalysis['source_sha256'] }}</p><a href="{{ $secAnalysis['source_url'] }}">Alamat sumber SEC yang dirujuk</a></details>
 @endif
 @endif
 </section>

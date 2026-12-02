@@ -56,16 +56,17 @@ class FundamentalHubController extends Controller
             ? IssuerShareBasisReview::where('user_id', (int) auth()->id())->latest()->limit(30)->get()
             : collect();
 
-        $secArchives=[];$secAnalysis=null;$secArchiveError=false;
+        $secArchives=[];$secUploads=[];$secAnalysis=null;$secArchiveError=false;
         $secArchiveOwner=app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id());
         if($secArchiveOwner && request()->query('workspace')==='sec_archive') {
             try {
                 $secArchives=\Illuminate\Support\Facades\DB::table('ii_sec_fundamental_archives')->where('user_id',(int)auth()->id())->selectRaw('cik, count(*) as versions, max(fetched_at) as fetched_at')->groupBy('cik')->orderBy('cik')->limit(100)->get();
+                $secUploads=\Illuminate\Support\Facades\DB::table('ii_sec_uploaded_archives')->where('user_id',(int)auth()->id())->selectRaw('cik, count(*) as versions, max(fetched_at) as fetched_at')->groupBy('cik')->orderBy('cik')->limit(100)->get();
                 $cik=request()->query('cik');
                 if($cik!==null){if(!is_string($cik))throw new \InvalidArgumentException();$secAnalysis=app(\App\Services\SecFundamentalArchive::class)->analysis((int)auth()->id(),$cik);}
             }catch(\Throwable){$secArchiveError=true;}
         }
-        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews','secArchives','secAnalysis','secArchiveError','secArchiveOwner'))->header('Cache-Control', 'private, no-store');
+        return response()->view('ii.fundamentals', compact('records', 'market', 'documents', 'batches', 'marketPrices', 'priceReviews', 'coverage', 'corporateActions', 'shareBasisReviews','secArchives','secUploads','secAnalysis','secArchiveError','secArchiveOwner'))->header('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -133,6 +134,23 @@ class FundamentalHubController extends Controller
             return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive','cik'=>$data['cik']])->with('fundamental_notice',$notice);
         }catch(\Throwable){
             return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive'])->withErrors(['cik'=>'Arsip belum dapat diperiksa atau disimpan.']);
+        }
+    }
+
+    public function importSecArchive(Request $request, \App\Services\SecFundamentalArchive $archive)
+    {
+        $owner=(int)$request->user()->id;
+        abort_unless(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner)
+            && in_array($request->ip(),['127.0.0.1','::1'],true)
+            && in_array(strtolower($request->getHost()),['localhost','127.0.0.1','::1'],true),403);
+        $data=$request->validate(['cik'=>['required','string','regex:/^[0-9]{1,10}$/D'],'companyfacts'=>['required','file','max:20480'],'rights'=>['accepted']]);
+        try {
+            $raw=file_get_contents($data['companyfacts']->getRealPath(),false,null,0,20971521);
+            if($raw===false)throw new \InvalidArgumentException();
+            $archive->importRaw($owner,$data['cik'],$raw);
+            return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive','cik'=>$data['cik']])->with('fundamental_notice','Arsip unggahan tersimpan untuk riset lokal; asal sumber dinyatakan pengguna, belum diverifikasi melalui API.');
+        }catch(\Throwable){
+            return redirect()->route('ii.fundamentals.index',['workspace'=>'sec_archive'])->withErrors(['companyfacts'=>'Unggahan belum dapat diverifikasi atau disimpan.']);
         }
     }
 
