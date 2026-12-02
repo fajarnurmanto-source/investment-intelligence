@@ -117,7 +117,7 @@ final class ExtendedMarketHistory
             }catch(\Throwable $e){
                 $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
                 $q->update(['status'=>$status,'next_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay()]);
-                return ['status'=>$status,'requests'=>1,'local_available'=>$local!==null];
+                return ['status'=>$status,'requests'=>1,'local_available'=>$local!==null,'reason'=>preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():$status];
             }
         });
     }

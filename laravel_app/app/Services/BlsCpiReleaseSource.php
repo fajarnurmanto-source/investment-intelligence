@@ -30,6 +30,6 @@ final class BlsCpiReleaseSource
         $mom=$sign($m[1],$m[2]);$yoy=$sign($m[3],$m[4]);
         if(abs($mom)>30||abs($yoy)>100)throw new \RuntimeException('II_BLS_RELEASE_VALUE');
         $published=$d->setTime(8,30)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-        return ['source'=>'BLS_CPI_RELEASE','identity'=>$date,'rows'=>[['date'=>$period->format('Y-m-d'),'published_at'=>$published,'cpi_u_mom_sa_pct'=>$mom,'cpi_u_yoy_nsa_pct'=>$yoy]],'observations'=>1,'source_sha256'=>hash('sha256',$raw),'source_url'=>self::url($date),'rights_reference'=>self::RIGHTS,'release_time_source'=>'PUBLISHER_EMBARGO_HEADER','publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['source'=>'BLS_CPI_RELEASE','identity'=>$date,'rows'=>[['date'=>$period->format('Y-m-d'),'published_at'=>$published,'cpi_u_mom_sa_pct'=>$mom,'cpi_u_yoy_nsa_pct'=>$yoy]],'observations'=>1,'excluded_dates'=>[],'source_sha256'=>hash('sha256',$raw),'source_url'=>self::url($date),'rights_reference'=>self::RIGHTS,'release_time_source'=>'PUBLISHER_EMBARGO_HEADER','publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 }
