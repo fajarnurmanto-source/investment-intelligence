@@ -114,12 +114,17 @@ try{
  elseif(!class_exists('SQLite3'))$o['database']['status']='SQLITE3_EXTENSION_UNAVAILABLE';
  else{
   $db=new SQLite3($p,SQLITE3_OPEN_READONLY);$db->enableExceptions(true);$db->busyTimeout(3000);$db->exec('PRAGMA query_only=ON');
-  $o['database']=['status'=>'READ_ONLY_OPEN','quick_check'=>$db->querySingle('PRAGMA quick_check(1)')==='ok'?'OK':'REVIEW','tables'=>[]];
+  $checkStart=hrtime(true);
+  $quick=$db->querySingle('PRAGMA quick_check(1)')==='ok'?'OK':'REVIEW';
+  $o['database']=['status'=>'READ_ONLY_OPEN','quick_check'=>$quick,'quick_check_ms'=>round((hrtime(true)-$checkStart)/1000000,3),'tables'=>[]];
+  $queryStart=hrtime(true);
   $rs=$db->query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name");
   while($row=$rs->fetchArray(SQLITE3_ASSOC)){
    $n=$row['name'];if(!preg_match('/^(ii_[a-z0-9_]+|users|migrations|jobs|failed_jobs|sessions|cache|cache_locks)$/D',$n))continue;
    try{
+    $countStart=hrtime(true);
     $entry=['rows'=>(int)$db->querySingle('SELECT COUNT(*) FROM "'.$n.'"')];
+    $entry['count_ms']=round((hrtime(true)-$countStart)/1000000,3);
     $cols=[];$cs=$db->query('PRAGMA table_info("'.$n.'")');while($col=$cs->fetchArray(SQLITE3_ASSOC))$cols[]=$col['name'];$cs->finalize();
     if(in_array('date',$cols,true)){
      $a=$db->querySingle('SELECT MIN(date) AS first_date,MAX(date) AS last_date FROM "'.$n.'"',true);
@@ -132,7 +137,7 @@ try{
     $o['database']['tables'][$n]=$entry;
    }catch(Throwable){$o['database']['tables'][$n]=['status'=>'QUERY_FAILED'];}
   }
-  $rs->finalize();$db->close();
+  $rs->finalize();$o['database']['inventory_ms']=round((hrtime(true)-$queryStart)/1000000,3);$db->close();
  }
 }catch(Throwable){$o['database']['status']='READ_ONLY_PROBE_FAILED';}
 try{
@@ -144,6 +149,7 @@ try{
   $o['dependencies']=['status'=>$missing||$mismatch?'DRIFT':'PRODUCTION_VERSION_MATCH','expected'=>count($expected),'installed'=>count($actual),'missing'=>$missing,'version_mismatch'=>$mismatch];
  }else{$o['dependencies']['status']='LOCK_OR_INSTALLED_MANIFEST_MISSING';}
 }catch(Throwable){$o['dependencies']['status']='MANIFEST_REVIEW';}
+$o['probe_peak_php_bytes']=memory_get_peak_usage(true);
 echo json_encode($o,JSON_THROW_ON_ERROR);
 '@
   # A temporary script avoids Windows PowerShell 5.1 native stdin encoding/CLI behavior.
@@ -159,6 +165,7 @@ echo json_encode($o,JSON_THROW_ON_ERROR);
   $parsed=$raw | ConvertFrom-Json
   $report.php.version=$parsed.php_version
   $report.php.extensions=$parsed.extensions
+  $report.php.probe_peak_bytes=$parsed.probe_peak_php_bytes
   $report.database.probe=$parsed.database
   $report.dependencies=$parsed.dependencies
  }finally{

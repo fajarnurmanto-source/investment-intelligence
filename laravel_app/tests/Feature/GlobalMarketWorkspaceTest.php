@@ -182,6 +182,32 @@ final class GlobalMarketWorkspaceTest extends TestCase
             self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
         } finally { $this->travelBack(); }
     }
+    // The dedicated actual-source workflow already downloads and verifies these five
+    // pinned CSVs. Measure the existing acceptance path without a second download.
+    private function benchmark(string $name, callable $operation, int &$queries, float &$sqlMs): mixed
+    {
+        $queries=0;$sqlMs=0.0;
+        $mem=memory_get_usage(false);memory_reset_peak_usage();
+        $cpuBefore=getrusage();$start=hrtime(true);
+        $result=$operation();
+        $elapsed=(hrtime(true)-$start)/1000000;
+        $cpuAfter=getrusage();
+        $cpuMs=0.0;
+        foreach(['utime','stime'] as $mode){
+            $cpuMs+=1000*($cpuAfter['ru_'.$mode.'.tv_sec']-$cpuBefore['ru_'.$mode.'.tv_sec'])
+                +($cpuAfter['ru_'.$mode.'.tv_usec']-$cpuBefore['ru_'.$mode.'.tv_usec'])/1000;
+        }
+        fwrite(STDOUT,'II_REAL_DATA_BENCHMARK='.json_encode([
+            'operation'=>$name,'wall_ms'=>round($elapsed,3),'cpu_ms'=>round($cpuMs,3),
+            'queries'=>$queries,'query_ms'=>round($sqlMs,3),
+            'php_peak_bytes'=>memory_get_peak_usage(false),
+            'php_peak_delta_bytes'=>max(0,memory_get_peak_usage(false)-$mem),
+            'database'=>'sqlite_memory','source'=>'five_pinned_real_csvs',
+            'transport'=>'local_fixture_http_fake','production'=>false
+        ],JSON_THROW_ON_ERROR)."\n");
+        return $result;
+    }
+
     public function test_permanent_history_and_screen_need_no_network(): void
     {
         $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
@@ -195,14 +221,29 @@ final class GlobalMarketWorkspaceTest extends TestCase
         }
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Http::fake($responses);
+        $queries=0;$sqlMs=0.0;
+        DB::listen(function(\Illuminate\Database\Events\QueryExecuted $event)use(&$queries,&$sqlMs){
+            $queries++;$sqlMs+=(float)$event->time;
+        });
         $cycle=app(\App\Services\GlobalArchiveCycle::class);
         $cycle->configure($owner->id,true,'CI actual-source authorization');
-        self::assertSame(13419,$cycle->run($owner->id)['observations_stored']);
+        $stored=$this->benchmark('archive_ingest_13419',fn()=>$cycle->run($owner->id),$queries,$sqlMs);
+        self::assertSame(13419,$stored['observations_stored']);
+        self::assertSame(13419,DB::table('ii_global_history_prices')->where('user_id',$owner->id)->count());
         \Illuminate\Support\Facades\Http::assertSentCount(5);
-        $this->actingAs($owner)->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])
+        $this->actingAs($owner);
+        $this->benchmark('aapl_verified_local_read',fn()=>$this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1']),$queries,$sqlMs)
             ->assertOk()->assertViewHas('history',fn($h)=>$h['stored'] && $h['source_rows']===2718);
-        $this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1'])
+        $this->benchmark('five_series_local_screen',fn()=>$this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1']),$queries,$sqlMs)
             ->assertOk()->assertViewHas('screen',fn($s)=>$s['available']===5 && $s['stored'] && $s['local_count']===5);
+        foreach(['market','history','data'] as $tab){
+            for($sample=1;$sample<=3;$sample++){
+                $this->benchmark('page_'.$tab.'_'.$sample,fn()=>$this->get('/ii/global-market?tab='.$tab),$queries,$sqlMs)
+                    ->assertOk();
+            }
+        }
+        $reused=$this->benchmark('archive_reuse_13419',fn()=>$cycle->run($owner->id),$queries,$sqlMs);
+        self::assertSame(0,$reused['requests']);self::assertSame(5,$reused['skipped']);self::assertSame('COMPLETE',$reused['status']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
         DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);
         $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertStatus(503);
