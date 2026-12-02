@@ -23,7 +23,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         return 'SEC_COMPANYFACTS';
     }
 
-    public function downloadAndNormalize(string $inputCik, string $contactEmail): array
+    public function downloadAndNormalize(string $inputCik, string $contactEmail, bool $includeRaw = false): array
     {
         $cikInput = trim($inputCik);
         if (! preg_match('/^\d{1,10}$/D', $cikInput) || (int) $cikInput < 1) {
@@ -39,6 +39,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         $url = 'https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json';
         // Pin trust explicitly for the Windows FrankenPHP web SAPI; do not
         // depend on cURL's different CLI/web CA autodiscovery behavior.
+        app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',$url));
         $tlsOptions = self::tlsOptions();
         try {
             $response = Http::withHeaders([
@@ -104,7 +105,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
             throw new \InvalidArgumentException('CIK pada respons SEC tidak cocok dengan CIK yang diminta.');
         }
 
-        return $normalized + [
+        return $normalized + ($includeRaw ? ['raw'=>$body] : []) + [
             'fetch_origin' => 'SEC_OFFICIAL_API',
             'fetch_url' => $url,
             'fetched_at' => now()->toIso8601String(),

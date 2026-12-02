@@ -179,3 +179,18 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
  }catch(\Throwable $e){$this->error('II_TWSE_BULK_FAILED');return 1;}
 })->purpose('Manage durable individual TWSE backfill queue');
 Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping();
+
+Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_SEC_OWNER');
+  $s=app(\App\Services\SecFundamentalArchive::class);$cik=(string)$this->argument('cik');
+  $r=match($this->argument('action')){
+   'acquire'=>$s->acquire($owner,$cik,(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
+   'read'=>$s->read($owner,$cik),
+   'analysis'=>$s->analysis($owner,$cik),
+   default=>throw new \InvalidArgumentException('II_SEC_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_SEC_ARCHIVE_FAILED');return 1;}
+})->purpose('Archive official annual SEC facts for local research; contact from II_SEC_CONTACT');
