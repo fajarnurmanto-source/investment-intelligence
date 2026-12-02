@@ -318,9 +318,17 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
  try{
   $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
   if($a==='scheduled'){
-   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p)
-    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
-   return 0;
+   $failed=false;
+   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p){
+    try{
+     if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
+    }catch(\Throwable $e){
+     $failed=true;
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
+    }
+   }
+   return $failed?1:0;
   }
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');

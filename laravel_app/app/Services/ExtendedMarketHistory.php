@@ -2,7 +2,6 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 
 /** Immutable compressed originals for full IDX and additional cross-asset observations.
@@ -87,19 +86,7 @@ final class ExtendedMarketHistory
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
             DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addDay()]);
             try{
-                $response=Http::withRequestMiddleware(function($request){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($request);return $request;})->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($spec['url']);
-                $body=$response->toPsrResponse()->getBody();$raw='';
-                try{
-                    if($response->status()===402)throw new \RuntimeException('BLOCKED_COST');
-                    if($response->status()===429)throw new \RuntimeException('WAIT_QUOTA');
-                    if(in_array($response->status(),[401,403],true))throw new \RuntimeException('ACCESS_DENIED');
-                    if($response->status()!==200)throw new \RuntimeException('II_EXTENDED_HTTP');
-                    while(!$body->eof()){
-                        $part=$body->read(min(65536,$spec['max']+1-strlen($raw)));
-                        if($part===''&&!$body->eof())throw new \RuntimeException('II_EXTENDED_READ');
-                        $raw.=$part;if(strlen($raw)>$spec['max'])throw new \RuntimeException('II_EXTENDED_SIZE');
-                    }
-                }finally{$body->close();}
+                $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['max']);
                 $r=self::normalize($source,$id,$raw);
                 DB::transaction(function()use($key,$spec,$raw,$r){
                     DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>now('UTC')]);

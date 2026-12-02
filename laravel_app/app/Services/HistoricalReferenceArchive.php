@@ -2,7 +2,6 @@
 namespace App\Services;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 
 /** Adopt pinned upstream schedule fixtures and membership snapshots as REFERENCE ONLY.
  * Source data are retained locally, not vendored or executed. */
@@ -89,20 +88,7 @@ final class HistoricalReferenceArchive
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at!==null&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
             DB::table('ii_historical_reference_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
             try{
-                $response=Http::withRequestMiddleware(function($request){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($request);return $request;})
-                    ->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($spec['url']);
-                $body=$response->toPsrResponse()->getBody();
-                try{
-                    if($response->status()===402)throw new \RuntimeException('BLOCKED_COST');
-                    if($response->status()===429)throw new \RuntimeException('WAIT_QUOTA');
-                    if($response->status()!==200)throw new \RuntimeException('II_REFERENCE_HTTP');
-                    $raw='';
-                    while(!$body->eof()){
-                        $part=$body->read(min(65536,$spec['bytes']+1-strlen($raw)));
-                        if($part===''&&!$body->eof())throw new \RuntimeException('II_REFERENCE_READ');
-                        $raw.=$part;if(strlen($raw)>$spec['bytes'])throw new \RuntimeException('II_REFERENCE_SIZE');
-                    }
-                }finally{$body->close();}
+                $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['bytes']);
                 $review=self::scan($reference,$raw);
                 DB::transaction(function()use($key,$spec,$raw,$review){
                     DB::table('ii_historical_reference_archives')->insert($key+['source_commit'=>$spec['commit'],'source_blob'=>$spec['blob'],'source_sha256'=>$review['source_sha256'],'raw_base64'=>base64_encode($raw),'rights_reference'=>$spec['rights'],'observations'=>$review['observations'],'first_date'=>$review['first_date'],'last_date'=>$review['last_date'],'acquired_at'=>now('UTC')]);
@@ -110,7 +96,7 @@ final class HistoricalReferenceArchive
                 });
                 unset($review['sessions'],$review['snapshot']);return $review+['status'=>'STORED','requests'=>1,'official_verified'=>false];
             }catch(\Throwable $e){
-                $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA'],true)?$e->getMessage():'RETRY';
+                $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
                 DB::table('ii_historical_reference_runs')->where($key)->update(['status'=>$status,'next_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay()]);
                 return ['status'=>$status,'requests'=>1,'official_verified'=>false];
             }

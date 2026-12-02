@@ -2,7 +2,6 @@
 namespace App\Services;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 
 /** Full immutable source-file inventory. Candidate keys are index-folder/symbol,
  * never silently equated with canonical security IDs. No remote Python runtime. */
@@ -118,21 +117,7 @@ final class BulkMarketArchive
             $policyQuery->update(['next_at'=>now('UTC')->addMinutes(5)]);
             $state='RETRY';
             try{
-                $response=Http::withRequestMiddleware(function($request){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($request);return $request;})
-                    ->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($spec['url']);
-                $body=$response->toPsrResponse()->getBody();
-                try{
-                    if($response->status()===402)throw new \RuntimeException('BLOCKED_COST');
-                    if($response->status()===429)throw new \RuntimeException('WAIT_QUOTA');
-                    if(in_array($response->status(),[401,403],true))throw new \RuntimeException('ACCESS_DENIED');
-                    if($response->status()!==200)throw new \RuntimeException('II_BULK_HTTP');
-                    $raw='';
-                    while(!$body->eof()){
-                        $part=$body->read(min(65536,$spec['bytes']+1-strlen($raw)));
-                        if($part===''&&!$body->eof())throw new \RuntimeException('II_BULK_READ');
-                        $raw.=$part;if(strlen($raw)>$spec['bytes'])throw new \RuntimeException('II_BULK_SIZE');
-                    }
-                }finally{$body->close();}
+                $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['bytes']);
                 if(strlen($raw)!==$spec['bytes']||!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_BULK_BLOB');
                 // Retain exact verified original even if schema/price semantics need review.
                 try{self::normalize($j->candidate,$raw);$state='STORED';}catch(\Throwable){$state='REVIEW_REQUIRED';}

@@ -3,7 +3,6 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 
 /** Official-source observations, NOT certified historical listing intervals or
  * complete exchange calendars. No retroactive inference, no paid endpoints. */
@@ -93,19 +92,7 @@ final class OfficialMarketReferenceArchive
    try{
     $headers=['Accept'=>'application/json'];
     if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
-    $response=Http::withHeaders($headers)->withRequestMiddleware(function($r){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($r);return $r;})->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($url);
-    $stream=$response->toPsrResponse()->getBody();$raw='';
-    try{
-     if($response->status()===402)throw new \RuntimeException('BLOCKED_COST');
-     if($response->status()===429)throw new \RuntimeException('WAIT_QUOTA');
-     if(in_array($response->status(),[401,403],true))throw new \RuntimeException('ACCESS_DENIED');
-     if($response->status()!==200)throw new \RuntimeException('II_OFFICIAL_REFERENCE_HTTP');
-     while(!$stream->eof()){
-      $part=$stream->read(min(65536,self::MAX_BYTES+1-strlen($raw)));
-      if($part===''&&!$stream->eof())throw new \RuntimeException('II_OFFICIAL_REFERENCE_READ');
-      $raw.=$part;if(strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
-     }
-    }finally{$stream->close();}
+    $raw=app(GlobalProviderTransport::class)->publicBytes($url,self::MAX_BYTES,$headers);
     $r=self::normalize($source,$subject,$raw);
     DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
      DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>now('UTC')]);
