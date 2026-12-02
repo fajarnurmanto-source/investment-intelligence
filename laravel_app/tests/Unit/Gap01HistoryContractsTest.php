@@ -23,4 +23,13 @@ final class Gap01HistoryContractsTest extends TestCase
   self::assertTrue(IssuerCountryContext::matches($c,'listing','US'));
   self::assertTrue(IssuerCountryContext::matches(IssuerCountryContext::context([],'ABC@XNYS'),'headquarters','UNKNOWN'));
  }
+ public function test_sec_candidate_does_not_infer_domicile_or_listing():void{
+  $raw=json_encode(['fields'=>['cik','name','ticker','exchange'],'data'=>[[1045810,'Example','EX','Nasdaq'],[1045810,'Example','EX2',null]]],JSON_THROW_ON_ERROR);
+  $r=\App\Services\OfficialMarketReferenceArchive::normalize('SEC_TICKERS','ALL',$raw);
+  self::assertSame('EX@XNAS',$r['rows'][0]['candidate_identity']);
+  self::assertSame('SEC:0001045810',$r['rows'][0]['issuer_id']);
+  self::assertNull($r['rows'][0]['issuer_country']);
+  self::assertNull($r['rows'][1]['candidate_identity']);
+  self::assertFalse($r['historical_identity_verified']);
+ }
 }

@@ -336,3 +336,19 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
  }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
 })->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
 Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+
+Artisan::command('ii:official-market-reference {action : acquire|read|issuer|compare-twse} {--user=} {--source=SEC_TICKERS} {--subject=ALL} {--identity=} {--as-of=} {--rights-reference=} {--refresh}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_OWNER');
+  $s=app(\App\Services\OfficialMarketReferenceArchive::class);$source=(string)$this->option('source');$subject=(string)$this->option('subject');
+  $r=match($this->argument('action')){
+   'acquire'=>$s->acquire($owner,$source,$subject,(string)$this->option('rights-reference'),(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
+   'read'=>$s->read($owner,$source,$subject,$this->option('as-of')),
+   'issuer'=>$s->issuerCandidates($owner,(string)$this->option('identity'),$this->option('as-of')),
+   'compare-twse'=>$s->compareTaiwanMonth($owner,$subject,$this->option('as-of')),
+   default=>throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_OFFICIAL_MARKET_REFERENCE_FAILED');return 1;}
+})->purpose('Archive official SEC mappings and TWSE observed index sessions; no historical certification');

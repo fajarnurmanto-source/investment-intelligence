@@ -60,7 +60,7 @@ final class HistoricalMarketReferenceEvidence
     public function covering(int $owner,string $kind,string $subject,string $from,string $to,?string $asOf=null):array{
         $this->owner($owner);
         if(!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&!self::day($asOf)))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
-        $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>$kind,'subject'=>$subject])->where('from_date','<=',$from)->where('to_date','>=',$to);
+        $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>$kind,'subject'=>$subject])->where('from_date','<=',$to)->where('to_date','>=',$from);
         if($asOf!==null)$q->where('observed_at','<',$asOf.' 00:00:00');
         $results=[];
         foreach($q->orderByDesc('id')->limit(101)->get() as $a){
@@ -68,13 +68,21 @@ final class HistoricalMarketReferenceEvidence
             $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
             if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
             $rows=$p['kind']==='identity'?$p['rows']:array_values(array_filter($p['rows'],fn($r)=>$r['date']>=$from&&$r['date']<=$to));
-            $results[]=['rows'=>$rows,'source_url'=>$p['source_url'],'sha256'=>$a->sha256,'observed_at'=>$a->observed_at];
+            $results[]=['rows'=>$rows,'from'=>$p['from'],'to'=>$p['to'],'source_url'=>$p['source_url'],'sha256'=>$a->sha256,'observed_at'=>$a->observed_at];
         }
         if(count($results)>100)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');
         if(!$results)return ['status'=>'MISSING','rows'=>null,'sources'=>[]];
-        $first=$results[0]['rows'];$conflict=false;
-        foreach($results as $r)if($r['rows']!==$first)$conflict=true;
-        return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>array_map(fn($r)=>array_diff_key($r,['rows'=>true]),$results),'independent_verification'=>false];
+        $cover=null;$conflict=false;
+        foreach($results as $r)if($r['from']<=$from&&$r['to']>=$to){$cover=$r;break;}
+        $sources=array_map(fn($r)=>array_diff_key($r,['rows'=>true]),$results);
+        if($cover===null)return ['status'=>'PARTIAL_COVERAGE','rows'=>null,'sources'=>$sources,'independent_verification'=>false];
+        $first=$cover['rows'];
+        foreach($results as $r){
+            $lo=max($from,$r['from']);$hi=min($to,$r['to']);
+            $expected=$kind==='identity'?$first:array_values(array_filter($first,fn($v)=>$v['date']>=$lo&&$v['date']<=$hi));
+            if($r['rows']!==$expected)$conflict=true;
+        }
+        return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>$sources,'independent_verification'=>false];
     }
     public function returns(int $owner,string $identity,array $rows):array{
         $this->owner($owner);

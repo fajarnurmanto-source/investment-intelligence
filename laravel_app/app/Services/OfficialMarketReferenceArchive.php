@@ -1,0 +1,134 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+
+/** Official-source observations, NOT certified historical listing intervals or
+ * complete exchange calendars. No retroactive inference, no paid endpoints. */
+final class OfficialMarketReferenceArchive
+{
+ public const SEC_URL='https://www.sec.gov/files/company_tickers_exchange.json';
+ public const TWSE_URL='https://www.twse.com.tw/rwd/zh/TAIEX/MI_5MINS_HIST';
+ public const MAX_BYTES=5000000;
+ private function owner(int $owner):void{
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_OWNER');
+ }
+ public static function spec(string $source,string $subject):string{
+  if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
+  if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
+   return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
+  throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_SCOPE');
+ }
+ public static function normalize(string $source,string $subject,string $raw):array{
+  self::spec($source,$subject);
+  if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
+  $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
+  if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
+  if($source==='SEC_TICKERS'){
+   if(($j['fields']??null)!==['cik','name','ticker','exchange']||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>30000)throw new \RuntimeException('II_SEC_TICKER_SCHEMA');
+   $seen=[];
+   foreach($j['data'] as $r){
+    if(!is_array($r)||!array_is_list($r)||count($r)!==4||(!is_int($r[0])&&!is_string($r[0]))||!preg_match('/^[0-9]{1,10}$/D',(string)$r[0])||(int)$r[0]<1||!is_string($r[1])||trim($r[1])===''||strlen($r[1])>500||!is_string($r[2])||!preg_match('/^[A-Z0-9.\-]{1,32}$/Di',$r[2])||($r[3]!==null&&(!is_string($r[3])||strlen($r[3])>100)))throw new \RuntimeException('II_SEC_TICKER_ROW');
+    $cik=str_pad((string)$r[0],10,'0',STR_PAD_LEFT);$ticker=strtoupper($r[2]);
+    $mic=match(strtolower((string)$r[3])){'nasdaq'=>'XNAS','nyse'=>'XNYS','nyse american'=>'XASE',default=>null};
+    $k=json_encode([$cik,$ticker,$r[3]],JSON_THROW_ON_ERROR);
+    if(isset($seen[$k]))continue;$seen[$k]=true;
+    $rows[]=['issuer_id'=>'SEC:'.$cik,'name'=>$r[1],'ticker'=>$ticker,'exchange_reported'=>$r[3],'candidate_identity'=>$mic===null?null:$ticker.'@'.$mic,'listing_status'=>'UNKNOWN','issuer_country'=>null];
+   }
+  }else{
+   if(($j['stat']??null)!=='OK'||($j['date']??null)!==str_replace('-','',$subject).'01'||($j['fields']??null)!==['日期','開盤指數','最高指數','最低指數','收盤指數']||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>31)throw new \RuntimeException('II_TWSE_INDEX_SCHEMA');
+   $previous='';
+   foreach($j['data'] as $r){
+    if(!is_array($r)||!array_is_list($r)||count($r)!==5||!is_string($r[0])||!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$r[0],$m))throw new \RuntimeException('II_TWSE_INDEX_ROW');
+    $d=sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]);
+    if(!UnifiedHistoricalMarketData::date($d)||substr($d,0,7)!==$subject||$d<=$previous)throw new \RuntimeException('II_TWSE_INDEX_DATE');
+    $previous=$d;$v=[];
+    foreach(array_slice($r,1) as $a){
+     if(!is_string($a)&&!is_int($a)&&!is_float($a))throw new \RuntimeException('II_TWSE_INDEX_VALUE');
+     $n=str_replace(',','',(string)$a);
+     if(!preg_match('/^[0-9]+(?:\.[0-9]+)?$/D',$n)||!is_finite((float)$n)||(float)$n<=0)throw new \RuntimeException('II_TWSE_INDEX_VALUE');
+     $v[]=(float)$n;
+    }
+    if($v[1]<max($v[0],$v[2],$v[3])||$v[2]>min($v[0],$v[3]))throw new \RuntimeException('II_TWSE_INDEX_OHLC');
+    $rows[]=['date'=>$d,'open'=>$v[0],'high'=>$v[1],'low'=>$v[2],'close'=>$v[3]];
+   }
+  }
+  if(!$rows)throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
+  return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+ }
+ public function read(int $owner,string $source,string $subject,?string $asOf=null):?array{
+  $this->owner($owner);$url=self::spec($source,$subject);
+  $q=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject]);
+  if($asOf!==null){
+   if(!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_CUTOFF');
+   $q->where('acquired_at','<',$asOf.' 00:00:00');
+  }
+  $a=$q->orderByDesc('acquired_at')->orderByDesc('id')->first();
+  if(!$a)return null;
+  $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
+  if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+  return self::normalize($source,$subject,$raw)+['acquired_at'=>$a->acquired_at,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'requests'=>0,'status'=>'OFFICIAL_SOURCE_OBSERVATION'];
+ }
+ public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
+  $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
+  if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($source==='SEC_TICKERS'&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
+  return Cache::lock('ii-official-market-reference-'.$source,120)->block(2,function()use($owner,$source,$subject,$url,$rights,$contact,$refresh){
+   $this->owner($owner);
+   $q=DB::table('ii_official_market_reference_runs')->where('source',$source);$old=$q->first();
+   if($old&&$old->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
+   $local=$this->read($owner,$source,$subject);
+   if($local&&!$refresh)return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
+   if($old&&$old->next_at&&$old->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
+   DB::table('ii_official_market_reference_runs')->updateOrInsert(['source'=>$source],['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
+   try{
+    $headers=['Accept'=>'application/json'];
+    if($source==='SEC_TICKERS')$headers['User-Agent']='Investment Intelligence Research '.$contact;
+    $response=Http::withHeaders($headers)->withRequestMiddleware(function($r){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($r);return $r;})->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($url);
+    $stream=$response->toPsrResponse()->getBody();$raw='';
+    try{
+     if($response->status()===402)throw new \RuntimeException('BLOCKED_COST');
+     if($response->status()===429)throw new \RuntimeException('WAIT_QUOTA');
+     if(in_array($response->status(),[401,403],true))throw new \RuntimeException('ACCESS_DENIED');
+     if($response->status()!==200)throw new \RuntimeException('II_OFFICIAL_REFERENCE_HTTP');
+     while(!$stream->eof()){
+      $part=$stream->read(min(65536,self::MAX_BYTES+1-strlen($raw)));
+      if($part===''&&!$stream->eof())throw new \RuntimeException('II_OFFICIAL_REFERENCE_READ');
+      $raw.=$part;if(strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
+     }
+    }finally{$stream->close();}
+    $r=self::normalize($source,$subject,$raw);
+    DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
+     DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>now('UTC')]);
+     $q->update(['status'=>'STORED','next_at'=>now('UTC')->addMinutes(5)]);
+    });
+    return ['status'=>'STORED','observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'requests'=>1,'predictive_admitted'=>false];
+   }catch(\Throwable $e){
+    $s=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
+    $q->update(['status'=>$s,'next_at'=>$s==='BLOCKED_COST'?null:now('UTC')->addDay()]);
+    return ['status'=>$s,'requests'=>1,'local_available'=>$local!==null,'predictive_admitted'=>false];
+   }
+  });
+ }
+ /** A current SEC map is a discovery aid; ambiguous aliases stay ambiguous. */
+ public function issuerCandidates(int $owner,string $identity,?string $asOf=null):array{
+  $this->owner($owner);
+  if(!preg_match('/^[A-Z0-9.\-]{1,32}@[A-Z0-9]{4}$/D',$identity))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_IDENTITY');
+  $r=$this->read($owner,'SEC_TICKERS','ALL',$asOf);
+  $rows=$r?array_values(array_filter($r['rows'],fn($v)=>$v['candidate_identity']===$identity)):[];
+  return ['status'=>!$r?'MISSING':(count($rows)===1?'CURRENT_CANDIDATE':(count($rows)>1?'AMBIGUOUS':'NO_MATCH')),'rows'=>$rows,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'historical_identity_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
+ }
+ /** Observed exchange index dates corroborate actual market activity, not
+  * absence of sessions or security-specific continuous trading. */
+ public function compareTaiwanMonth(int $owner,string $month,?string $asOf=null):array{
+  $this->owner($owner);$r=$this->read($owner,'TWSE_INDEX_SESSIONS',$month,$asOf);
+  if(!$r)return ['status'=>'MISSING','requests'=>0,'calendar_complete_verified'=>false];
+  $from=$month.'-01';$to=(new \DateTimeImmutable($from))->format('Y-m-t');
+  $dates=array_column($r['rows'],'date');
+  $fixture=app(HistoricalReferenceArchive::class)->calendar($owner,'XTAI',$from,$to);
+  $f=$fixture&&$fixture['range_covered']?array_column($fixture['sessions'],'date'):null;
+  return ['status'=>$f===null?'OFFICIAL_OBSERVED_SESSIONS':($f===$dates?'OBSERVED_AGREEMENT':'SESSION_DISAGREEMENT'),'observed_dates'=>$dates,'fixture_only'=>$f===null?null:array_values(array_diff($f,$dates)),'official_only'=>$f===null?null:array_values(array_diff($dates,$f)),'source_sha256'=>$r['source_sha256'],'acquired_at'=>$r['acquired_at'],'calendar_complete_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
+ }
+}

@@ -47,6 +47,10 @@ class ZeroCostAcquisitionPolicy
         foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
         if (BulkMarketArchive::allowedUrl((string)$uri)) return;
         if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
+        if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
+        if ($host==='www.twse.com.tw' && $path==='/rwd/zh/TAIEX/MI_5MINS_HIST'
+            && preg_match('/^date=(20[0-9]{2})(0[1-9]|1[0-2])01&response=json$/D',$query,$m)
+            && $m[1].'-'.$m[2]>='2010-01' && $m[1].'-'.$m[2]<now('Asia/Taipei')->format('Y-m')) return;
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 
