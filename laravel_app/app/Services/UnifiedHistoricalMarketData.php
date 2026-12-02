@@ -96,20 +96,22 @@ final class UnifiedHistoricalMarketData
                 if($full){$append('IDX_FULL_ARCHIVE','SOURCE_REPORTED_UNVERIFIED','IDR',$full['rows'],$full['source_sha256'],'RAW_HASH_VERIFIED',$full['acquired_at']);$issues['idx_excluded_dates']=$full['excluded_dates'];$issues['idx_share_basis_changes']=$full['share_basis_changes'];}
                 });
             }
-            if($asOf!==null){$excluded['IDX_PINNED_NORMALIZED']='LOCAL_OBSERVATION_CUTOFF_NOT_VERIFIED';}
-            else{
-            $attempt('IDX_PINNED_NORMALIZED',function()use($owner,$identity,$append){
-            $latest=null;
-            foreach(app(SignalInsightService::class)->validVersions($owner) as $d){
-                if(($d['provider_identity']??null)!==$identity||($d['lineage_source_status']??null)!=='REGISTERED'||($d['acquisition_mode']??null)!=='PINNED_HISTORICAL_SNAPSHOT')continue;
-                if($latest===null||strcmp((string)$d['imported_at'],(string)$latest['imported_at'])>0)$latest=$d;
-            }
-            if($latest){
-                $m=MarketSourceMetadataService::fromDocument($latest);
-                $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED');
-            }
+            $attempt('IDX_PINNED_NORMALIZED',function()use($owner,$identity,$code,$append,$asOf){
+                $latest=null;$ambiguous=false;
+                foreach(app(SignalInsightService::class)->validVersions($owner,$code) as $d){
+                    if(($d['provider_identity']??null)!==$identity||($d['lineage_source_status']??null)!=='REGISTERED'||($d['acquisition_mode']??null)!=='PINNED_HISTORICAL_SNAPSHOT')continue;
+                    $observed=$d['locally_registered_at']??null;
+                    if(!is_string($observed)||!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$observed))continue;
+                    if($asOf!==null&&$observed>=$asOf.' 00:00:00')continue;
+                    if($latest===null||$observed>$latest['locally_registered_at']){$latest=$d;$ambiguous=false;}
+                    elseif($observed===$latest['locally_registered_at']&&$d['registered_document_sha256']!==$latest['registered_document_sha256'])$ambiguous=true;
+                }
+                if($ambiguous)throw new \RuntimeException('II_IDX_NORMALIZED_VERSION_CONFLICT');
+                if($latest){
+                    $m=MarketSourceMetadataService::fromDocument($latest);
+                    $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED',$latest['locally_registered_at']);
+                }
             });
-            }
             $attempt('IDX_REVIEWED_EXPORT',function()use($owner,$code,$from,$to,$append,$asOf){
             $observed=null;
             $rows=[];
@@ -183,6 +185,19 @@ final class UnifiedHistoricalMarketData
         $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
         $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
         $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';$r['historical_vintage_verified']=false;return $r;
+    }
+    /** Source-reported release time is distinct from the local observation
+     * cutoff. Exact dated official release only, no nearest/current fallback. */
+    public function releaseVintage(int $owner,string $releaseDate,string $asOf):array{
+        $this->owner($owner);BlsCpiReleaseSource::url($releaseDate);
+        if(!self::date($asOf))throw new \InvalidArgumentException('II_BLS_RELEASE_CUTOFF');
+        $r=app(ExtendedMarketHistory::class)->read($owner,'BLS_CPI_RELEASE',$releaseDate);
+        $base=['release_date'=>$releaseDate,'as_of'=>$asOf,'information_mode'=>'SOURCE_REPORTED_RELEASE_ARCHIVE','requests'=>0,'publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+        if(!$r)return $base+['status'=>'NO_LOCAL_RELEASE','rows'=>[]];
+        $versions=DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>'BLS_CPI_RELEASE','identity'=>$releaseDate])->count();
+        if($versions!==1)return $base+['status'=>'HOLD_ARCHIVE_VERSION_CONFLICT','rows'=>[]];
+        if($r['rows'][0]['published_at']>=$asOf.' 00:00:00')return $base+['status'=>'NOT_YET_RELEASED','rows'=>[]];
+        return $base+['status'=>'RESEARCH_ONLY','rows'=>$r['rows'],'source_url'=>$r['source_url'],'source_sha256'=>$r['source_sha256'],'locally_observed_at'=>$r['acquired_at'],'rights_reference'=>$r['rights_reference'],'release_time_source'=>$r['release_time_source']];
     }
     public function inventory(int $owner): array
     {

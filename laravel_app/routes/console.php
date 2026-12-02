@@ -372,3 +372,17 @@ Artisan::command('ii:temporal-evidence {--user=} {--domain=} {--source=} {--subj
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_TEMPORAL_EVIDENCE_FAILED');return 1;}
 })->purpose('Read local observation timeline; no network or predictive admission');
+
+Artisan::command('ii:release-vintage {action : acquire|read} {--user=} {--release-date=} {--as-of=} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_BLS_RELEASE_OWNER');
+  $date=(string)$this->option('release-date');
+  $r=match($this->argument('action')){
+   'acquire'=>$this->option('personal-research')?app(\App\Services\ExtendedMarketHistory::class)->acquire($owner,'BLS_CPI_RELEASE',$date):throw new \InvalidArgumentException('II_BLS_RELEASE_SCOPE'),
+   'read'=>app(\App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,$date,(string)$this->option('as-of')),
+   default=>throw new \InvalidArgumentException('II_BLS_RELEASE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_RELEASE_VINTAGE_FAILED');return 1;}
+})->purpose('Acquire and read dated BLS CPI release evidence; no original-byte vintage certification');

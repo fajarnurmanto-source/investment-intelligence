@@ -23,6 +23,7 @@ final class ExtendedMarketHistory
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_OWNER');
     }
     public static function spec(string $source,string $id):array{
+        if($source==='BLS_CPI_RELEASE')return ['url'=>BlsCpiReleaseSource::url($id),'max'=>5000000];
         if($source==='IDX'){
             $r=app(IdxHistoricalCatalog::class)->resolve($id);
             return ['url'=>'https://raw.githubusercontent.com/wildangunawan/Dataset-Saham-IDX/'.IdxHistoricalSnapshotSource::COMMIT.'/'.$r['path'],'blob'=>$r['blob'],'max'=>IdxHistoricalSnapshotSource::MAX_BYTES];
@@ -32,6 +33,7 @@ final class ExtendedMarketHistory
     }
     public static function normalize(string $source,string $id,string $raw):array{
         $spec=self::spec($source,$id);
+        if($source==='BLS_CPI_RELEASE')return BlsCpiReleaseSource::normalize($id,$raw);
         if($raw===''||strlen($raw)>$spec['max']||!preg_match('//u',$raw)||isset($spec['blob'])&&!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_EXTENDED_ORIGINAL');
         $fp=fopen('php://temp','w+b');
         if(!$fp)throw new \RuntimeException('II_EXTENDED_STREAM');
@@ -64,7 +66,7 @@ final class ExtendedMarketHistory
                 $shares=$bar['listed_shares'];$rows[]=$bar;
             }
             if(!$rows)throw new \RuntimeException('II_EXTENDED_EMPTY');
-            return ['source'=>$source,'identity'=>$id,'rows'=>$rows,'observations'=>count($rows),'source_rows'=>$seen,'excluded_dates'=>$excluded,'share_basis_changes'=>$changes,'source_sha256'=>hash('sha256',$raw),'metadata'=>$source==='FRED'?(self::FRED+self::MACRO)[$id]:['price_basis'=>'SOURCE_REPORTED_UNVERIFIED','currency'=>'IDR'],'pit_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+            return ['source'=>$source,'identity'=>$id,'rows'=>$rows,'observations'=>count($rows),'source_rows'=>$seen,'excluded_dates'=>$excluded,'share_basis_changes'=>$changes,'source_sha256'=>hash('sha256',$raw),'metadata'=>$source==='FRED'?(self::FRED+self::MACRO)[$id]:['price_basis'=>'SOURCE_REPORTED_UNVERIFIED','currency'=>'IDR'],'pit_verified'=>false,'model_training_admitted'=>false,'usage_scope'=>$source==='FRED'?'RESTRICTED_RESEARCH_DISPLAY_ONLY':'UNVERIFIED_RESEARCH_ONLY','predictive_admitted'=>false,'trading_authorized'=>false];
         }finally{fclose($fp);}
     }
     public function read(int $owner,string $source,string $id,?string $asOf=null):?array{
@@ -90,10 +92,15 @@ final class ExtendedMarketHistory
     }
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
-        return Cache::lock('ii-extended-'.$source.'-'.$id,120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
+        return Cache::lock('ii-extended-'.$source.($source==='BLS_CPI_RELEASE'?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
             if($local&&($source==='IDX'||!$refresh))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
+            if($source==='BLS_CPI_RELEASE'){
+                $provider=DB::table('ii_market_history_runs')->where('source',$source);
+                if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
+                if((clone $provider)->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];
+            }
             $key=['user_id'=>$owner,'source'=>$source,'identity'=>$id];$q=DB::table('ii_market_history_runs')->where($key);$run=$q->first();
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
             DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addDay()]);

@@ -46,3 +46,5 @@ Temporal initial CI failure is a changed exact integrity-error contract, not acc
 CPIAUCSL/FEDFUNDS configured-owner raw capture unified with FRED ledger, no second request; IDX reviewed export local cutoff, 10k observation synthetic growth benchmark. True vintage evidence and registered normalized IDX cutoff remain open. New CI pending; no deployment.
 
 a1bd750 15/15 PASS; 300 tests/2658 assertions. 9b5aace benchmark 10k synthetic observations, 2 payloads, 54.968ms write/9.095ms read. Macro repeat regression identified date lookup mismatch, native batch upsert repair applied; new CI pending.
+
+2b9a268 15/15 PASS (302 tests/2674 assertions). IDX normalized cutoff via lineage registration, same-time conflict HOLD. Official FRED/ALFRED terms restrict model/system development/training; no new ALFRED acquisition, FRED data research display-only, source alternatives direct BLS original archive. BLS dated CPI release parser/ledger/CLI, source-reported release cutoff separate, no vintage certification or predictive admission; synthetic tests pending CI. Actual live bytes and broad coverage outstanding. No new dependency/migration/deploy.

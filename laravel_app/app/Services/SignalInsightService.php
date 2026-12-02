@@ -67,15 +67,16 @@ class SignalInsightService
     }
 
     /** Read owner-scoped immutable versions for diagnostic comparison. */
-    public function validVersions(int $userId): iterable
+    public function validVersions(int $userId,?string $tickerFilter=null): iterable
     {
         $disk = Storage::disk('local');
         foreach ($disk->files($this->directory($userId)) as $path) {
-            if (!str_ends_with($path, '.json')) {
+            if (!str_ends_with($path, '.json')||($tickerFilter!==null&&!str_starts_with(basename($path),$tickerFilter.'__'))) {
                 continue;
             }
             try {
-                $document = json_decode($disk->get($path), true);
+                $bytes=$disk->get($path);
+                $document = json_decode($bytes, true);
             } catch (\Throwable $exception) {
                 continue;
             }
@@ -94,7 +95,7 @@ class SignalInsightService
                 continue;
             }
             $ticker = $document['ticker'];
-            $jsonHash = hash('sha256', $disk->get($path));
+            $jsonHash = hash('sha256', $bytes);
             $node = app(LocalLineageRegistry::class)->find(
                 $userId, 'signal_ohlcv_document',
                 $jsonHash, 'ACQUIRED_SOURCE'
@@ -107,6 +108,8 @@ class SignalInsightService
                 && hash_equals($node['evidence_sha256'], $jsonHash)) {
                 $document['lineage_source_node_id'] = $node['id'];
                 $document['lineage_source_status'] = 'REGISTERED';
+                $document['locally_registered_at']=$node['locally_registered_at'];
+                $document['registered_document_sha256']=$jsonHash;
             }
             // Managed snapshots must retain registered integrity; a damaged newer
             // version cannot displace a valid earlier version. Legacy uploads
