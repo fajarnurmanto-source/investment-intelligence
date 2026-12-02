@@ -30,6 +30,18 @@ final class GlobalMarketWorkspaceTest extends TestCase
         $this->actingAs($other)->get('/ii/global-market')->assertForbidden();
     }
 
+    public function test_external_chart_is_opt_in_and_symbol_allowlisted(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $this->actingAs($this->owner());
+        $this->get('/ii/global-market?tab=chart')->assertOk()->assertSee('Grafik pasar')->assertDontSee('id="tv-chart-frame"',false);
+        $this->get('/ii/global-market?tab=chart&tv_display=1&tv_symbol=IDX%3ABBCA')->assertOk()
+            ->assertSee('id="tv-chart-frame"',false)->assertSee('https://s.tradingview.com/widgetembed/',false)->assertSee('IDX%3ABBCA');
+        $this->get('/ii/global-market?tab=chart&tv_display=1&tv_symbol=https%3A%2F%2Fevil.invalid')->assertOk()
+            ->assertSee('NASDAQ%3AAAPL')->assertDontSee('evil.invalid');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
     public function test_empty_catalog_has_no_fake_imported_count(): void
     {
         $this->actingAs($this->owner())->get('/ii/global-market')
