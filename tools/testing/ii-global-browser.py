@@ -53,6 +53,41 @@ try:
     fill("#ii-password", os.environ["II_TEST_PASSWORD"])
     click("button[type=submit]")
     wait_js("return location.pathname.includes('/dashboard')")
+    # Audit the main read-only workspaces using the existing browser.
+    pages = [
+        "/ii/dashboard", "/ii/market-intelligence", "/ii/global-market",
+        "/ii/global-market?tab=country", "/ii/global-market?tab=screener",
+        "/ii/global-market?tab=watchlist", "/ii/global-market?tab=history",
+        "/ii/global-market?tab=chart", "/ii/global-market?tab=data",
+        "/ii/signals", "/ii/macro", "/ii/screener", "/ii/company",
+        "/ii/fundamentals", "/ii/portfolio", "/ii/strategy",
+        "/ii/strategy/validate", "/ii/strategy/rolling", "/ii/risk-budget",
+        "/ii/cases", "/ii/workspace", "/ii/market-data", "/ii/data-sources",
+    ]
+    audit_failures = []
+    for width, height in [(1440, 1000), (390, 844)]:
+        call("POST", prefix + "/window/rect", {"width": width, "height": height})
+        for path in pages:
+            start = time.monotonic()
+            try:
+                visit(path)
+                metrics = execute("""const n=performance.getEntriesByType('navigation')[0];
+                    return {path:location.pathname,main:!!document.querySelector('#ii-main'),
+                      viewport:innerWidth,overflow:Math.max(0,document.documentElement.scrollWidth-innerWidth),
+                      status:n?.responseStatus??null,ttfb_ms:n?Math.round(n.responseStart-n.requestStart):null,
+                      load_ms:n?Math.round(n.loadEventEnd):null,
+                      external_resources:performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin+'/')&&!r.name.startsWith('data:')).length};""")
+                metrics["requested"] = path
+                metrics["navigation_wall_ms"] = round((time.monotonic() - start) * 1000)
+                print("II_BROWSER_PAGE_AUDIT=" + json.dumps(metrics, separators=(",", ":")))
+                if (not metrics["main"] or metrics["path"] != path.split("?")[0]
+                    or (metrics["status"] is not None and metrics["status"] >= 400)
+                    or metrics["overflow"] > 2):
+                    audit_failures.append({"page":path,"viewport":metrics["viewport"],"reason":"page/layout"})
+            except Exception as exc:
+                audit_failures.append({"page":path,"requested_width":width,"reason":type(exc).__name__})
+    call("POST", prefix + "/window/rect", {"width":1440,"height":1000})
+    print("II_BROWSER_AUDIT_FAILURES="+json.dumps(audit_failures,separators=(",", ":")))
     visit("/ii/global-market")
     assert execute("return !document.querySelector('#gm-store-file') && !document.querySelector('#gm-acquire-identity')")
     click('.gm-nav a[href$="tab=watchlist"]')
@@ -84,6 +119,7 @@ try:
     wait_js("return document.body.innerText.includes('5 dari 5 seri berhasil diperiksa')")
     print("II_GLOBAL_LIVE_ARCHIVE_SCREEN=PASS")
     print("II_RESEARCH_WORKSPACE_NAVIGATION=PASS")
+    assert not audit_failures, "Main workspace audit reported page/layout failures"
 finally:
     if session:
         try:
