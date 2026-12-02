@@ -77,6 +77,7 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 </section>
 
 @elseif($tab==='screener')
+@include('ii.partials.taiwan-historical-screener')
 <section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang.</p>
 <form method="post" action="{{ route('ii.global-market.screen') }}">@csrf
 <label for="gm-filter">Kriteria</label><select id="gm-filter" name="filter"><option value="all">Semua seri</option><option value="above_sma20">Penutupan di atas SMA20</option><option value="below_sma20">Penutupan di bawah SMA20</option></select>

@@ -1,0 +1,17 @@
+<section class="panel" aria-labelledby="taiwan-screen-title"><h2 id="taiwan-screen-title">Screener histori Taiwan</h2>
+<p>Penyaringan lokal, 25 instrumen per halaman. Indikator dihitung dari 21 observasi penutupan terakhir, bukan konfirmasi 21 sesi perdagangan berturut-turut.</p>
+<form method="get" action="{{ route('ii.global-market.index') }}"><input type="hidden" name="tab" value="screener"><input type="hidden" name="taiwan_screen" value="1">
+<label for="taiwan-filter">Kriteria</label><select id="taiwan-filter" name="taiwan_filter">@foreach(['all'=>'Semua yang memenuhi kualitas','above_sma20'=>'Di atas SMA20','below_sma20'=>'Di bawah SMA20'] as $key=>$label)<option value="{{ $key }}" @selected(request('taiwan_filter','all')===$key)>{{ $label }}</option>@endforeach</select>
+<label for="taiwan-sort">Urutkan pada halaman</label><select id="taiwan-sort" name="taiwan_sort">@foreach(['identity'=>'Kode','rsi_desc'=>'RSI tertinggi','volatility_asc'=>'Volatilitas terendah','gap_desc'=>'Jarak SMA20'] as $key=>$label)<option value="{{ $key }}" @selected(request('taiwan_sort','identity')===$key)>{{ $label }}</option>@endforeach</select><button class="button">Saring arsip Taiwan</button></form>
+@if($taiwanScreenError)<p role="alert">Arsip belum dapat disaring.</p>@endif
+@if($taiwanHistoricalScreen)
+@php $ts=$taiwanHistoricalScreen; @endphp
+<p>Halaman {{ $ts['page'] }} / {{ $ts['pages'] }} · {{ $ts['total'] }} instrumen lokal · {{ $ts['examined'] }} diperiksa · {{ count($ts['rows']) }} cocok.</p>
+<div class="tablewrap"><table><thead><tr><th>Kode</th><th>Data terakhir</th><th>Close (TWD)</th><th>SMA20</th><th>RSI14</th><th>Volatilitas per observasi (%)</th><th>Jarak SMA20 (%)</th></tr></thead><tbody>@forelse($ts['rows'] as $r)<tr><td><a href="{{ route('ii.global-market.index',['tab'=>'history','taiwan_code'=>substr($r['identity'],0,4)]) }}">{{ $r['identity'] }}</a></td><td>{{ $r['date'] }}</td><td>{{ $r['price'] }}</td><td>{{ $r['sma20'] }}</td><td>{{ $r['rsi14'] }}</td><td>{{ $r['volatility20'] }}</td><td>{{ $r['gap_pct'] }}</td></tr>@empty<tr><td colspan="7">Belum ada seri yang memenuhi kriteria pada halaman ini.</td></tr>@endforelse</tbody></table></div>
+@if($ts['excluded'])<details><summary>{{ count($ts['excluded']) }} instrumen belum memenuhi kualitas indikator</summary>@foreach($ts['excluded'] as $e)<p>{{ $e['identity'] }} · {{ $e['observations'] }} observasi · {{ ['INSUFFICIENT_HISTORY'=>'Histori kurang','MIXED_OR_CONFLICT'=>'Sumber campuran atau konflik','DATE_GAP'=>'Jeda data terlalu panjang'][$e['reason']]??'Belum memenuhi syarat' }}</p>@endforeach</details>@endif
+@if($ts['unavailable'])<p role="alert">Arsip gagal diverifikasi: {{ implode(', ',$ts['unavailable']) }}</p>@endif
+@if($ts['page']>1)<a href="{{ route('ii.global-market.index',['tab'=>'screener','taiwan_screen'=>'1','taiwan_sort'=>$ts['sort'],'taiwan_filter'=>$ts['filter'],'taiwan_page'=>$ts['page']-1]) }}">Sebelumnya</a>@endif
+@if($ts['page']<$ts['pages'])<a href="{{ route('ii.global-market.index',['tab'=>'screener','taiwan_screen'=>'1','taiwan_sort'=>$ts['sort'],'taiwan_filter'=>$ts['filter'],'taiwan_page'=>$ts['page']+1]) }}">Berikutnya</a>@endif
+@endif
+<p class="note">RSI14 menggunakan rata-rata sederhana 14 perubahan harga (Cutler), volatilitas adalah simpangan baku sampel log-return, tidak dianualisasi. Data historis, kalender dan corporate action belum diverifikasi; bukan rekomendasi transaksi.</p>
+</section>
