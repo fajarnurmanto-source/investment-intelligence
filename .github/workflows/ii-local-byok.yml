@@ -5,6 +5,8 @@ on:
     paths:
       - 'laravel_app/**'
       - 'tools/installer/**'
+      - 'tools/production/Get-IILocalAudit.ps1'
+      - 'tools/production/tests/Test-IILocalAudit.ps1'
       - 'docs/ops/II_BYOK_LOCAL_MANDATORY_ARCHITECTURE_20261124.md'
       - '.github/workflows/ii-local-byok.yml'
   workflow_dispatch:
@@ -63,6 +65,12 @@ jobs:
           $plain = $cipher | & $exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $helper unprotect
           if ($LASTEXITCODE -ne 0 -or $plain.Trim() -ne $original) { throw "BYOK_DPAPI_HELPER_ROUNDTRIP_FAILED" }
           Write-Host "BYOK_DPAPI_HELPER_ROUNDTRIP=PASS"
+      - name: Read-only local audit contract (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./tools/production/tests/Test-IILocalAudit.ps1
+      - name: Read-only local audit contract (PowerShell 7)
+        shell: pwsh
+        run: ./tools/production/tests/Test-IILocalAudit.ps1
       - name: Windows isolated Laravel regression
         shell: pwsh
         run: |

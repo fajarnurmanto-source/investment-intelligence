@@ -20,3 +20,5 @@ Owner's 32-part unified lean/system optimization/accelerated completion mandate 
 P0 archive-reuse correction: global reuse revalidates original via existing reader and quarantines suspect stored evidence; TWSE monthly validates receipt, original and OHLCV parity before reuse, queue flags review. Local read-only evidence collector tools/production/Get-IILocalAudit.ps1 added, no production action. Owner runtime receipt pending; CI and real data on latest commit pending. 
 
 CI run 46921755558 on 34ef56f failed in new transport tests; root causes test-only no-op policy inherited and accumulating HTTP fakes. Real policy binding + ordered response sequence correction committed, assertions preserved. Latest CI and mergeability remain unverified. No production access or deployment.
+
+Local audit fixture contract wired into existing Windows regression (5.1 and 7), must pass before actual owner use; no production change. Direct REST PR metadata showed mergeable/clean at 158d693, stale/inconsistent prior snapshot false; no merge until final CI and owner evidence. 
