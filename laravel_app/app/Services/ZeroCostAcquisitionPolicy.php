@@ -50,6 +50,7 @@ class ZeroCostAcquisitionPolicy
         if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
         if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
+        if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/TAIEX/MI_5MINS_HIST'
             && preg_match('/^date=(20[0-9]{2})(0[1-9]|1[0-2])01&response=json$/D',$query,$m)
             && $m[1].'-'.$m[2]>='2010-01' && $m[1].'-'.$m[2]<now('Asia/Taipei')->format('Y-m')) return;

@@ -58,7 +58,7 @@ final class OfficialMarketReferenceArchive
     $rows[]=['date'=>$d,'open'=>$v[0],'high'=>$v[1],'low'=>$v[2],'close'=>$v[3]];
    }
   }
-  if(!$rows&&!in_array($source,['TWSE_ACTION_NOTICES','TWSE_DELISTINGS'],true))throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
+  if(!$rows&&!in_array($source,['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_OLDER_SUBMISSIONS'],true))throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
   return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'corporate_action_coverage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
  }
  public function read(int $owner,string $source,string $subject,?string $asOf=null):?array{
@@ -77,7 +77,11 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
-  if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
+  if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
+  if($source==='SEC_OLDER_SUBMISSIONS'){
+   $parent=$this->read($owner,'SEC_SUBMISSIONS',substr($subject,0,10));
+   if(!$parent||!in_array($url,array_column(array_filter($parent['rows'],fn($v)=>$v['kind']==='OLDER_FILING_INDEX_CANDIDATE'),'source_url'),true))throw new \InvalidArgumentException('II_SEC_OLDER_NOT_DISCOVERED');
+  }
   return Cache::lock('ii-official-market-reference-'.$source,120)->block(2,function()use($owner,$source,$subject,$url,$rights,$contact,$refresh){
    $this->owner($owner);
    $q=DB::table('ii_official_market_reference_runs')->where('source',$source);$old=$q->first();
@@ -88,7 +92,7 @@ final class OfficialMarketReferenceArchive
    DB::table('ii_official_market_reference_runs')->updateOrInsert(['source'=>$source],['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
    try{
     $headers=['Accept'=>'application/json'];
-    if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
+    if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
     $response=Http::withHeaders($headers)->withRequestMiddleware(function($r){app(ZeroCostAcquisitionPolicy::class)->assertAllowed($r);return $r;})->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),['allow_redirects'=>false,'stream'=>true]))->connectTimeout(10)->timeout(45)->get($url);
     $stream=$response->toPsrResponse()->getBody();$raw='';
     try{
@@ -118,7 +122,7 @@ final class OfficialMarketReferenceArchive
  /** Versioned source observations; never collapse corrected or disappearing notices. */
  public function lifecycleHistory(int $owner,string $source,string $subject,?string $identity=null,?string $asOf=null,int $page=1):array{
   $this->owner($owner);$url=self::spec($source,$subject);
-  if(!in_array($source,CorporateLifecycleSources::SOURCES,true)||$page<1||$page>10000||($identity!==null&&($source==='SEC_SUBMISSIONS'||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)))||($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
+  if(!in_array($source,CorporateLifecycleSources::SOURCES,true)||$page<1||$page>10000||($identity!==null&&(in_array($source,['SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)))||($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
   $q=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject]);
   if($asOf!==null)$q->where('acquired_at','<',$asOf.' 00:00:00');
   $total=(clone $q)->count();$versions=[];

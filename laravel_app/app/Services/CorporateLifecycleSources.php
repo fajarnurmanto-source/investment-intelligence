@@ -7,12 +7,13 @@ final class CorporateLifecycleSources
 {
  public const TWSE_ACTIONS='https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL';
  public const TWSE_DELISTINGS='https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml';
- public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_SUBMISSIONS'];
+ public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'];
  public static function url(string $source,string $subject):?string{
   return match(true){
    $source==='TWSE_ACTION_NOTICES'&&$subject==='ALL'=>self::TWSE_ACTIONS,
    $source==='TWSE_DELISTINGS'&&$subject==='ALL'=>self::TWSE_DELISTINGS,
    $source==='SEC_SUBMISSIONS'&&preg_match('/^[0-9]{10}$/D',$subject)&&(int)$subject>0=>'https://data.sec.gov/submissions/CIK'.$subject.'.json',
+   $source==='SEC_OLDER_SUBMISSIONS'&&preg_match('/^([0-9]{10})-([0-9]{3,6})$/D',$subject,$m)&&(int)$m[1]>0=>'https://data.sec.gov/submissions/CIK'.$m[1].'-submissions-'.$m[2].'.json',
    default=>null
   };
  }
@@ -43,6 +44,7 @@ final class CorporateLifecycleSources
  public static function normalize(string $source,string $subject,array $j):array{
   if(self::url($source,$subject)===null)throw new \InvalidArgumentException('II_LIFECYCLE_SCOPE');
   if($source==='SEC_SUBMISSIONS')return self::sec($subject,$j);
+  if($source==='SEC_OLDER_SUBMISSIONS')return self::filings(substr($subject,0,10),$j);
   if(!array_is_list($j)||count($j)>20000)throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
   $rows=[];$seen=[];
   foreach($j as $r){
@@ -78,6 +80,18 @@ final class CorporateLifecycleSources
   }
   $f=$j['filings']['recent']??null;
   if(!is_array($f))throw new \RuntimeException('II_LIFECYCLE_FILINGS');
+  array_push($rows,...self::filings($cik,$f));
+  $older=$j['filings']['files']??null;
+  if(!is_array($older)||!array_is_list($older)||count($older)>5000)throw new \RuntimeException('II_LIFECYCLE_OLDER');
+  foreach($older as $v){
+   if(!is_array($v)||!is_string($v['name']??null)||!preg_match('/^CIK'.preg_quote($cik,'/').'-submissions-[0-9]{3,6}\.json$/D',$v['name']))throw new \RuntimeException('II_LIFECYCLE_OLDER');
+   $from=self::day($v['filingFrom']??null);$to=self::day($v['filingTo']??null);if($from>$to)throw new \RuntimeException('II_LIFECYCLE_OLDER');
+   $rows[]=['kind'=>'OLDER_FILING_INDEX_CANDIDATE','issuer_id'=>$issuer,'reported_from'=>$from,'reported_to'=>$to,'source_url'=>'https://data.sec.gov/submissions/'.$v['name'],'acquired'=>false];
+  }
+  return $rows;
+ }
+ private static function filings(string $cik,array $f):array{
+  $issuer='SEC:'.$cik;$rows=[];
   $keys=['accessionNumber','filingDate','reportDate','acceptanceDateTime','form','items','primaryDocument'];$n=null;
   foreach($keys as $k){
    if(!is_array($f[$k]??null)||!array_is_list($f[$k])||count($f[$k])>30000||($n!==null&&count($f[$k])!==$n))throw new \RuntimeException('II_LIFECYCLE_FILINGS');
@@ -99,13 +113,7 @@ final class CorporateLifecycleSources
    $accepted=self::text($f['acceptanceDateTime'][$i],50);
    $rows[]=['kind'=>'FILING_CANDIDATE','issuer_id'=>$issuer,'form'=>$form,'tags'=>$tags,'accession'=>$accession,'filing_date'=>$filed,'report_date'=>$report,'acceptance_reported'=>$accepted,'document_url'=>'https://www.sec.gov/Archives/edgar/data/'.(int)$cik.'/'.str_replace('-','',$accession).'/'.$doc,'effective_date'=>null,'successor_identity'=>null,'consideration_cash_per_old'=>null,'executed_verified'=>false];
   }
-  $older=$j['filings']['files']??null;
-  if(!is_array($older)||!array_is_list($older)||count($older)>5000)throw new \RuntimeException('II_LIFECYCLE_OLDER');
-  foreach($older as $v){
-   if(!is_array($v)||!is_string($v['name']??null)||!preg_match('/^CIK'.preg_quote($cik,'/').'-submissions-[0-9]{3,6}\.json$/D',$v['name']))throw new \RuntimeException('II_LIFECYCLE_OLDER');
-   $from=self::day($v['filingFrom']??null);$to=self::day($v['filingTo']??null);if($from>$to)throw new \RuntimeException('II_LIFECYCLE_OLDER');
-   $rows[]=['kind'=>'OLDER_FILING_INDEX_CANDIDATE','issuer_id'=>$issuer,'reported_from'=>$from,'reported_to'=>$to,'source_url'=>'https://data.sec.gov/submissions/'.$v['name'],'acquired'=>false];
-  }
   return $rows;
  }
+
 }

@@ -49,4 +49,12 @@ final class Gap01HistoryContractsTest extends TestCase
   self::assertNull($r['rows'][0]['successor_identity']);
   self::assertFalse($r['historical_identity_verified']);
  }
+ public function test_sec_older_index_preserves_filing_date_not_effective_date():void{
+  $j=['accessionNumber'=>['0001234567-20-000001'],'filingDate'=>['2020-01-20'],'reportDate'=>['2020-01-18'],'acceptanceDateTime'=>['2020-01-20T12:00:00Z'],'form'=>['25-NSE'],'items'=>[''],'primaryDocument'=>['form25.htm']];
+  $r=\App\Services\OfficialMarketReferenceArchive::normalize('SEC_OLDER_SUBMISSIONS','0001234567-001',json_encode($j,JSON_THROW_ON_ERROR));
+  self::assertSame('2020-01-20',$r['rows'][0]['filing_date']);
+  self::assertSame(['REMOVAL_FILING'],$r['rows'][0]['tags']);
+  self::assertNull($r['rows'][0]['effective_date']);
+  self::assertNull($r['rows'][0]['consideration_cash_per_old']);
+ }
 }
