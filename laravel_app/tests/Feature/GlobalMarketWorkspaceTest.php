@@ -42,6 +42,18 @@ final class GlobalMarketWorkspaceTest extends TestCase
         \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
+    public function test_chart_catalog_candidates_are_owner_scoped_and_not_live_claims(): void
+    {
+        $owner=$this->owner();
+        $payload=json_encode(['sources'=>[],'rows'=>[['identity'=>'00700@XHKG','symbol'=>'00700','name'=>'Tencent fixture','mic'=>'XHKG','exchange_default_currency'=>'HKD','source_type'=>'stock']]],JSON_THROW_ON_ERROR);
+        DB::table('ii_global_catalog_snapshots')->insert(['user_id'=>$owner->id,'source_commit'=>GlobalSecurityMaster::COMMIT,'payload'=>$payload,'payload_sha256'=>hash('sha256',$payload),'row_count'=>1,'created_at'=>now()]);
+        $this->actingAs($owner)->get('/ii/global-market?tab=chart&tv_q=Tencent')->assertOk()->assertSee('HKEX:700')->assertDontSee('id="tv-chart-frame"',false);
+        $this->get('/ii/global-market?tab=chart&tv_identity=00700%40XHKG&tv_display=1&tv_interval=5')->assertOk()->assertSee('HKEX%3A700')->assertSee('interval=5')->assertSee('UNKNOWN');
+        $this->get('/ii/global-market?tab=chart&tv_identity=UNKNOWN%40XNAS&tv_display=1')->assertOk()->assertDontSee('id="tv-chart-frame"',false);
+        DB::table('ii_global_catalog_snapshots')->update(['payload_sha256'=>str_repeat('0',64)]);
+        $this->get('/ii/global-market?tab=chart&tv_identity=00700%40XHKG&tv_display=1')->assertStatus(503)->assertDontSee('id="tv-chart-frame"',false);
+    }
+
     public function test_empty_catalog_has_no_fake_imported_count(): void
     {
         $this->actingAs($this->owner())->get('/ii/global-market')
