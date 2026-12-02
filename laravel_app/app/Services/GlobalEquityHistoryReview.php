@@ -40,7 +40,7 @@ final class GlobalEquityHistoryReview
                 if ($i>=20) $sum20-=$rows[$i-20]['close'];
                 if ($i>=50) $sum50-=$rows[$i-50]['close'];
                 if ($i>=count($rows)-250) {
-                    $chart[]=['date'=>$row['date'],'close'=>$row['close'],
+                    $chart[]=['date'=>$row['date'],'open'=>$row['open'],'high'=>$row['high'],'low'=>$row['low'],'close'=>$row['close'],'volume'=>$row['volume'],
                         'sma20'=>$i>=19?$sum20/20:null,'sma50'=>$i>=49?$sum50/50:null];
                 }
             }
