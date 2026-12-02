@@ -8,7 +8,6 @@ use App\Models\EconomicObservation;
 use App\Models\IngestionRun;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use League\Csv\Reader;
 
 class FredIngestionService
@@ -78,22 +77,23 @@ class FredIngestionService
                     app(ExtendedMarketHistory::class)->storeMacroObservation($owner,$seriesId,$body);
                     $temporalStored=true;
                 }
-                foreach ($rows as $date => $value) {
-                    EconomicObservation::query()->updateOrCreate([
-                        'source_id' => 'FRED',
-                        'series_id' => $seriesId,
-                        'observed_on' => $date,
-                    ], [
-                        'value' => $value,
-                        'units' => $metadata['units'],
-                        'frequency' => $metadata['frequency'],
-                        'quality_status' => $missing > 0 ? 'VALID_WITH_SOURCE_GAPS' : 'VALID',
-                        'retrieved_at' => $retrievedAt,
-                        'ingestion_run_id' => $run->id,
-                        'source_url' => $url,
-                        'raw_checksum' => $checksum,
-                    ]);
+                $batch=[];
+                foreach($rows as $date=>$value){
+                    // Eloquent date casts persist midnight timestamps in SQLite.
+                    // Use the exact persisted key for native, atomic upserts.
+                    $batch[]=[
+                        'source_id'=>'FRED','series_id'=>$seriesId,'observed_on'=>$date.' 00:00:00',
+                        'value'=>$value,'units'=>$metadata['units'],'frequency'=>$metadata['frequency'],
+                        'quality_status'=>$missing>0?'VALID_WITH_SOURCE_GAPS':'VALID',
+                        'retrieved_at'=>$retrievedAt,'ingestion_run_id'=>$run->id,
+                        'source_url'=>$url,'raw_checksum'=>$checksum
+                    ];
+                    if(count($batch)===50){
+                        EconomicObservation::query()->upsert($batch,['source_id','series_id','observed_on'],['value','units','frequency','quality_status','retrieved_at','ingestion_run_id','source_url','raw_checksum']);
+                        $batch=[];
+                    }
                 }
+                if($batch)EconomicObservation::query()->upsert($batch,['source_id','series_id','observed_on'],['value','units','frequency','quality_status','retrieved_at','ingestion_run_id','source_url','raw_checksum']);
             });
 
             $run->update([

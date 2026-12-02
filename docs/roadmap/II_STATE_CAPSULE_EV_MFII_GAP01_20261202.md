@@ -44,3 +44,5 @@ Temporal initial CI failure is a changed exact integrity-error contract, not acc
 9da7c4e CI 15/15 PASS, 298 tests/2642 assertions. Taiwan original archive cutoff, daily A→B→A ledger, SEC reported filing cutoff before accession selection added; new CI pending. No true vintage claim or deployment.
 
 CPIAUCSL/FEDFUNDS configured-owner raw capture unified with FRED ledger, no second request; IDX reviewed export local cutoff, 10k observation synthetic growth benchmark. True vintage evidence and registered normalized IDX cutoff remain open. New CI pending; no deployment.
+
+a1bd750 15/15 PASS; 300 tests/2658 assertions. 9b5aace benchmark 10k synthetic observations, 2 payloads, 54.968ms write/9.095ms read. Macro repeat regression identified date lookup mismatch, native batch upsert repair applied; new CI pending.

@@ -169,6 +169,8 @@ class FredPipelineTest extends TestCase
         $s=app(FredIngestionService::class);
         foreach([0,1,2] as $i){if($i)$this->travel(1)->days();$run=$s->ingest('CPIAUCSL');$this->assertSame('SUCCEEDED',$run->status);}
         $this->assertDatabaseCount('ii_market_history_evidence',2);
+        $this->assertDatabaseCount('ii_economic_observations',13);
+        $this->assertDatabaseHas('ii_economic_observations',['series_id'=>'CPIAUCSL','observed_on'=>'2026-01-01 00:00:00','value'=>315,'raw_checksum'=>hash('sha256',$a)]);
         $r=app(\App\Services\TemporalEvidence::class)->history($u->id,'MARKET','FRED','CPIAUCSL');
         $this->assertSame([hash('sha256',$a),hash('sha256',$b),hash('sha256',$a)],array_column($r['observations'],'content_sha256'));
         $this->assertFalse($r['publication_vintage_verified']);Http::assertSentCount(3);
