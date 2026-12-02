@@ -1,0 +1,140 @@
+[
+  {
+    "identity": "AAPL@XNAS",
+    "name": "Apple Inc.",
+    "headquarters_country": "US",
+    "domicile_country": "US",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/320193/000032019326000026/aapl-20260926.htm"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "2330@XTAI",
+    "name": "Taiwan Semiconductor Manufacturing Company Limited",
+    "headquarters_country": "TW",
+    "domicile_country": "TW",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "TSM@XNYS",
+    "name": "Taiwan Semiconductor Manufacturing Company Limited (ADS)",
+    "headquarters_country": "TW",
+    "domicile_country": "TW",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "SAP@XETR",
+    "name": "SAP SE",
+    "headquarters_country": "DE",
+    "domicile_country": "DE",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/1000184/000110465926020058/sap-20251231x20f.htm"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "SAP@XNYS",
+    "name": "SAP SE (ADS)",
+    "headquarters_country": "DE",
+    "domicile_country": "DE",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/1000184/000110465926020058/sap-20251231x20f.htm"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "00700@XHKG",
+    "name": "Tencent Holdings Limited",
+    "headquarters_country": "CN",
+    "domicile_country": "KY",
+    "sources": [
+      "https://www.tencent.com/who-we-are/",
+      "https://static.www.tencent.com/uploads/2026/04/09/a387c696c0004c9af71dde52b86f9ca0.pdf"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "0700@XHKG",
+    "name": "Tencent Holdings Limited",
+    "headquarters_country": "CN",
+    "domicile_country": "KY",
+    "sources": [
+      "https://www.tencent.com/who-we-are/",
+      "https://static.www.tencent.com/uploads/2026/04/09/a387c696c0004c9af71dde52b86f9ca0.pdf"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "700@XHKG",
+    "name": "Tencent Holdings Limited",
+    "headquarters_country": "CN",
+    "domicile_country": "KY",
+    "sources": [
+      "https://www.tencent.com/who-we-are/",
+      "https://static.www.tencent.com/uploads/2026/04/09/a387c696c0004c9af71dde52b86f9ca0.pdf"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "7203@XTKS",
+    "name": "Toyota Motor Corporation",
+    "headquarters_country": "JP",
+    "domicile_country": null,
+    "sources": [
+      "https://global.toyota/en/company/profile/overview/",
+      "https://global.toyota/en/ir/stock/outline/index.html"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "601318@XSHG",
+    "name": "Ping An Insurance (Group) Company of China, Ltd.",
+    "headquarters_country": "CN",
+    "domicile_country": "CN",
+    "sources": [
+      "https://group.pingan.com/about_us/governance.html",
+      "https://group.pingan.com/media/perspectives/Jessica-Tan-s-Interview-with-IMD.html"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  },
+  {
+    "identity": "BBCA@XIDX",
+    "name": "PT Bank Central Asia Tbk",
+    "headquarters_country": "ID",
+    "domicile_country": null,
+    "sources": [
+      "https://www.bca.co.id/id/tentang-bca",
+      "https://www.bca.co.id/id/tentang-bca/korporasi/Sejarah-BCA"
+    ],
+    "observed_on": "2026-12-02",
+    "source_status": "PRIMARY_SOURCE_REFERENCE",
+    "historical_identity_verified": false
+  }
+]

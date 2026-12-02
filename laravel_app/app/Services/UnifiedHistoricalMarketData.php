@@ -89,7 +89,7 @@ final class UnifiedHistoricalMarketData
             }
             unset($s);
         }
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':'NO_LOCAL_SERIES','reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['identity'=>$identity,'country_context'=>IssuerCountryContext::context(app(IssuerCountryContext::class)->profiles($owner,$to),$identity),'from'=>$from,'to'=>$to,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':'NO_LOCAL_SERIES','reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
     public function inventory(int $owner): array
     {

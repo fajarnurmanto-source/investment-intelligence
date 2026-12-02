@@ -107,9 +107,14 @@ final class GlobalMarketWorkspaceController extends Controller
         $input=$request->validate(['filter'=>['required','in:all,above_sma20,below_sma20'],'rights'=>['accepted']]+\App\Services\GlobalHistoricalScreen::RULES);
         $refiner=app(\App\Services\GlobalHistoricalScreen::class);
         // Reject contradictory criteria before making any external request.
-        $refiner->refine(['rows'=>[]],$input);
+        $refiner->refine(['rows'=>[]],$input,$owner);
         try {
-            $screen=$refiner->refine($source->screen($input['filter'],$owner),$input);
+            $ids=null;
+            if(isset($input['country'])&&$input['country']!=='ALL'){
+                $profiles=app(\App\Services\IssuerCountryContext::class)->profiles($owner);
+                $ids=array_values(array_filter(array_column(PinnedGlobalHistorySource::manifest()['series'],'id'),fn($id)=>\App\Services\IssuerCountryContext::matches(\App\Services\IssuerCountryContext::context($profiles,$id),$input['country_basis']??'headquarters',$input['country'])));
+            }
+            $screen=$refiner->refine($source->screen($input['filter'],$owner,$ids),$input,$owner);
             return $this->page('', $warehouse->summary($owner), null, null, 200, null, null, $screen);
         } catch (\Throwable) {
             return $this->page('', null, null, 'Penyaringan arsip belum dapat dilakukan.',503);
@@ -198,7 +203,16 @@ final class GlobalMarketWorkspaceController extends Controller
                 }
             } catch (\Throwable) { $tvError=true;$tvMatches=[];$tvCandidate=null; }
         }
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError','tvMatches','tvCandidate','tvError'), $status)
+        $countryResults=null;$countryError=false;
+        if(request()->query('tab')==='country'){
+            try{
+                $basis=request()->query('country_basis','headquarters');$country=request()->query('country','ALL');
+                $query=request()->query('country_q','');$page=request()->query('country_page','1');
+                if(!is_string($basis)||!is_string($country)||!is_string($query)||!is_scalar($page)||!preg_match('/^[1-9][0-9]{0,3}$/D',(string)$page))throw new \InvalidArgumentException();
+                $countryResults=app(GlobalCatalogWarehouse::class)->countrySearch($owner,$query,$basis,$country,(int)$page);
+            }catch(\Throwable){$countryError=true;}
+        }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError','tvMatches','tvCandidate','tvError','countryResults','countryError'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }

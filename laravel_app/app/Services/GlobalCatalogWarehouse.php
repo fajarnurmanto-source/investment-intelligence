@@ -110,6 +110,60 @@ final class GlobalCatalogWarehouse
         return null;
     }
 
+    /** Search a common current research universe with country metadata before paging.
+     * Source-declared funds excluded. Additional reference candidates are not
+     * counted as active listings or price-admitted instruments. */
+    public function countrySearch(int $owner,string $query,string $basis,string $country,int $page=1):array
+    {
+        $this->owner($owner);
+        $query=trim($query);
+        if(strlen($query)>128||!preg_match('//u',$query)||!IssuerCountryContext::validFilter($basis,$country)||$page<1||$page>1000)throw new \InvalidArgumentException('II_COUNTRY_QUERY');
+        $profiles=app(IssuerCountryContext::class)->profiles($owner);
+        $rows=[];$excludedFunds=[];
+        $snapshot=DB::table('ii_global_catalog_snapshots')->where('user_id',$owner)->where('source_commit',GlobalSecurityMaster::COMMIT)->first();
+        if($snapshot){
+            if(!hash_equals($snapshot->payload_sha256,hash('sha256',$snapshot->payload)))throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+            $data=json_decode($snapshot->payload,true,32,JSON_THROW_ON_ERROR);
+            if(count($data['rows'])!==(int)$snapshot->row_count)throw new \RuntimeException('II_GLOBAL_CATALOG_SNAPSHOT_CONFLICT');
+            foreach($data['rows'] as $r){
+                if(($r['source_type']??null)!=='stock'){$excludedFunds[$r['identity']]=true;continue;}
+                $rows[$r['identity']]=['identity'=>$r['identity'],'name'=>$r['name'],'catalog_source'=>'GLOBAL_CATALOG','instrument_type'=>'SOURCE_DECLARED_STOCK','catalog_profile'=>true];
+            }
+        }
+        foreach(app(GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'] as $r){
+            // Four-digit series are research candidates; source does not certify common equity.
+            if(preg_match('/^[0-9]{4}@XTAI$/D',$r['identity']))$rows[$r['identity']]??=['identity'=>$r['identity'],'name'=>$r['name'],'catalog_source'=>'TWSE_DAILY','instrument_type'=>'STOCK_CANDIDATE','catalog_profile'=>false];
+        }
+        foreach(array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS))) as $ticker){
+            if(!preg_match('/^[A-Z0-9]{4}$/D',$ticker))continue;
+            $id=$ticker.'@XIDX';
+            $rows[$id]??=['identity'=>$id,'name'=>$profiles[$id]['name']??$ticker,'catalog_source'=>'IDX_HISTORICAL_CATALOG','instrument_type'=>'STOCK_CANDIDATE','catalog_profile'=>false];
+        }
+        foreach($profiles as $id=>$p){
+            // Resolve only the curated Tencent numeric alias against the actual
+            // stored listing. Never merge arbitrary numeric tickers across MICs.
+            if(in_array($id,['00700@XHKG','0700@XHKG','700@XHKG'],true)){
+                $existing=array_values(array_filter(['00700@XHKG','0700@XHKG','700@XHKG'],fn($x)=>isset($rows[$x])&&$rows[$x]['catalog_profile']));
+                if($existing&&$id!==$existing[0]&&!isset($rows[$id]))continue;
+                if(!$existing&&$id!=='00700@XHKG'&&!isset($rows[$id]))continue;
+            }
+            if(isset($excludedFunds[$id]))continue;
+            $rows[$id]??=['identity'=>$id,'name'=>$p['name'],'catalog_source'=>'ISSUER_COUNTRY_REFERENCE','instrument_type'=>'STOCK_CANDIDATE','catalog_profile'=>false];
+        }
+        ksort($rows);$counts=[];$matches=[];$unknown=0;$total=0;
+        foreach($rows as $id=>$row){
+            $c=IssuerCountryContext::context($profiles,$id);
+            $value=$c[$basis.'_country']??'UNKNOWN';$counts[$value]=($counts[$value]??0)+1;
+            $unknown+=(int)($value==='UNKNOWN');
+            if(!IssuerCountryContext::matches($c,$basis,$country))continue;
+            if($query!==''&&mb_stripos($id,$query)===false&&mb_stripos($row['name'],$query)===false&&mb_stripos($profiles[$id]['name']??'',$query)===false)continue;
+            $total++;
+            if($total>($page-1)*100&&count($matches)<100)$matches[]=$row+['country_context'=>$c];
+        }
+        ksort($counts);
+        return ['rows'=>$matches,'total'=>$total,'universe'=>count($rows),'unknown'=>$unknown,'counts'=>$counts,'page'=>$page,'pages'=>max(1,(int)ceil($total/100)),'basis'=>$basis,'country'=>$country,'query'=>$query,'requests'=>0,'predictive_admitted'=>false];
+    }
+
     private function matchingRows(array $rows,string $query): array
     {
         $query=trim($query);

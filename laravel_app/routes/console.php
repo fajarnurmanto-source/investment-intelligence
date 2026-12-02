@@ -258,3 +258,20 @@ Artisan::command('ii:global-bulk-history {action : seed|enable|disable|tick|read
  }catch(\Throwable){$this->error('II_GLOBAL_BULK_HISTORY_FAILED');return 1;}
 })->purpose('Manage pinned historical constituent and index archive; zero-cost local research');
 Schedule::command('ii:global-bulk-history scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_bulk_market_settings'));
+
+Artisan::command('ii:issuer-country {action : import|search} {--user=} {--file=} {--basis=headquarters} {--country=ALL} {--query=} {--page=1} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_COUNTRY_OWNER');
+  if($this->argument('action')==='import'){
+   $file=(string)$this->option('file');
+   if(!$this->option('personal-research')||!is_file($file)||filesize($file)>5000000)throw new \InvalidArgumentException('II_COUNTRY_INPUT');
+   $raw=file_get_contents($file,false,null,0,5000001);
+   if(!is_string($raw))throw new \InvalidArgumentException('II_COUNTRY_INPUT');
+   $r=app(\App\Services\IssuerCountryContext::class)->import($owner,$raw);
+  }elseif($this->argument('action')==='search'){
+   $r=app(\App\Services\GlobalCatalogWarehouse::class)->countrySearch($owner,(string)$this->option('query'),(string)$this->option('basis'),(string)$this->option('country'),(int)$this->option('page'));
+  }else throw new \InvalidArgumentException('II_COUNTRY_ACTION');
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_ISSUER_COUNTRY_FAILED');return 1;}
+})->purpose('Country-based equity research and owner-attested profile intake');
