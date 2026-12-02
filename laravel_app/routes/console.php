@@ -386,3 +386,21 @@ Artisan::command('ii:release-vintage {action : acquire|read} {--user=} {--releas
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_RELEASE_VINTAGE_FAILED');return 1;}
 })->purpose('Acquire and read dated BLS CPI release evidence; no original-byte vintage certification');
+
+Artisan::command('ii:pit-features {action : definitions|build|read|label|read-label|inventory} {--user=} {--identity=} {--source=} {--from=} {--to=} {--as-of=} {--release=} {--id=} {--outcome=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FEATURE_OWNER');
+  $s=app(\App\Services\PointInTimeFeatureStore::class);
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'build'=>$s->build($owner,(string)$this->option('identity'),(string)$this->option('source'),(string)$this->option('from'),(string)$this->option('to'),(string)$this->option('as-of'),$this->option('release')),
+   'read'=>$s->read($owner,(int)$this->option('id')),
+   'label'=>$s->label($owner,(int)$this->option('id'),(string)$this->option('outcome'),(string)$this->option('as-of')),
+   'read-label'=>$s->readLabel($owner,(int)$this->option('id')),
+   'inventory'=>$s->inventory($owner),
+   default=>throw new \InvalidArgumentException('II_FEATURE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FEATURE_FAILED');return 1;}
+})->purpose('Build immutable cutoff-scoped research features and separate matured outcome labels; no training export');

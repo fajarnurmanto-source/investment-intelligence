@@ -50,3 +50,5 @@ a1bd750 15/15 PASS; 300 tests/2658 assertions. 9b5aace benchmark 10k synthetic o
 2b9a268 15/15 PASS (302 tests/2674 assertions). IDX normalized cutoff via lineage registration, same-time conflict HOLD. Official FRED/ALFRED terms restrict model/system development/training; no new ALFRED acquisition, FRED data research display-only, source alternatives direct BLS original archive. BLS dated CPI release parser/ledger/CLI, source-reported release cutoff separate, no vintage certification or predictive admission; synthetic tests pending CI. Actual live bytes and broad coverage outstanding. No new dependency/migration/deploy.
 
 BLS adapter receipt contract aligned; one bounded direct publisher CI request with explicit PASS or NOT_VERIFIED, no retries. Latest CI pending.
+
+GAP-05 active: PointInTimeFeatureStore V1, immutable owner snapshot/label tables, explicit source/cutoff, market/fundamental/direct BLS research-only, FRED excluded, missing NULL, separate matured raw close change label, no model admission. BLS live denied, not verified. CI pending, production unchanged, no GAP closed.
