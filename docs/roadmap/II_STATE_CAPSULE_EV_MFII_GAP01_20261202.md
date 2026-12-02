@@ -52,3 +52,5 @@ a1bd750 15/15 PASS; 300 tests/2658 assertions. 9b5aace benchmark 10k synthetic o
 BLS adapter receipt contract aligned; one bounded direct publisher CI request with explicit PASS or NOT_VERIFIED, no retries. Latest CI pending.
 
 GAP-05 active: PointInTimeFeatureStore V1, immutable owner snapshot/label tables, explicit source/cutoff, market/fundamental/direct BLS research-only, FRED excluded, missing NULL, separate matured raw close change label, no model admission. BLS live denied, not verified. CI pending, production unchanged, no GAP closed.
+
+GAP-05 added actual pinned AAPL numerical parity and feature build benchmark in existing acceptance, synthetic multi-pillar and label HOLD cases. CI pending.

@@ -245,6 +245,24 @@ final class GlobalMarketWorkspaceTest extends TestCase
         $reused=$this->benchmark('archive_reuse_13419',fn()=>$cycle->run($owner->id),$queries,$sqlMs);
         self::assertSame(0,$reused['requests']);self::assertSame(5,$reused['skipped']);self::assertSame('COMPLETE',$reused['status']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
+        // Actual pinned source bytes, not fabricated observations.
+        $real=app(\App\Services\GlobalStoredHistoryReader::class)->read($owner->id,'AAPL@XNAS',true);
+        $last=array_slice($real['rows'],-21);$day=substr($real['locally_observed_at'],0,10);
+        $features=app(\App\Services\PointInTimeFeatureStore::class);
+        $unavailable=$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$day);
+        self::assertNull($unavailable['market']['anchor']);
+        $this->travel(1)->days();
+        $cutoff=now('UTC')->toDateString();
+        $f=$this->benchmark('pit_features_actual_aapl',fn()=>$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff),$queries,$sqlMs);
+        self::assertSame(21,$f['market']['evidence']['observations']);
+        self::assertEqualsWithDelta(100*($last[20]['close']/$last[0]['close']-1),$f['market']['values']['close_change_20_observations_pct'],1e-7);
+        self::assertEqualsWithDelta(100*($last[20]['close']/$last[15]['close']-1),$f['market']['values']['close_change_5_observations_pct'],1e-7);
+        self::assertEqualsWithDelta(array_sum(array_column(array_slice($last,1),'volume'))/20,$f['market']['values']['mean_volume_20_observations'],1e-7);
+        self::assertSame([$real['source_sha256']],$f['market']['evidence']['source_hashes']);
+        self::assertFalse($f['model_training_admitted']);
+        self::assertSame($f['id'],$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff)['id']);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+        $this->travelBack();
         DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);
         $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertStatus(503);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
