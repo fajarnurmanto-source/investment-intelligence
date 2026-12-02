@@ -44,7 +44,22 @@ final class GlobalArchiveCycle
                 $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$item['id']];
                 $previous=DB::table('ii_global_archive_receipts')->where($key)->first();
                 // Immutable archive: never redownload a verified blob automatically.
-                if ($previous && $previous->status==='STORED' && $previous->source_blob===$item['blob'] && DB::table('ii_global_history_prices')->where($key)->count()===$item['count']) { $skipped++; continue; }
+                // A count/receipt is not a verified archive. Preserve suspect originals
+                // for review rather than silently deleting or redownloading them.
+                if ($previous && $previous->status==='REVIEW_REQUIRED') { $failed++; continue; }
+                if (($previous && $previous->status==='STORED') ||
+                    DB::table('ii_global_history_archives')->where($key)->exists() ||
+                    DB::table('ii_global_history_prices')->where($key)->exists()) {
+                    try {
+                        if (app(GlobalStoredHistoryReader::class)->read($owner,$item['id'])===null)
+                            throw new \RuntimeException('II_GLOBAL_LOCAL_HISTORY_CONFLICT');
+                        $skipped++; continue;
+                    } catch (\Throwable $e) {
+                        DB::table('ii_global_archive_receipts')->updateOrInsert($key,[
+                            'status'=>'REVIEW_REQUIRED','next_attempt_at'=>null,'updated_at'=>now('UTC')]);
+                        $failed++; continue;
+                    }
+                }
                 if ($previous && $previous->next_attempt_at && now('UTC')->lt(\Illuminate\Support\Carbon::parse($previous->next_attempt_at,'UTC'))) { $skipped++; continue; }
                 $this->owner($owner);
                 $attempts=($previous->attempts??0)+1;

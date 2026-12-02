@@ -47,7 +47,8 @@ final class TwseBulkBackfill
     $requests+=$f['requests'];
     $status=in_array($f['status'],['STORED','ALREADY_STORED'],true)?'ALTERNATIVE_STORED':'RETRY';
     $reason=$f['status'];
-   }elseif($status==='WAIT')$status='WAIT';
+   }elseif($status==='REVIEW_REQUIRED')$status='NEEDS_REVIEW';
+   elseif($status==='WAIT')$status='WAIT';
    else $status='RETRY';
    if($status==='RETRY'&&$j->attempts>=7)$status='NEEDS_REVIEW';
    $t->update(['status'=>$status,'last_reason'=>$reason,'next_attempt_at'=>in_array($status,['OFFICIAL_STORED','ALTERNATIVE_STORED','NEEDS_REVIEW'],true)?null:now('UTC')->addMinutes($status==='WAIT'?2:1440),'updated_at'=>now('UTC')]);
