@@ -22,17 +22,54 @@ $report=[ordered]@{
  database=[ordered]@{}; dependencies=[ordered]@{}; resources=[ordered]@{}
  backup=[ordered]@{}; logs=@(); limitations=@()
 }
+# Use explicit native process streams on both Windows PowerShell 5.1 and 7.
+# Fixed arguments only; working directory is passed as a separate property.
+function Invoke-IIGitAudit([string]$Arguments){
+ $info=[Diagnostics.ProcessStartInfo]::new()
+ $info.FileName=$g.Source
+ $info.WorkingDirectory=$root
+ $info.Arguments=$Arguments
+ $info.UseShellExecute=$false
+ $info.CreateNoWindow=$true
+ $info.RedirectStandardOutput=$true
+ $info.RedirectStandardError=$true
+ $process=[Diagnostics.Process]::new()
+ $process.StartInfo=$info
+ try{
+  if(-not $process.Start()){throw 'GIT_START'}
+  $stdout=$process.StandardOutput.ReadToEndAsync()
+  $stderr=$process.StandardError.ReadToEndAsync()
+  if(-not $process.WaitForExit(15000)){
+   $process.Kill()
+   throw 'GIT_TIMEOUT'
+  }
+  $process.WaitForExit()
+  $out=$stdout.GetAwaiter().GetResult()
+  [void]$stderr.GetAwaiter().GetResult()
+  return [pscustomobject]@{exit_code=$process.ExitCode;output=[string]$out}
+ }finally{$process.Dispose()}
+}
 try{
  $g=Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1
- $commit=(& $g.Source --no-optional-locks -C $root rev-parse HEAD 2>$null | Select-Object -First 1)
- if($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$'){throw 'GIT_HEAD'}
+ $report.git.stage='HEAD'
+ $headResult=Invoke-IIGitAudit '--no-optional-locks rev-parse HEAD'
+ $report.git.head_exit=$headResult.exit_code
+ $commit=$headResult.output.Trim()
+ if($headResult.exit_code -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$'){throw 'GIT_HEAD'}
  $report.git.head=$commit
- $report.git.branch=(& $g.Source --no-optional-locks -C $root branch --show-current 2>$null | Select-Object -First 1)
- $changes=@(& $g.Source --no-optional-locks -C $root status --porcelain=v1 --untracked-files=normal 2>$null)
- $report.git.status_exit=$LASTEXITCODE
+ $report.git.stage='BRANCH'
+ $branchResult=Invoke-IIGitAudit '--no-optional-locks branch --show-current'
+ if($branchResult.exit_code -ne 0){throw 'GIT_BRANCH'}
+ $report.git.branch=$branchResult.output.Trim()
+ $report.git.stage='STATUS'
+ $statusResult=Invoke-IIGitAudit '--no-optional-locks status --porcelain=v1 --untracked-files=normal'
+ $report.git.status_exit=$statusResult.exit_code
+ if($statusResult.exit_code -ne 0){throw 'GIT_STATUS'}
+ $changes=@($statusResult.output -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
  $report.git.changed_entries=$changes.Count
  $report.git.tracked_changed=@($changes | Where-Object {$_ -notmatch '^\?\? '}).Count
  $report.git.untracked_entries=@($changes | Where-Object {$_ -match '^\?\? '}).Count
+ $report.git.stage='COMPLETE'
 }catch{$report.git.error='GIT_UNVERIFIED'}
 foreach($relative in @('laravel_app\composer.lock','laravel_app\composer.json','laravel_app\package.json','laravel_app\package-lock.json','start-ii.ps1','open-ii.ps1','open-ii.cmd','deploy\Caddyfile')){
  $f=Join-Path $root $relative

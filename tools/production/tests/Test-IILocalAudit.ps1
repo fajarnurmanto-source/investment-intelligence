@@ -45,9 +45,16 @@ $db->close();
  $r=$raw|ConvertFrom-Json
  if($r.schema -ne 'II_LOCAL_AUDIT_V1' -or $r.mode -ne 'READ_ONLY'){throw 'II_AUDIT_RECEIPT_INVALID'}
  if($r.runtime.app_key -ne 'PRESENT_32_BYTES' -or $raw.Contains($key) -or $raw.Contains('SECRET_MARKER_DO_NOT_PRINT')){throw 'II_AUDIT_SECRET_EXPOSURE'}
- if($r.git.head -notmatch '^[a-f0-9]{40}$' -or $r.git.changed_entries -ne 0){throw 'II_AUDIT_GIT_EVIDENCE'}
+ $expectedHead=(& git -C $root rev-parse HEAD | Select-Object -First 1).Trim()
+ if($LASTEXITCODE -ne 0 -or $r.git.head -ne $expectedHead -or $r.git.stage -ne 'COMPLETE' -or $r.git.status_exit -ne 0 -or $r.git.changed_entries -ne 0){
+  throw ('II_AUDIT_GIT_EVIDENCE stage='+$r.git.stage+' head_exit='+$r.git.head_exit+' status_exit='+$r.git.status_exit+' entries='+$r.git.changed_entries)
+ }
  if($r.database.probe.quick_check -ne 'OK' -or $r.database.probe.tables.ii_audit_fixture.rows -ne 1 -or $r.database.probe.tables.ii_audit_fixture.first_date -ne '2025-01-02'){throw 'II_AUDIT_DB_EVIDENCE'}
  if($r.dependencies.status -ne 'PRODUCTION_VERSION_MATCH' -or $r.runtime.health -ne 'NOT_PROBED'){throw 'II_AUDIT_BOUNDARY_EVIDENCE'}
  if((Get-FileHash -LiteralPath $db -Algorithm SHA256).Hash -ne $beforeDb -or (Get-FileHash -LiteralPath $envPath -Algorithm SHA256).Hash -ne $beforeEnv){throw 'II_AUDIT_MUTATED_PROTECTED_FILE'}
+ [IO.File]::WriteAllText((Join-Path $root 'laravel_app\artisan'),'changed fixture')
+ [IO.File]::WriteAllText((Join-Path $root 'untracked.txt'),'fixture')
+ $dirty=(& $script -RepositoryRoot $root | Out-String).Trim()|ConvertFrom-Json
+ if($dirty.git.head -ne $expectedHead -or $dirty.git.changed_entries -ne 2 -or $dirty.git.tracked_changed -ne 1 -or $dirty.git.untracked_entries -ne 1){throw 'II_AUDIT_GIT_DIRTY_EVIDENCE'}
  Write-Host 'II_LOCAL_AUDIT_SYNTHETIC_READ_ONLY=PASS'
 }finally{if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}

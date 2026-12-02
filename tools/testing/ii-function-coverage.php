@@ -16,7 +16,7 @@ foreach ($xml->xpath('//file') ?: [] as $file) {
         }
     }
 }
-$total = ['named_functions'=>0,'reported_executed'=>0,'reported_not_executed'=>0,'unmapped'=>0];
+$total = ['named_functions'=>0,'reported_executed'=>0,'reported_not_executed'=>0,'declaration_only'=>0,'unmapped'=>0];
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
 $files = [];
 foreach ($it as $file) if ($file->isFile() && $file->getExtension() === 'php') $files[]=$file->getRealPath();
@@ -35,7 +35,17 @@ foreach ($files as $path) {
         $counts['named_functions']++;
         // Clover reports method entries; absence is explicitly unknown, not zero coverage.
         $hits = array_values(array_filter($coverage[$path][$token->line] ?? [], static fn($v)=>$v['name']===$name || str_ends_with($v['name'],'::'.$name)));
-        $state=count($hits)!==1?'unmapped':($hits[0]['count']>0?'reported_executed':'reported_not_executed');
+        // Declarations terminate at a semicolon after their parameter/return type,
+        // whereas executable functions open a body. Do not count interface or
+        // abstract declarations as missing executable test paths.
+        $depth=0;$body=null;
+        for($k=$j+1;isset($tokens[$k]);$k++){
+            $v=$tokens[$k]->text;
+            if($v==='(')$depth++;
+            elseif($v===')')$depth--;
+            elseif($depth===0&&in_array($v,[';','{'],true)){$body=$v;break;}
+        }
+        $state=$body===';'?'declaration_only':(count($hits)!==1?'unmapped':($hits[0]['count']>0?'reported_executed':'reported_not_executed'));
         $counts[$state]++;
         if ($state!=='reported_executed') $issues[]=['function'=>$name,'line'=>$token->line,'state'=>$state];
     }
