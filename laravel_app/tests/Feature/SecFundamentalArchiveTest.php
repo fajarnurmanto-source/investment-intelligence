@@ -15,11 +15,11 @@ final class SecFundamentalArchiveTest extends TestCase {
   try {
    $fixture=str_repeat("-----BEGIN CERTIFICATE-----\n".str_repeat('A',1600)."\n-----END CERTIFICATE-----\n",80);
    file_put_contents($path,$fixture);file_put_contents(dirname($path).DIRECTORY_SEPARATOR.'cacert.metadata.json',json_encode(['sha256'=>hash('sha256',$fixture)]));
-   $options=\App\Services\SecOfficialCompanyFactsService::tlsOptions($root,'cli');
+   $options=\App\Services\SecOfficialCompanyFactsService::tlsOptions($root,'cli',true);
    self::assertSame(realpath($path),$options['verify']);self::assertFalse($options['allow_redirects']);
    file_put_contents($path,'invalid');
    $this->expectException(\InvalidArgumentException::class);
-   \App\Services\SecOfficialCompanyFactsService::tlsOptions($root,'cli');
+   \App\Services\SecOfficialCompanyFactsService::tlsOptions($root,'cli',true);
   } finally {unlink($path);unlink(dirname($path).DIRECTORY_SEPARATOR.'cacert.metadata.json');rmdir(dirname($path));rmdir($root);}
  }
  public function test_official_archive_reuse_and_integrity():void {

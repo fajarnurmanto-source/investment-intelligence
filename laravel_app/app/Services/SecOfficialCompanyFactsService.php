@@ -40,7 +40,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         // Pin trust explicitly for the Windows FrankenPHP web SAPI; do not
         // depend on cURL's different CLI/web CA autodiscovery behavior.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',$url));
-        $tlsOptions = self::tlsOptions();
+        $tlsOptions = self::tlsOptions(null, null, true);
         try {
             $response = Http::withHeaders([
                 // SEC's published fair-access pattern identifies the
@@ -117,13 +117,13 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
      * bundle is the only missing web-SAPI dependency, not a new HTTP engine.
      * Explicit VERIFY path still verifies hostnames and certificate chains.
      */
-    public static function tlsOptions(?string $runtimeRoot = null, ?string $sapi = null): array
+    public static function tlsOptions(?string $runtimeRoot = null, ?string $sapi = null, bool $useRuntimeForCli = false): array
     {
         $sapi ??= PHP_SAPI;
         $runtimeRoot ??= (string) (getenv('II_RUNTIME_ROOT') ?: '');
         $options = ['allow_redirects' => false, 'verify' => true];
 
-        if ($sapi !== 'frankenphp' && trim($runtimeRoot) === '') {
+        if ($sapi !== 'frankenphp' && (!$useRuntimeForCli || trim($runtimeRoot) === '')) {
             return $options;
         }
         if (trim($runtimeRoot) === '') {
