@@ -64,7 +64,7 @@ final class PointInTimeFeatureStore
             'anchor'=>array_intersect_key($last,array_flip(['date','close','source_sha256','locally_observed_at'])),
             'evidence'=>['source'=>$s['source'],'currency'=>$s['currency'],'price_basis'=>$s['price_basis'],'observations'=>$n,
                 'first_date'=>$rows[0]['date'],'last_date'=>$last['date'],'locally_observed_at'=>$s['locally_observed_at'],
-                'rows_sha256'=>$this->digest($rows),'source_hashes'=>array_values(array_unique(array_column($rows,'source_sha256')))]];
+                'rows_sha256'=>$this->digest($rows),'observation_dates_sha256'=>$this->digest(array_column($rows,'date')),'source_hashes'=>array_values(array_unique(array_column($rows,'source_sha256')))]];
     }
     private function fundamental(int $owner,array $security,string $cutoff):array{
         $values=['revenue_usd'=>null,'net_margin_pct'=>null,'roa_end_pct'=>null,'revenue_growth_pct'=>null];

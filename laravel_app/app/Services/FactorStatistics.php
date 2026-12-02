@@ -12,7 +12,7 @@ final class FactorStatistics
         for($i=0;$i<$n;){
             $j=$i+1;
             while($j<$n&&(float)$values[$keys[$j]]===(float)$values[$keys[$i]])$j++;
-            $rank=($i+1+$j)/2;
+            $rank=($i+1+$j)/2.0;
             for($k=$i;$k<$j;$k++)$out[$keys[$k]]=$rank;
             $i=$j;
         }

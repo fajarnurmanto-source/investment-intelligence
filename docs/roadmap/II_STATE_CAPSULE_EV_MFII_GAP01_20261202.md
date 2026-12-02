@@ -56,3 +56,5 @@ GAP-05 active: PointInTimeFeatureStore V1, immutable owner snapshot/label tables
 GAP-05 added actual pinned AAPL numerical parity and feature build benchmark in existing acceptance, synthetic multi-pillar and label HOLD cases. CI pending.
 
 2878fb3 CI 15/15 PASS, GAP05 actual data benchmark 57.295ms. GAP06 active: V2 PIT feature contract (V1 compatible), growth/close-volume proxy/country evidence; owner snapshot factor diagnostics, comparable groups, tie midrank, Spearman redundancy, no value/sector fabrication; IC math synthetic, real admission HOLD. No new dependency/migration/deploy; CI pending.
+
+GAP06 midrank type regression fixed; exact date-sequence hash required for normalization, no issuer independence claim, actual AAPL arithmetic and insufficient-group acceptance added. CI pending.

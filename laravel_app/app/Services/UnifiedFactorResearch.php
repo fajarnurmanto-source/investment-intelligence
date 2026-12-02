@@ -39,10 +39,10 @@ final class UnifiedFactorResearch
     }
     private function group(array $p,string $basis):?string{
         $m=$p['market']['evidence']??null;
-        if(!$m||($p['market']['anchor']['date']??null)!==$p['to'])return null;
+        if(!$m||($p['market']['anchor']['date']??null)!==$p['to']||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['observation_dates_sha256']??'')))return null;
         // Same source, currency, price basis, exchange and exact date window.
         // Never normalize reported lots/shares across different exchanges.
-        $parts=[$p['selected_source'],$m['currency'],$m['price_basis'],substr(strrchr($p['identity'],'@'),1),$p['from'],$p['to'],$m['observations'],$m['first_date']];
+        $parts=[$p['selected_source'],$m['currency'],$m['price_basis'],substr(strrchr($p['identity'],'@'),1),$p['from'],$p['to'],$m['observations'],$m['first_date'],$m['observation_dates_sha256']];
         if($basis!=='exchange'){
             $c=$p['country_context']??[];
             $code=$c[$basis.'_country']??null;
@@ -84,7 +84,7 @@ final class UnifiedFactorResearch
                 }
                 $diagnostics[$g]=['members'=>count($members),'factors'=>$factors,'correlations'=>$pairs];
             }
-            $result=['contract'=>self::CONTRACT,'decision_cutoff'=>reset($snapshots)['decision_cutoff'],'basis'=>$basis,'rows'=>array_values($rows),'groups'=>$diagnostics,'unclassified'=>count(array_filter($rows,fn($r)=>$r['group']===null)),'sector_status'=>'HOLD_NO_PIT_SECTOR_EVIDENCE','factor_selection'=>'NOT_PERFORMED','status'=>'RESEARCH_ONLY','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
+            $result=['contract'=>self::CONTRACT,'decision_cutoff'=>reset($snapshots)['decision_cutoff'],'basis'=>$basis,'rows'=>array_values($rows),'groups'=>$diagnostics,'unclassified'=>count(array_filter($rows,fn($r)=>$r['group']===null)),'issuer_independence_verified'=>false,'sector_status'=>'HOLD_NO_PIT_SECTOR_EVIDENCE','factor_selection'=>'NOT_PERFORMED','status'=>'RESEARCH_ONLY','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
             return $result+['study_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)),'requests'=>0];
         });
     }

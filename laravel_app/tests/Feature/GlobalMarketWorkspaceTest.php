@@ -260,6 +260,13 @@ final class GlobalMarketWorkspaceTest extends TestCase
         self::assertEqualsWithDelta(array_sum(array_column(array_slice($last,1),'volume'))/20,$f['market']['values']['mean_volume_20_observations'],1e-7);
         self::assertSame([$real['source_sha256']],$f['market']['evidence']['source_hashes']);
         self::assertFalse($f['model_training_admitted']);
+        self::assertEqualsWithDelta(array_sum(array_map(fn($r)=>$r['close']*$r['volume'],array_slice($last,1)))/20,$f['market']['values']['mean_close_times_volume_20'],1e-5);
+        $factor=$this->benchmark('factor_actual_aapl',fn()=>app(\App\Services\UnifiedFactorResearch::class)->study($owner->id,[$f['id']]),$queries,$sqlMs);
+        self::assertSame($f['market']['values']['close_change_20_observations_pct'],$factor['rows'][0]['raw']['momentum_20']);
+        self::assertSame($f['market']['values']['mean_close_times_volume_20'],$factor['rows'][0]['raw']['liquidity_proxy']);
+        self::assertNull($factor['rows'][0]['percentiles']['momentum_20']);
+        self::assertSame('INSUFFICIENT_GROUP',reset($factor['groups'])['factors']['momentum_20']['status']);
+        self::assertFalse($factor['predictive_admitted']);
         self::assertSame($f['id'],$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff)['id']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
         $this->travelBack();
