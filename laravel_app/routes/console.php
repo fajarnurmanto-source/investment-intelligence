@@ -234,3 +234,27 @@ Artisan::command('ii:historical-data {action : inventory|read|reference|calendar
   $this->line(json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_HISTORICAL_DATA_FAILED');return 1;}
 })->purpose('Read unified local histories and acquire pinned market reference archives');
+
+Artisan::command('ii:global-bulk-history {action : seed|enable|disable|tick|read|status|scheduled} {--user=} {--group=all} {--candidate=} {--rights-reference=}',function(){
+ try{
+  $s=app(\App\Services\BulkMarketArchive::class);$action=$this->argument('action');
+  if($action==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_bulk_market_settings')->where('enabled',true)->pluck('user_id') as $owner)
+    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->tick((int)$owner),JSON_THROW_ON_ERROR));
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_BULK_OWNER');
+  if(in_array($action,['enable','disable'],true)){
+   $s->configure($owner,$action==='enable',(string)$this->option('rights-reference'));$r=['status'=>'CONFIGURED'];
+  }else $r=match($action){
+   'seed'=>$s->seed($owner,(string)$this->option('group')),
+   'tick'=>$s->tick($owner),
+   'read'=>$s->read($owner,(string)$this->option('candidate')),
+   'status'=>$s->status($owner),
+   default=>throw new \InvalidArgumentException('II_BULK_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_GLOBAL_BULK_HISTORY_FAILED');return 1;}
+})->purpose('Manage pinned historical constituent and index archive; zero-cost local research');
+Schedule::command('ii:global-bulk-history scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_bulk_market_settings'));

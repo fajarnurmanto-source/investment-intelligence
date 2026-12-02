@@ -101,6 +101,6 @@ final class UnifiedHistoricalMarketData
             $counts[$table]=DB::table($table)->where('user_id',$owner)->count();
         }
         $counts['ii_idx_evidence_rows']=DB::table('ii_idx_evidence_rows')->whereIn('batch_id',DB::table('ii_idx_evidence_batches')->where('user_id',$owner)->select('id'))->count();
-        return ['catalog'=>$catalog,'store_row_counts'=>$counts,'pinned_verified_inventory'=>app(GlobalStoredHistoryReader::class)->inventory($owner),'references'=>app(HistoricalReferenceArchive::class)->inventory($owner),'requests'=>0,'predictive_admitted'=>false];
+        return ['catalog'=>$catalog,'store_row_counts'=>$counts,'pinned_verified_inventory'=>app(GlobalStoredHistoryReader::class)->inventory($owner),'references'=>app(HistoricalReferenceArchive::class)->inventory($owner),'bulk'=>app(BulkMarketArchive::class)->status($owner),'requests'=>0,'predictive_admitted'=>false];
     }
 }

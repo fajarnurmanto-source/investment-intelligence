@@ -45,6 +45,7 @@ class ZeroCostAcquisitionPolicy
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/afterTrading/STOCK_DAY' && preg_match('/^date=[0-9]{6}01&stockNo=[0-9]{4}&response=json$/D',$query)) return;
         foreach (EconomicEventWarehouse::SOURCES as $source) if ((string)$uri===$source[0]) return;
         foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
+        if (BulkMarketArchive::allowedUrl((string)$uri)) return;
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 
