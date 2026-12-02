@@ -2,6 +2,8 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\BulkMarketArchive;
+use App\Services\MarketHistoryCompression;
 use App\Services\ExtendedHistoryQueue;
 use App\Services\ExtendedMarketHistory;
 use App\Services\HistoricalMarketReferenceEvidence;
@@ -82,5 +84,57 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         $s->import($u->id,json_encode($actions,JSON_THROW_ON_ERROR));
         self::assertSame('CONFLICT',$s->covering($u->id,'actions','AAPL@XNAS','2025-01-02','2025-01-03')['status']);
         self::assertSame('HOLD_MISSING_OR_CONFLICTING_COVERAGE',$s->returns($u->id,'AAPL@XNAS',$prices)['status']);
+    }
+    public function test_bulk_seed_and_corrupt_archive_quarantine_do_not_block_next_candidate():void
+    {
+        $u=$this->owner();$s=app(BulkMarketArchive::class);
+        $spec=BulkMarketArchive::spec('sp500/AAPL');
+        $next=BulkMarketArchive::spec('hsi/HK0700');
+        Http::preventStrayRequests();Http::fake([$next['url']=>Http::response('',402)]);
+        self::assertSame('DISABLED',$s->tick($u->id)['status']);
+        $s->seed($u->id,'sp500');
+        self::assertSame(0,$s->seed($u->id,'sp500')['inserted']);
+        self::assertSame(count(BulkMarketArchive::group('sp500')),$s->candidates($u->id,'sp500')['total']);
+        // Keep only two explicitly selected jobs in the disposable test database.
+        DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->delete();
+        foreach([$spec,$next] as $item)DB::table('ii_bulk_market_jobs')->insert([
+            'user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'candidate'=>$item['candidate'],'status'=>'QUEUED','attempts'=>0
+        ]);
+        DB::table('ii_bulk_market_archives')->insert([
+            'user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'blob'=>$spec['blob'],
+            'sha256'=>str_repeat('0',64),'raw_base64'=>MarketHistoryCompression::encode('corrupt fixture'),
+            'encoding'=>'gzip_base64','rights_reference'=>'Fixture individual research authorization','acquired_at'=>now('UTC')
+        ]);
+        $s->configure($u->id,true,'Fixture individual research authorization');
+        self::assertSame('REVIEW_REQUIRED',$s->tick($u->id)['status']);
+        Http::assertNothingSent();
+        self::assertSame(1,$s->status($u->id)['unique_archives']);
+        self::assertSame('BLOCKED_COST',$s->tick($u->id)['status']);
+        self::assertSame(1,(int)$s->status($u->id)['jobs']['BLOCKED_COST']);
+        $this->travel(3)->days();
+        self::assertSame(0,$s->tick($u->id)['requests']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_actual_pinned_bulk_archive_is_reused_without_network():void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if(!$root)$this->markTestSkipped('Dedicated pinned-source acceptance only.');
+        $u=$this->owner();$s=app(BulkMarketArchive::class);
+        $spec=BulkMarketArchive::spec('sp500/AAPL');
+        $raw=file_get_contents($root.'/history-0.csv');
+        self::assertSame($spec['bytes'],strlen($raw));
+        self::assertSame($spec['blob'],\App\Services\IdxHistoricalSnapshotSource::gitBlobHash($raw));
+        Http::preventStrayRequests();Http::fake([$spec['url']=>Http::response($raw,200)]);
+        $s->configure($u->id,true,'CI pinned fixture scope, no production permission grant');
+        DB::table('ii_bulk_market_jobs')->insert(['user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'candidate'=>$spec['candidate'],'status'=>'QUEUED','attempts'=>0]);
+        self::assertSame('STORED',$s->tick($u->id)['status']);
+        $r=$s->read($u->id,$spec['candidate']);
+        self::assertSame(2718,$r['observations']);self::assertFalse($r['predictive_admitted']);
+        self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->update(['status'=>'QUEUED','next_at'=>null]);
+        $this->travel(6)->minutes();
+        self::assertSame(0,$s->tick($u->id)['requests']);
+        self::assertSame(1,$s->status($u->id)['unique_archives']);Http::assertSentCount(1);
     }
 }

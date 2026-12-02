@@ -28,7 +28,7 @@ function Invoke-IIGitAudit([string]$Arguments){
  $info=[Diagnostics.ProcessStartInfo]::new()
  $info.FileName=$g.Source
  $info.WorkingDirectory=$root
- $info.Arguments=$Arguments
+ $info.Arguments='-C "'+$root+'" '+$Arguments
  $info.UseShellExecute=$false
  $info.CreateNoWindow=$true
  $info.RedirectStandardOutput=$true
@@ -51,6 +51,13 @@ function Invoke-IIGitAudit([string]$Arguments){
 }
 try{
  $g=Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1
+ $report.git.stage='REPOSITORY'
+ $scopeResult=Invoke-IIGitAudit '--no-optional-locks rev-parse --show-toplevel'
+ $report.git.repository_exit=$scopeResult.exit_code
+ if($scopeResult.exit_code -ne 0){throw 'GIT_REPOSITORY'}
+ $actualRoot=[IO.Path]::GetFullPath($scopeResult.output.Trim().Replace('/','\'))
+ if(-not [string]::Equals($actualRoot.TrimEnd('\'),$root.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase)){throw 'GIT_REPOSITORY_SCOPE'}
+ $report.git.repository_match=$true
  $report.git.stage='HEAD'
  $headResult=Invoke-IIGitAudit '--no-optional-locks rev-parse HEAD'
  $report.git.head_exit=$headResult.exit_code

@@ -107,10 +107,21 @@ final class BulkMarketArchive
             if($policy->next_at!==null&&$policy->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             $j=DB::table('ii_bulk_market_jobs')->where(['user_id'=>$owner,'source_commit'=>self::COMMIT])->whereIn('status',['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
-            $job=DB::table('ii_bulk_market_jobs')->where('id',$j->id);$spec=self::spec($j->candidate);
-            if($local=$this->archive($owner,$spec)){
-                try{self::normalize($j->candidate,$local['raw']);$state='STORED';}catch(\Throwable){$state='REVIEW_REQUIRED';}
-                $job->update(['status'=>$state,'next_at'=>null]);return ['candidate'=>$j->candidate,'status'=>$state,'requests'=>0];
+            $job=DB::table('ii_bulk_market_jobs')->where('id',$j->id)->where('user_id',$owner)->where('source_commit',self::COMMIT);
+            try{
+                $spec=self::spec($j->candidate);
+                $local=$this->archive($owner,$spec);
+                if($local){
+                    self::normalize($j->candidate,$local['raw']);
+                    $job->update(['status'=>'STORED','next_at'=>null]);
+                    return ['candidate'=>$j->candidate,'status'=>'STORED','requests'=>0];
+                }
+            }catch(\Throwable $e){
+                // A suspect local original is retained, not overwritten or downloaded again.
+                // Quarantine only this job, allowing the next independent candidate to run.
+                $job->update(['status'=>'REVIEW_REQUIRED','next_at'=>null]);
+                \Illuminate\Support\Facades\Log::warning('II_BULK_LOCAL_REVIEW',['exception_class'=>get_class($e)]);
+                return ['candidate'=>$j->candidate,'status'=>'REVIEW_REQUIRED','requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
             }
             $job->update(['status'=>'PENDING','attempts'=>$j->attempts+1,'next_at'=>now('UTC')->addHours(6)]);
             $policyQuery=DB::table('ii_bulk_market_settings')->where('user_id',$owner);
@@ -129,7 +140,7 @@ final class BulkMarketArchive
                 $state=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
                 if($state==='BLOCKED_COST')$policyQuery->update(['provider_status'=>$state,'next_at'=>null]);
                 elseif(in_array($state,['WAIT_QUOTA','ACCESS_DENIED'],true))$policyQuery->update(['provider_status'=>$state,'next_at'=>now('UTC')->addDay()]);
-                $job->update(['status'=>$j->attempts>=6?'REVIEW_REQUIRED':'RETRY','next_at'=>now('UTC')->addDay()]);
+                $job->update(['status'=>$state==='BLOCKED_COST'?'BLOCKED_COST':($j->attempts>=6?'REVIEW_REQUIRED':'RETRY'),'next_at'=>$state==='BLOCKED_COST'||$j->attempts>=6?null:now('UTC')->addDay()]);
             }
             return ['candidate'=>$j->candidate,'status'=>$state,'requests'=>1,'predictive_admitted'=>false,'trading_authorized'=>false];
         });

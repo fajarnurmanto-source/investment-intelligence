@@ -45,5 +45,6 @@ jobs:
           done
           II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=GlobalMarketWorkspaceTest
           II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=GlobalResearchWarehouseTest
+          II_WORKSPACE_FIXTURE_ROOT="$tmp" php artisan test --filter=UnifiedFoundationEvidenceTest
           test ! -e database/database.sqlite
           echo II_GLOBAL_WORKSPACE_ACTUAL_SOURCE_ACCEPTANCE=PASS
