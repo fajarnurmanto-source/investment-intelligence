@@ -132,6 +132,14 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         $r=$s->read($u->id,$spec['candidate']);
         self::assertSame(2718,$r['observations']);self::assertFalse($r['predictive_admitted']);
         self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        $observed=substr($r['locally_observed_at'],0,10);
+        $after=(new \DateTimeImmutable($observed))->modify('+1 day')->format('Y-m-d');
+        $unified=app(\App\Services\UnifiedHistoricalMarketData::class);
+        self::assertSame('NO_LOCAL_SERIES',$unified->candidate($u->id,$spec['candidate'],'2025-01-01','2025-08-22',$observed)['status']);
+        $bounded=$unified->candidate($u->id,$spec['candidate'],'2025-01-01','2025-08-22',$after);
+        self::assertGreaterThan(0,$bounded['observations']);
+        self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$bounded['information_mode']);
+        self::assertFalse($bounded['predictive_admitted']);
         DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->update(['status'=>'QUEUED','next_at'=>null]);
         $this->travel(6)->minutes();
         self::assertSame(0,$s->tick($u->id)['requests']);

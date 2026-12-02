@@ -128,7 +128,13 @@ final class UnifiedHistoricalMarketData
         if($asOf!==null)$excluded['REFERENCE_CALENDAR']='REFERENCE_FIXTURE_CUTOFF_NOT_VERIFIED';
         $profiles=$attempt('ISSUER_COUNTRY',fn()=>app(IssuerCountryContext::class)->profiles($owner,$asOf??$to));
         $security=$attempt('SECURITY_IDENTITY',fn()=>app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$from,$to,$asOf));
-        return ['identity'=>$identity,'country_context'=>IssuerCountryContext::context($profiles??[],$identity),'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $official=null;
+        // SEC is only issuer discovery, never a stable security identifier.
+        if(in_array($mic,['XNAS','XNYS','XASE'],true))
+            $official=$attempt('SEC_ISSUER_CANDIDATES',fn()=>app(OfficialMarketReferenceArchive::class)->issuerCandidates($owner,$identity,$asOf));
+        $country=IssuerCountryContext::context($profiles??[],$identity);
+        $country['historical_security_link_verified']=false;
+        return ['identity'=>$identity,'country_context'=>$country,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
     /** A source candidate remains separate until its identity interval is attested.
      * Do not present index-member-only observations as continuous trading history. */
@@ -146,6 +152,10 @@ final class UnifiedHistoricalMarketData
         $r['identity_evidence']=$spec['is_index']?null:app(HistoricalMarketReferenceEvidence::class)->covering($owner,'identity',$candidate,$from,$to,$asOf);
         $mapped=$r['identity_evidence']['rows'][0]['identity']??null;
         $r['security_context']=$mapped===null?null:app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$mapped,$from,$to,$asOf);
+        if($r['security_context']!==null&&$r['security_context']['issuer_id']!==null&&$r['security_context']['issuer_id']!==($r['identity_evidence']['rows'][0]['issuer_id']??null)){
+            $r['security_context']['status']='HOLD_CANDIDATE_ISSUER_CONFLICT';
+            $r['security_context']['security_id']=null;$r['security_context']['issuer_id']=null;
+        }
         $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';
         $r['status']='RESEARCH_ONLY';return $r;
     }
@@ -161,7 +171,7 @@ final class UnifiedHistoricalMarketData
         $r['archive_source_rows']=$r['source_rows'];unset($r['source_rows']);
         $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
         $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
-        $r['historical_vintage_verified']=false;return $r;
+        $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';$r['historical_vintage_verified']=false;return $r;
     }
     public function inventory(int $owner): array
     {
