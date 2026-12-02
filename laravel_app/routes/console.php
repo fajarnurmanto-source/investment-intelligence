@@ -218,7 +218,7 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
 
-Artisan::command('ii:historical-data {action : inventory|read|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--personal-research}',function(){
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--personal-research}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
@@ -226,6 +226,7 @@ Artisan::command('ii:historical-data {action : inventory|read|reference|calendar
   $result=match($this->argument('action')){
    'inventory'=>$s->inventory($owner),
    'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to')),
+   'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
    'universe'=>$r->universe($owner,(string)$this->option('to')),
@@ -312,3 +313,26 @@ Artisan::command('ii:market-reference {action : import|read|candidate|candidates
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Import reference coverage, read provenance and browse bulk market candidates');
+
+Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=}',function(){
+ try{
+  $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
+  if($a==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p)
+    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
+  $source=(string)$this->option('source');
+  $r=match($a){
+   'seed'=>$s->seed($owner,$source),
+   'enable','disable'=>$s->configure($owner,$source,$a==='enable',(string)$this->option('rights-reference')),
+   'tick'=>$s->tick($owner,$source),
+   'status'=>$s->status($owner,$source),
+   default=>throw new \InvalidArgumentException('II_EXTENDED_QUEUE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
+})->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
+Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));

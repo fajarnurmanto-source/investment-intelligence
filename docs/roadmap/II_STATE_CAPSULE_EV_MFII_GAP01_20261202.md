@@ -1,0 +1,8 @@
+# Investment Intelligence — successor state capsule (2026-12-02 WIB)
+Repository: fajarnurmanto-source/investment-intelligence
+Active draft PR: #96, feat/ii-ev-mfii-gap01-foundation -> development.
+Recovered baseline: be3176e6fee7826840a8b2005b62c8b35f836593; successor roadmap: II_MASTER_PRODUCT_ROADMAP_EV_MFII_20261202_v0_4.md.
+This is a reconstructed continuation capsule, not a verbatim export of the exhausted chat. Canonical source: PR and repository. Option C approved; GAP-01 P0 remains active, all 12 gaps recorded in roadmap. Laravel-only, zero-cost, reuse/adopt/adapt, real data, immutable archives, preserve local runtime/accounts/APP_KEY/rollback. SIFI/EVCMFI optional final extensions. No predictive or trading admission.
+Batch 1–5: unified reads, pinned calendars/universe candidates, global bulk manifests (6,045 files, 6,036 constituent files), corporate-action arithmetic, issuer-country filter (7 seed issuer profiles; domicile not MIC), full IDX/FRED, compressed archives, owner-attested reference evidence.
+Batch 6: separate Taiwan provider series including overlap, cross-asset read facade, durable IDX/FRED coordinator and sticky country conflict. Scope-specific rights references required before enabling source queues. No production changes, no new dependencies, no cost authorized.
+Outstanding: authoritative historical sessions, independent action/delisting/security identity data, actual owner-local acquisition and bulk coverage, expanded permitted cross-market fallback, broader cross-asset coverage and PIT/predictive readiness. All remain OPEN until integrated evidence; no merge or deploy on code/CI alone. Verify PR head and CI before continuing; no repeated standalone manual gates.

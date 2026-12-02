@@ -54,7 +54,7 @@ final class UnifiedHistoricalMarketData
             $p=app(TaiwanLocalHistory::class)->read($owner,$code,true);
             // The existing reader prioritizes official overlap and reports disagreements.
             foreach(['TWSE','FINMIND'] as $provider){
-                $rows=array_values(array_filter($p['rows'],fn($r)=>$r['provider']===$provider));
+                $rows=$p['provider_series'][$provider];
                 $append($provider,'SOURCE_REPORTED_UNVERIFIED','TWD',$rows,null,'RAW_HASH_VERIFIED');
             }
             if($p['conflicts'])$issues['taiwan_overlap_conflicts']=$p['conflicts'];
@@ -109,6 +109,20 @@ final class UnifiedHistoricalMarketData
         $r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
         $r['identity_evidence']=$spec['is_index']?null:app(HistoricalMarketReferenceEvidence::class)->covering($owner,'identity',$candidate,$from,$to);
         $r['status']='RESEARCH_ONLY';return $r;
+    }
+    /** Cross-asset levels are never represented as equity OHLCV or vintages. */
+    public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null):array
+    {
+        $this->owner($owner);
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
+        $r=app(ExtendedMarketHistory::class)->read($owner,'FRED',$id,$asOf);
+        if(!$r)return ['status'=>'NO_LOCAL_SERIES','identity'=>$id,'requests'=>0,'predictive_admitted'=>false];
+        $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
+        $r['excluded_dates']=array_values(array_filter($r['excluded_dates'],fn($day)=>$day>=$from&&$day<=$to));
+        $r['archive_source_rows']=$r['source_rows'];unset($r['source_rows']);
+        $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
+        $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
+        $r['historical_vintage_verified']=false;return $r;
     }
     public function inventory(int $owner): array
     {

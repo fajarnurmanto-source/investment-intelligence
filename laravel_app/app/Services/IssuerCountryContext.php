@@ -60,7 +60,7 @@ final class IssuerCountryContext
             $p['observed_on']=substr($r->observed_at,0,10);$p['source_status']='OWNER_ATTESTED_REFERENCE';$p['historical_identity_verified']=false;
             // Do not silently let conflicting versions of the same observation
             // second produce a confident answer.
-            if(isset($out[$r->identity]['observed_at'])&&$out[$r->identity]['observed_at']===$r->observed_at&&($out[$r->identity]['headquarters_country']!==$p['headquarters_country']||$out[$r->identity]['domicile_country']!==$p['domicile_country'])){
+            if(isset($out[$r->identity]['observed_at'])&&$out[$r->identity]['observed_at']===$r->observed_at&&(($out[$r->identity]['source_status']??null)==='CONFLICT_REVIEW'||$out[$r->identity]['headquarters_country']!==$p['headquarters_country']||$out[$r->identity]['domicile_country']!==$p['domicile_country'])){
                 $p['headquarters_country']=null;$p['domicile_country']=null;$p['source_status']='CONFLICT_REVIEW';
             }
             $p['observed_at']=$r->observed_at;

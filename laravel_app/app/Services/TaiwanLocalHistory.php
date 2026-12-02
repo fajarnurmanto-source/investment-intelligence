@@ -6,7 +6,7 @@ final class TaiwanLocalHistory
 {
  public function read(int $owner,string $code,bool $includeProvenance=false):array {
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code))throw new \InvalidArgumentException('II_TAIWAN_HISTORY_SCOPE');
-  $rows=[];$conflicts=[];$verified=[];
+  $rows=[];$conflicts=[];$verified=[];$providerRows=['TWSE'=>[],'FINMIND'=>[]];
   foreach(DB::table('ii_twse_history')->where('user_id',$owner)->where('identity',$code.'@XTAI')->orderBy('date')->cursor() as $p){
    $key=$p->archive_kind.':'.$p->archive_id;
    if(!isset($verified[$key])){
@@ -30,6 +30,7 @@ final class TaiwanLocalHistory
    if(!$r||!hash_equals($v['sha'],$p->source_sha256))throw new \RuntimeException('II_TAIWAN_PRICE_PROVENANCE');
    foreach(['open','high','low','close','volume'] as $f)if((float)$p->$f!==(float)$r[$f])throw new \RuntimeException('II_TAIWAN_PRICE_PARITY');
    $rows[$p->date]=array_intersect_key($r,array_flip(['date','open','high','low','close','volume']))+['provider'=>'TWSE']+($includeProvenance?['source_sha256'=>$v['sha']]:[]);
+   $providerRows['TWSE'][$p->date]=$rows[$p->date];
   }
   unset($verified);
   $fallback=app(FinMindHistoryFallback::class);
@@ -41,17 +42,19 @@ final class TaiwanLocalHistory
    if(count($alt)!==(int)$a->observations)throw new \RuntimeException('II_FINMIND_READ_COUNT');
    $months++;
    foreach($alt as $r){
+    $providerRows['FINMIND'][$r['date']]=$r+['provider'=>'FINMIND']+($includeProvenance?['source_sha256'=>$a->source_sha256]:[]);
     if(isset($rows[$r['date']])){
      foreach(['open','high','low','close','volume'] as $f)if((float)$rows[$r['date']][$f] !== (float)$r[$f]){$conflicts[]=$r['date'];break;}
     }else $rows[$r['date']]=$r+['provider'=>'FINMIND']+($includeProvenance?['source_sha256'=>$a->source_sha256]:[]);
    }
   }
+  foreach($providerRows as &$series){ksort($series);$series=array_values($series);}unset($series);
   ksort($rows);$rows=array_values($rows);
   $official=count(array_filter($rows,fn($r)=>$r['provider']==='TWSE'));
   $last=$rows?end($rows):null;
   $close=array_column($rows,'close');$n=count($close);
   // No technical indicator on mixed provider, unverified calendar or short series.
   $sma=$n>=20 && !$conflicts && $official===$n?array_sum(array_slice($close,-20))/20:null;
-  return ['identity'=>$code.'@XTAI','rows'=>$rows,'official'=>$official,'alternative'=>$n-$official,'alternative_months'=>$months,'conflicts'=>$conflicts,'last'=>$last,'sma20'=>$sma,'requests'=>0,'calendar_verified'=>false,'trading_authorized'=>false];
+  return ['identity'=>$code.'@XTAI','rows'=>$rows,'provider_series'=>$providerRows,'official'=>$official,'alternative'=>$n-$official,'alternative_months'=>$months,'conflicts'=>$conflicts,'last'=>$last,'sma20'=>$sma,'requests'=>0,'calendar_verified'=>false,'trading_authorized'=>false];
  }
 }
