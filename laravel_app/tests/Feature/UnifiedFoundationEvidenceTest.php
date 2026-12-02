@@ -137,4 +137,34 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertSame(0,$s->tick($u->id)['requests']);
         self::assertSame(1,$s->status($u->id)['unique_archives']);Http::assertSentCount(1);
     }
+    public function test_security_alias_does_not_establish_continuity_and_conflicting_interval_holds():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $p=['kind'=>'security_identity','subject'=>'AAPL@XNAS','from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true,'rows'=>[['identity'=>'AAPL@XNAS','security_id'=>'FIXTURE:SECURITY1','issuer_id'=>'FIXTURE:ISSUER1','listing_status'=>'LISTED']]];
+        $s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $r=$s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03');
+        self::assertSame('FIXTURE:SECURITY1',$r['security_id']);self::assertSame('FIXTURE:ISSUER1',$r['issuer_id']);
+        self::assertFalse($r['historical_identity_verified']);self::assertFalse($r['predictive_admitted']);
+        self::assertNull($s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-04')['security_id']);
+        $p['from']='2025-01-03';$p['rows'][0]['security_id']='FIXTURE:SECURITY2';
+        $s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $r=$s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03');
+        self::assertSame('CONFLICT',$r['status']);self::assertNull($r['security_id']);
+    }
+
+    public function test_equity_cutoff_excludes_later_local_observations_and_never_claims_vintage():void
+    {
+        $u=$this->owner();$s=app(\App\Services\UnifiedHistoricalMarketData::class);
+        $raw=json_encode(['symbol'=>'AAPL','symbol_id'=>41,'timestamp'=>'2025-01-02T00:00:00Z','open'=>100,'high'=>102,'low'=>99,'close'=>101,'volume'=>10000,'is_gap'=>false,'gap_fill_method'=>0])."\n";
+        DB::table('ii_mh_raw_archives')->insert(['user_id'=>$u->id,'source_sha256'=>hash('sha256',$raw),'raw_base64'=>base64_encode($raw),'source_url'=>\App\Services\MarketHistoryRawPilot::URL,'rights_reference'=>\App\Services\MarketHistoryRawPilot::RIGHTS,'symbol_id'=>41,'observations'=>1,'fetched_at'=>'2025-01-04 12:00:00']);
+        Http::preventStrayRequests();Http::fake();
+        $r=$s->read($u->id,'AAPL@XNAS','2025-01-01','2025-01-02','2025-01-04');
+        self::assertSame([],$r['series']);
+        $r=$s->read($u->id,'AAPL@XNAS','2025-01-01','2025-01-02','2025-01-05');
+        self::assertCount(1,$r['series']);self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$r['information_mode']);
+        self::assertFalse($r['series'][0]['pit_verified']);self::assertFalse($r['predictive_admitted']);
+        $tw=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-02','2025-01-05');
+        self::assertArrayHasKey('TAIWAN_LOCAL',$tw['excluded_sources']);self::assertTrue($tw['partial']);
+        Http::assertNothingSent();
+    }
 }

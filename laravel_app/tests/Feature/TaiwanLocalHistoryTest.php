@@ -18,6 +18,8 @@ final class TaiwanLocalHistoryTest extends TestCase {
   $r=app(TaiwanLocalHistory::class)->read($u->id,'2330');
   self::assertSame(1,$r['alternative']);self::assertSame(0,$r['official']);self::assertSame('FINMIND',$r['last']['provider']);self::assertNull($r['sma20']);Http::assertNothingSent();
   DB::table('ii_finmind_history_receipts')->update(['source_sha256'=>str_repeat('0',64)]);
+  $partial=app(TaiwanLocalHistory::class)->read($u->id,'2330',true,true);
+  self::assertTrue($partial['partial']);self::assertSame('II_FINMIND_READ_INTEGRITY',$partial['provider_errors']['FINMIND']);self::assertSame([],$partial['rows']);
   $this->expectException(\RuntimeException::class);
   app(TaiwanLocalHistory::class)->read($u->id,'2330');
  }

@@ -6,11 +6,12 @@ use Illuminate\Support\Facades\DB;
 
 final class GlobalStoredHistoryReader
 {
-    public function read(int $owner,string $identity,bool $includeRows=false): ?array
+    public function read(int $owner,string $identity,bool $includeRows=false,?string $asOf=null): ?array
     {
         if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) {
             throw new \InvalidArgumentException('II_GLOBAL_RESEARCH_OWNER_REQUIRED');
         }
+        if($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
         $manifest=PinnedGlobalHistorySource::manifest();
         $spec=null;
         foreach ($manifest['series'] as $item) {
@@ -18,9 +19,10 @@ final class GlobalStoredHistoryReader
         }
         if (!$spec) throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
         $key=['user_id'=>$owner,'source_commit'=>$manifest['source_commit'],'identity'=>$identity];
-        return DB::transaction(function()use($key,$spec,$identity,$includeRows){
+        return DB::transaction(function()use($key,$spec,$identity,$includeRows,$asOf){
             $archive=DB::table('ii_global_history_archives')->where($key)->first();
             $receipt=DB::table('ii_global_archive_receipts')->where($key)->first();
+            if($asOf!==null&&(!$archive||!$receipt||!$archive->updated_at||!$receipt->updated_at||$archive->updated_at>=$asOf.' 00:00:00'||$receipt->updated_at>=$asOf.' 00:00:00'))return null;
             $count=DB::table('ii_global_history_prices')->where($key)->count();
             if (!$archive && (!$receipt || $receipt->status!=='STORED') && $count===0) return null;
             if (!$archive || !$receipt || $receipt->status!=='STORED' || $count!==$spec['count']
@@ -36,7 +38,7 @@ final class GlobalStoredHistoryReader
             }
             $result=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true,$includeRows);
             // Research calculations derive from the verified original, not mutable derived rows.
-            return array_replace($result,['stored'=>true,'local_archive'=>true]);
+            return array_replace($result,['stored'=>true,'local_archive'=>true,'locally_observed_at'=>max($archive->updated_at,$receipt->updated_at)]);
         });
     }
 

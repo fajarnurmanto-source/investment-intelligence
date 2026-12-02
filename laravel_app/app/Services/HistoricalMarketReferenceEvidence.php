@@ -22,11 +22,17 @@ final class HistoricalMarketReferenceEvidence
     }
     public static function validate(array $p):void{
         $kind=$p['kind']??null;$subject=$p['subject']??null;
-        if(!in_array($kind,['calendar','identity','actions','lifecycle'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
+        if(!in_array($kind,['calendar','identity','security_identity','actions','lifecycle'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
         $url=$p['source_url']??null;$u=is_string($url)?parse_url($url):false;
         if(!$u||strlen($url)>1000||($u['scheme']??null)!=='https'||empty($u['host'])||isset($u['user'])||isset($u['pass'])||isset($u['port'])||preg_match('/[\x00-\x20\x7f]/',$url)||($p['rights_confirmed']??null)!==true||($p['coverage_attested']??null)!==true)throw new \InvalidArgumentException('II_REFERENCE_PROVENANCE');
         $rows=$p['rows']??null;
         if(!is_array($rows)||!array_is_list($rows)||count($rows)>20000)throw new \InvalidArgumentException('II_REFERENCE_ROWS');
+        if($kind==='security_identity'){
+            if(!self::validIdentity($subject)||count($rows)!==1||!is_array($rows[0]))throw new \InvalidArgumentException('II_REFERENCE_SECURITY_IDENTITY');
+            $r=$rows[0];
+            if(($r['identity']??null)!==$subject||!is_string($r['security_id']??null)||!preg_match('/^[A-Z0-9:_\-]{3,80}$/D',$r['security_id'])||!is_string($r['issuer_id']??null)||!preg_match('/^[A-Z0-9:_\-]{3,80}$/D',$r['issuer_id'])||!in_array($r['listing_status']??null,['LISTED','DELISTED','UNKNOWN'],true))throw new \InvalidArgumentException('II_REFERENCE_SECURITY_IDENTITY');
+            return;
+        }
         if($kind==='identity'){
             BulkMarketArchive::spec($subject);
             if(count($rows)!==1||!is_array($rows[0])||!is_string($rows[0]['identity']??null)||!self::validIdentity($rows[0]['identity'])||!is_string($rows[0]['issuer_id']??null)||!preg_match('/^[A-Z0-9:_\-]{3,80}$/D',$rows[0]['issuer_id'])||!in_array($rows[0]['listing_status']??null,['LISTED','DELISTED','UNKNOWN'],true))throw new \InvalidArgumentException('II_REFERENCE_IDENTITY');
@@ -75,7 +81,7 @@ final class HistoricalMarketReferenceEvidence
             if(strlen($a->payload)>5000000||!hash_equals($a->sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_REFERENCE_INTEGRITY');
             $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
             if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
-            $rows=$p['kind']==='identity'?$p['rows']:array_values(array_filter($p['rows'],fn($r)=>$r['date']>=$from&&$r['date']<=$to));
+            $rows=in_array($p['kind'],['identity','security_identity'],true)?$p['rows']:array_values(array_filter($p['rows'],fn($r)=>$r['date']>=$from&&$r['date']<=$to));
             $results[]=['rows'=>$rows,'from'=>$p['from'],'to'=>$p['to'],'source_url'=>$p['source_url'],'sha256'=>$a->sha256,'observed_at'=>$a->observed_at];
         }
         if(count($results)>100)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');
@@ -87,17 +93,34 @@ final class HistoricalMarketReferenceEvidence
         $first=$cover['rows'];
         foreach($results as $r){
             $lo=max($from,$r['from']);$hi=min($to,$r['to']);
-            $expected=$kind==='identity'?$first:array_values(array_filter($first,fn($v)=>$v['date']>=$lo&&$v['date']<=$hi));
+            $expected=in_array($kind,['identity','security_identity'],true)?$first:array_values(array_filter($first,fn($v)=>$v['date']>=$lo&&$v['date']<=$hi));
             if($r['rows']!==$expected)$conflict=true;
         }
         return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>$sources,'independent_verification'=>false];
     }
-    public function returns(int $owner,string $identity,array $rows):array{
+    /** A ticker is an alias, not a durable security ID. Only owner-attested
+     * full-interval mapping is exposed, and never as independent verification. */
+    public function securityContext(int $owner,string $identity,string $from,string $to,?string $asOf=null):array{
+        $this->owner($owner);
+        if(!self::validIdentity($identity)||!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&(!self::day($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_REFERENCE_SECURITY_SCOPE');
+        $mapping=$this->covering($owner,'security_identity',$identity,$from,$to,$asOf);
+        $lifecycle=$this->covering($owner,'lifecycle',$identity,$from,$to,$asOf);
+        $row=$mapping['rows'][0]??null;$status=$mapping['status'];
+        // Unknown or contradictory lifecycle coverage cannot certify continuity.
+        if($row!==null&&($row['listing_status']!=='LISTED'||$lifecycle['status']==='CONFLICT'||$lifecycle['status']==='PARTIAL_COVERAGE'||!empty($lifecycle['rows']))){
+            $row=null;$status='HOLD_LIFECYCLE_REVIEW';
+        }
+        return ['alias'=>$identity,'security_id'=>$row['security_id']??null,'issuer_id'=>$row['issuer_id']??null,'listing_status'=>$row['listing_status']??'UNKNOWN',
+            'status'=>$status,'mapping_evidence'=>$mapping,'lifecycle_evidence'=>$lifecycle,
+            'historical_identity_verified'=>false,'continuous_listing_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+    public function returns(int $owner,string $identity,array $rows,?string $asOf=null):array{
         $this->owner($owner);
         if(count($rows)<2)return ['status'=>'INSUFFICIENT','rows'=>[],'predictive_admitted'=>false];
         $from=$rows[0]['date'];$to=$rows[array_key_last($rows)]['date'];
-        $p=$this->covering($owner,'actions',$identity,$from,$to);
-        $calendar=$this->covering($owner,'calendar',substr(strrchr($identity,'@'),1),$from,$to);
+        if($asOf!==null&&(!self::day($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
+        $p=$this->covering($owner,'actions',$identity,$from,$to,$asOf);
+        $calendar=$this->covering($owner,'calendar',substr(strrchr($identity,'@'),1),$from,$to,$asOf);
         if($p['rows']===null||$calendar['rows']===null||array_column($calendar['rows'],'date')!==array_column($rows,'date'))return ['status'=>'HOLD_MISSING_OR_CONFLICTING_COVERAGE','rows'=>[],'predictive_admitted'=>false];
         $actions=array_column($p['rows'],null,'date');$out=[];
         foreach($actions as $date=>$a)if(!in_array($date,array_column($rows,'date'),true))return ['status'=>'HOLD_ACTION_SESSION','rows'=>[],'predictive_admitted'=>false];

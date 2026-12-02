@@ -85,18 +85,21 @@ final class BulkMarketArchive
             return ['candidate'=>$candidate,'source_symbol'=>$symbol,'currency'=>$currency,'price_basis'=>$basis,'sources'=>array_keys($sources),'rows'=>$rows,'observations'=>count($rows),'first_date'=>$rows[0]['date'],'last_date'=>$last,'precision_rows'=>$precision,'source_sha256'=>hash('sha256',$raw),'identity_verified'=>false,'calendar_verified'=>false,'continuous_listing_history'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         }finally{fclose($fp);}
     }
-    private function archive(int $owner,array $spec):?array{
-        $a=DB::table('ii_bulk_market_archives')->where(['user_id'=>$owner,'source_commit'=>self::COMMIT,'blob'=>$spec['blob']])->first();
+    private function archive(int $owner,array $spec,?string $asOf=null):?array{
+        $q=DB::table('ii_bulk_market_archives')->where(['user_id'=>$owner,'source_commit'=>self::COMMIT,'blob'=>$spec['blob']]);
+        if($asOf!==null)$q->where('acquired_at','<',$asOf.' 00:00:00');
+        $a=$q->first();
         if(!$a)return null;
         if(trim($a->rights_reference)==='')throw new \RuntimeException('II_BULK_ARCHIVE');
         $raw=MarketHistoryCompression::decode($a->raw_base64,$spec['bytes'],$a->encoding);
         if($raw===false||strlen($raw)!==$spec['bytes']||!hash_equals($a->sha256,hash('sha256',$raw))||!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_BULK_ARCHIVE');
-        return ['raw'=>$raw,'rights_reference'=>$a->rights_reference];
+        return ['raw'=>$raw,'rights_reference'=>$a->rights_reference,'locally_observed_at'=>$a->acquired_at];
     }
-    public function read(int $owner,string $candidate):?array{
+    public function read(int $owner,string $candidate,?string $asOf=null):?array{
         $this->owner($owner);$spec=self::spec($candidate);
-        $a=$this->archive($owner,$spec);if(!$a)return null;
-        return self::normalize($candidate,$a['raw'])+['requests'=>0,'rights_reference'=>$a['rights_reference'],'source_commit'=>self::COMMIT,'source_blob'=>$spec['blob']];
+        if($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
+        $a=$this->archive($owner,$spec,$asOf);if(!$a)return null;
+        return self::normalize($candidate,$a['raw'])+['requests'=>0,'rights_reference'=>$a['rights_reference'],'source_commit'=>self::COMMIT,'source_blob'=>$spec['blob'],'locally_observed_at'=>$a['locally_observed_at']];
     }
     public function tick(int $owner):array{
         $this->owner($owner);

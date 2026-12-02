@@ -225,7 +225,7 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|refere
   $s=app(\App\Services\UnifiedHistoricalMarketData::class);$r=app(\App\Services\HistoricalReferenceArchive::class);
   $result=match($this->argument('action')){
    'inventory'=>$s->inventory($owner),
-   'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to')),
+   'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
@@ -292,7 +292,7 @@ Artisan::command('ii:extended-market-history {action : acquire|read|inventory} {
  }catch(\Throwable){$this->error('II_EXTENDED_MARKET_HISTORY_FAILED');return 1;}
 })->purpose('Acquire full IDX originals or cross-asset FRED series and read immutable local snapshots');
 
-Artisan::command('ii:market-reference {action : import|read|candidate|candidates} {--user=} {--file=} {--kind=} {--subject=} {--from=} {--to=} {--as-of=} {--page=1} {--personal-research}',function(){
+Artisan::command('ii:market-reference {action : import|read|candidate|candidates|security} {--user=} {--file=} {--kind=} {--subject=} {--from=} {--to=} {--as-of=} {--page=1} {--personal-research}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_REFERENCE_OWNER');
@@ -306,7 +306,8 @@ Artisan::command('ii:market-reference {action : import|read|candidate|candidates
    $r=$s->import($owner,$raw);
   }else $r=match($action){
    'read'=>$s->covering($owner,(string)$this->option('kind'),(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
-   'candidate'=>app(\App\Services\UnifiedHistoricalMarketData::class)->candidate($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to')),
+   'candidate'=>app(\App\Services\UnifiedHistoricalMarketData::class)->candidate($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'security'=>$s->securityContext($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'candidates'=>app(\App\Services\BulkMarketArchive::class)->candidates($owner,(string)$this->option('subject'),(int)$this->option('page')),
    default=>throw new \InvalidArgumentException('II_REFERENCE_ACTION')
   };
