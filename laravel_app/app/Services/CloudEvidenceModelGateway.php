@@ -77,22 +77,23 @@ final class CloudEvidenceModelGateway
                 return $r;
             })->post(self::URL));
         }catch(\Throwable $e){
-            // Inspect numeric handler context only. Never persist a message,
-            // request/response object, URL query, header, trace or credential.
-            $cursor=$e;$errno=null;
+            // Guzzle 8 removed getHandlerContext(). Use its typed transport
+            // exceptions, including Laravel's wrapped previous exception.
+            // DNS, TCP and TLS establishment cannot always be distinguished.
+            // Never persist exception messages, requests, traces or headers.
+            $cursor=$e;
             for($i=0;$cursor!==null&&$i<5;$i++,$cursor=$cursor->getPrevious()){
-                if($cursor instanceof \GuzzleHttp\Exception\ConnectException||$cursor instanceof \GuzzleHttp\Exception\RequestException){
-                    $n=$cursor->getHandlerContext()['errno']??null;
-                    if(is_int($n)){$errno=$n;break;}
-                }
+                $reason=match(true){
+                    $cursor instanceof \GuzzleHttp\Exception\ConnectTimeoutException=>'II_CLOUD_AI_TRANSPORT_CONNECT_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\NetworkTimeoutException=>'II_CLOUD_AI_TRANSPORT_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\ResponseTimeoutException=>'II_CLOUD_AI_TRANSPORT_RESPONSE_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\ConnectException=>'II_CLOUD_AI_TRANSPORT_CONNECT',
+                    $cursor instanceof \GuzzleHttp\Exception\NetworkException=>'II_CLOUD_AI_TRANSPORT_NETWORK',
+                    $cursor instanceof \GuzzleHttp\Exception\ResponseTransferException=>'II_CLOUD_AI_STREAM_READ_FAILED',
+                    default=>null,
+                };
+                if($reason!==null)throw new \RuntimeException($reason);
             }
-            if($errno!==null)throw new \RuntimeException(match($errno){
-                5,6=>'II_CLOUD_AI_TRANSPORT_DNS',
-                7=>'II_CLOUD_AI_TRANSPORT_CONNECT',
-                28=>'II_CLOUD_AI_TRANSPORT_TIMEOUT',
-                35,51,58,59,60,77,83,90,91=>'II_CLOUD_AI_TRANSPORT_TLS',
-                default=>'II_CLOUD_AI_TRANSPORT_FAILED',
-            });
             if($e instanceof \Illuminate\Http\Client\ConnectionException)throw new \RuntimeException('II_CLOUD_AI_TRANSPORT_CONNECT');
             if($e instanceof \RuntimeException&&preg_match('/^II_CLOUD_AI_[A-Z0-9_]{1,64}$/D',$e->getMessage()))throw $e;
             throw new \RuntimeException('II_CLOUD_AI_DISPATCH_FAILED');
