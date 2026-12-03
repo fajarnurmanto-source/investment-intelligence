@@ -207,4 +207,51 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   self::assertSame(9,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
  }
 
+ public function test_http_failure_receipt_is_sanitized_and_transient_cooldown_never_retries():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
+  app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','test-secret');
+  $p=$s->preview($u->id);
+  $this->fake([self::URL=>fn()=>Http::response(['error'=>['message'=>'sensitive provider body test-secret']],503)]);
+  $r=$s->execute($u->id,$p['preview_sha256'],true,true);
+  self::assertSame('BASELINE_FALLBACK',$r['status']);
+  self::assertSame('II_CLOUD_AI_HTTP_503',$r['reason']);
+  self::assertSame('PROVIDER_REQUEST',$r['diagnostic_stage']);
+  $receipt=Cache::store('database')->get('ii-cloud-ai-last-failure:'.$u->id);
+  self::assertSame('II_CLOUD_AI_HTTP_503',$receipt['reason']);
+  self::assertSame('PROVIDER_REQUEST',$receipt['stage']);
+  self::assertSame(1,$receipt['requests_reserved']);
+  self::assertStringNotContainsString('test-secret',json_encode([$r,$receipt]));
+  self::assertStringNotContainsString('sensitive provider body',json_encode([$r,$receipt]));
+  self::assertSame('HOLD_PROVIDER_COOLDOWN',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);
+  Http::assertSentCount(1);
+  $this->travel(61)->seconds();
+  $this->fake([self::URL=>fn()=>Http::response($this->response(['S1','S2','S4']))]);
+  self::assertSame('SYNTHETIC_CLOUD_QUALIFICATION_PASS',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);
+  Http::assertSentCount(1);
+  self::assertSame(2,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
+ }
+ public function test_typed_transport_errors_and_http_status_are_distinguished_without_secret_messages():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
+  app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','test-secret');
+  $p=$s->preview($u->id);
+  foreach([
+   \GuzzleHttp\Exception\ConnectException::class=>'CONNECT',
+   \GuzzleHttp\Exception\ConnectTimeoutException::class=>'CONNECT_TIMEOUT',
+   \GuzzleHttp\Exception\NetworkException::class=>'NETWORK',
+   \GuzzleHttp\Exception\NetworkTimeoutException::class=>'TIMEOUT',
+  ] as $class=>$label){
+   $this->fake([self::URL=>function()use($class){
+    throw new $class('secret-message test-secret',new \GuzzleHttp\Psr7\Request('POST',self::URL));
+   }]);
+   $r=$s->execute($u->id,$p['preview_sha256'],true,true);
+   self::assertSame('II_CLOUD_AI_TRANSPORT_'.$label,$r['reason']);
+   self::assertSame(1,$r['requests']);
+   self::assertStringNotContainsString('test-secret',json_encode($r));
+  }
+  $this->fake([self::URL=>fn()=>Http::response('',404)]);
+  $r=$s->execute($u->id,$p['preview_sha256'],true,true);
+  self::assertSame('II_CLOUD_AI_HTTP_404',$r['reason']);
+  Http::assertSentCount(1);
+ }
+
 }

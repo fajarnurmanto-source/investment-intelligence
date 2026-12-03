@@ -66,22 +66,52 @@ final class CloudEvidenceModelGateway
     }
     private function request(string $key,array $body):array{
         $encoded=$this->json($body);
+        // Reuse the same verified runtime CA policy as public acquisition.
+        try{$tls=SecOfficialCompanyFactsService::tlsOptions();}
+        catch(\Throwable){throw new \RuntimeException('II_CLOUD_AI_TLS_CONFIGURATION');}
+        try{
         $response=app(CloudEvidenceDispatchPermit::class)->dispatch($key,$encoded,fn()=>Http::acceptJson()->asJson()->withBody($encoded,'application/json')->withHeaders(['x-goog-api-key'=>$key])->connectTimeout(4)->timeout(25)
-            ->withOptions(['allow_redirects'=>false,'proxy'=>'','stream'=>true,'read_timeout'=>8])
+            ->withOptions(array_replace($tls,['allow_redirects'=>false,'proxy'=>'','stream'=>true,'read_timeout'=>8]))
             ->withRequestMiddleware(function($r)use($key){
                 if((string)$r->getUri()!==self::URL||$r->getMethod()!=='POST'||$r->getHeaderLine('x-goog-api-key')!==$key||$r->hasHeader('Authorization')||$r->hasHeader('Cookie')||$r->hasHeader('Proxy-Authorization'))throw new \RuntimeException('II_CLOUD_AI_BOUNDARY');
                 return $r;
             })->post(self::URL));
+        }catch(\Throwable $e){
+            // Guzzle 8 removed getHandlerContext(). Use its typed transport
+            // exceptions, including Laravel's wrapped previous exception.
+            // DNS, TCP and TLS establishment cannot always be distinguished.
+            // Never persist exception messages, requests, traces or headers.
+            $cursor=$e;
+            for($i=0;$cursor!==null&&$i<5;$i++,$cursor=$cursor->getPrevious()){
+                $reason=match(true){
+                    $cursor instanceof \GuzzleHttp\Exception\ConnectTimeoutException=>'II_CLOUD_AI_TRANSPORT_CONNECT_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\NetworkTimeoutException=>'II_CLOUD_AI_TRANSPORT_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\ResponseTimeoutException=>'II_CLOUD_AI_TRANSPORT_RESPONSE_TIMEOUT',
+                    $cursor instanceof \GuzzleHttp\Exception\ConnectException=>'II_CLOUD_AI_TRANSPORT_CONNECT',
+                    $cursor instanceof \GuzzleHttp\Exception\NetworkException=>'II_CLOUD_AI_TRANSPORT_NETWORK',
+                    $cursor instanceof \GuzzleHttp\Exception\ResponseTransferException=>'II_CLOUD_AI_STREAM_READ_FAILED',
+                    default=>null,
+                };
+                if($reason!==null)throw new \RuntimeException($reason);
+            }
+            if($e instanceof \Illuminate\Http\Client\ConnectionException)throw new \RuntimeException('II_CLOUD_AI_TRANSPORT_CONNECT');
+            if($e instanceof \RuntimeException&&preg_match('/^II_CLOUD_AI_[A-Z0-9_]{1,64}$/D',$e->getMessage()))throw $e;
+            throw new \RuntimeException('II_CLOUD_AI_DISPATCH_FAILED');
+        }
         $stream=$response->toPsrResponse()->getBody();
         try{
             if($response->status()===402)throw new \RuntimeException('II_CLOUD_AI_BLOCKED_COST');
             if($response->status()===429)throw new \RuntimeException('II_CLOUD_AI_WAIT_QUOTA');
             if(in_array($response->status(),[400,401,403],true))throw new \RuntimeException('II_CLOUD_AI_ACCESS_HOLD');
-            if($response->status()!==200)throw new \RuntimeException('II_CLOUD_AI_UNAVAILABLE');
+            if($response->status()!==200){
+                $http=$response->status();
+                throw new \RuntimeException('II_CLOUD_AI_HTTP_'.($http>=100&&$http<=599?$http:0));
+            }
             $raw='';$deadline=hrtime(true)+25_000_000_000;
             while(!$stream->eof()){
                 if(hrtime(true)>$deadline)throw new \RuntimeException('II_CLOUD_AI_TIMEOUT');
-                $chunk=$stream->read(min(4096,16385-strlen($raw)));
+                try{$chunk=$stream->read(min(4096,16385-strlen($raw)));}
+                catch(\Throwable){throw new \RuntimeException('II_CLOUD_AI_STREAM_READ_FAILED');}
                 if($chunk===''&&!$stream->eof())throw new \RuntimeException('II_CLOUD_AI_READ');
                 $raw.=$chunk;if(strlen($raw)>16384)throw new \RuntimeException('II_CLOUD_AI_RESPONSE_BOUND');
             }
@@ -153,6 +183,7 @@ final class CloudEvidenceModelGateway
         if(!$vault->connected($owner,self::PROVIDER))return $base+['status'=>'HOLD_NO_CREDENTIAL'];
         $store=Cache::store('database');$lock=$store->lock('ii-cloud-ai-gemini-global',150);
         if(!$lock->get())return $base+['status'=>'HOLD_PROVIDER_BUSY'];
+        $stage='CACHE_GATE';
         try{
             if($store->get('ii-cloud-ai-gemini-cost-stop'))return $base+['status'=>'BLOCKED_COST'];
             if($store->get('ii-cloud-ai-gemini-cooldown'))return $base+['status'=>'HOLD_PROVIDER_COOLDOWN'];
@@ -167,16 +198,21 @@ final class CloudEvidenceModelGateway
                 $day='ii-cloud-ai-gemini-day:'.now('UTC')->toDateString();
                 $n=$store->get($day,0);
                 if(!is_int($n)||$n<0||$n>=self::DAILY_LIMIT)return $base+['status'=>'HOLD_LOCAL_DAILY_CAP'];
+                $stage='CREDENTIAL_READ';
                 $key=$vault->key($owner,self::PROVIDER);
                 if($generation!==$vault->generation($owner,self::PROVIDER))return $base+['status'=>'HOLD_CREDENTIAL_CHANGED'];
                 // Reserve before dispatch. No refund on error/uncertain delivery.
+                $stage='BUDGET_RESERVATION';
                 if(!$store->put($day,$n+1,172800)||$store->get($day)!==$n+1)throw new \RuntimeException('II_CLOUD_AI_BUDGET');
                 $base['requests']=1;
+                $stage='PROVIDER_REQUEST';
                 $r=$this->request($key,$p['body']);
             }
+            $stage='RESULT_VALIDATION';
             if(!is_array($r)||!is_array($r['selected']??null)||!preg_match('/^[a-f0-9]{64}$/D',(string)($r['response_sha256']??'')))throw new \RuntimeException('II_CLOUD_AI_CACHE_INTEGRITY');
             $selection=$this->selected($r['selected'],$p['mapping']);
             $result=array_replace($base,['status'=>'CLOUD_SELECTION_REVIEW_ONLY','cache_hit'=>$cached,'preview_sha256'=>$digest,'ai_selection'=>$selection,'ai_excerpts'=>$this->excerpts($p,$selection),'response_sha256'=>$r['response_sha256'],'reported_tokens'=>$r['reported_tokens']??null,'free_project_review'=>'OWNER_ATTESTED_NOT_PROVIDER_VERIFIED']);
+            $stage='RESULT_PERSISTENCE';
             if($id===null){
                 $result['baseline_metrics']=$this->metrics($p['baseline'],$p['expected']);$result['ai_metrics']=$this->metrics($selection,$p['expected']);
                 $pass=$result['ai_metrics']['f1'] >= $result['baseline_metrics']['f1'];
@@ -189,7 +225,16 @@ final class CloudEvidenceModelGateway
             $reason=preg_match('/^II_CLOUD_AI_[A-Z0-9_]{1,64}$/D',$e->getMessage())?$e->getMessage():'II_CLOUD_AI_UNAVAILABLE';
             if($reason==='II_CLOUD_AI_BLOCKED_COST')$store->forever('ii-cloud-ai-gemini-cost-stop',true);
             if(in_array($reason,['II_CLOUD_AI_WAIT_QUOTA','II_CLOUD_AI_ACCESS_HOLD'],true))$store->put('ii-cloud-ai-gemini-cooldown',true,86400);
-            return $base+['status'=>'BASELINE_FALLBACK','reason'=>$reason];
+            elseif(in_array($reason,['II_CLOUD_AI_HTTP_408','II_CLOUD_AI_HTTP_500','II_CLOUD_AI_HTTP_502','II_CLOUD_AI_HTTP_503','II_CLOUD_AI_HTTP_504'],true))$store->put('ii-cloud-ai-gemini-cooldown',true,60);
+            // Persist only fixed codes and bounded scalar metadata, not provider
+            // messages, payloads, credentials, raw response or stack traces.
+            try{
+                $store->put('ii-cloud-ai-last-failure:'.$owner,[
+                    'reason'=>$reason,'stage'=>$stage,'recorded_at'=>now('UTC')->toIso8601String(),
+                    'requests_reserved'=>$base['requests'],'model'=>self::MODEL,
+                ],86400);
+            }catch(\Throwable){}
+            return $base+['status'=>'BASELINE_FALLBACK','reason'=>$reason,'diagnostic_stage'=>$stage];
         }finally{$lock->release();}
     }
 }
