@@ -269,6 +269,21 @@ final class GlobalMarketWorkspaceTest extends TestCase
         self::assertFalse($factor['predictive_admitted']);
         self::assertSame($f['id'],$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff)['id']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
+        // Mixed fixture: actual prices, explicitly synthetic notice. No
+        // assertion that a real release occurred or caused these changes.
+        $eventDate=$last[15]['date'];$link='https://www.federalreserve.gov/newsevents/ii-synthetic-ci-notice.htm';
+        $pub=(new \DateTimeImmutable($eventDate.' 17:00:00',new \DateTimeZone('UTC')))->format('D, d M Y H:i:s').' GMT';
+        $xml='<rss version="2.0"><channel><item><title>CI synthetic notice - not a real event</title><link>'.$link.'</link><pubDate>'.$pub.'</pubDate></item></channel></rss>';
+        foreach(\App\Services\EconomicEventWarehouse::parse('FED_MONETARY',$xml) as $notice){
+            DB::table('ii_economic_event_versions')->insert(['user_id'=>$owner->id,'provider'=>'FED_MONETARY','feed_sha256'=>hash('sha256',$xml),'observed_at'=>$day.' 23:00:00']+$notice);
+        }
+        $impact=$this->benchmark('event_impact_actual_prices_synthetic_notice',fn()=>app(\App\Services\EconomicEventImpact::class)->study($owner->id,'FED_MONETARY',hash('sha256',$link),'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$cutoff,3),$queries,$sqlMs);
+        self::assertSame('RETROSPECTIVE_REACTION_ONLY',$impact['status']);
+        self::assertSame($last[14]['date'],$impact['measurement']['anchor']['date']);
+        self::assertSame($last[18]['date'],$impact['measurement']['outcome']['date']);
+        self::assertEqualsWithDelta(100*($last[18]['close']/$last[14]['close']-1),$impact['measurement']['raw_close_change_pct'],1e-8);
+        self::assertFalse($impact['causal_attribution_verified']);self::assertFalse($impact['predictive_admitted']);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
         $this->travelBack();
         DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);
         $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertStatus(503);

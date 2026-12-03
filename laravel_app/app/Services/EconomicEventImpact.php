@@ -106,14 +106,14 @@ final class EconomicEventImpact
             $pre=array_slice($pre,-61);$after=array_slice($after,0,$post);
             $anchor=end($pre);$last=end($after);
             // Reject stale endpoints. Not a claim of complete trading calendar.
-            if((new \DateTimeImmutable($anchor['date']))->diff($day->setTime(0,0))->days>7||(new \DateTimeImmutable($eventDay))->diff(new \DateTimeImmutable($after[0]['date']))->days>7)return $finish($base+['status'=>'HOLD_STALE_ENDPOINT']);
+            if((new \DateTimeImmutable($anchor['date']))->diff(new \DateTimeImmutable($eventDay))->days>7||(new \DateTimeImmutable($eventDay))->diff(new \DateTimeImmutable($after[0]['date']))->days>7)return $finish($base+['status'=>'HOLD_STALE_ENDPOINT']);
             $preChanges=$this->changes($pre);$postChanges=$this->changes($after);
             $raw=100*($last['close']/$anchor['close']-1);
-            $base['measurement']=['definition'=>'LAST_OBSERVED_PRE_EVENT_CLOSE_TO_NTH_OBSERVED_POST_EVENT_CLOSE','event_day_close_excluded'=>true,'includes_unresolved_event_day_and_overnight_move'=>true,'anchor'=>$anchor,'outcome'=>$last,'post_observations'=>count($after),'raw_close_change_pct'=>$raw,'pre_daily_volatility_pct'=>$this->sd($preChanges),'post_daily_volatility_pct'=>$this->sd($postChanges),'pre_return_observations'=>count($preChanges),'post_return_observations'=>count($postChanges),'event_observed_before_event_day'=>$event['observed_at']<$day->setTime(0,0)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'evidence'=>$this->evidence($s)];
+            $base['measurement']=['definition'=>'LAST_OBSERVED_PRE_EVENT_CLOSE_TO_NTH_OBSERVED_POST_EVENT_CLOSE','volatility_definition'=>'SAMPLE_SD_OF_WITHIN_SIDE_CONSECUTIVE_OBSERVED_CLOSE_CHANGES','outcome_horizon_verified'=>false,'event_day_close_excluded'=>true,'includes_unresolved_event_day_and_overnight_move'=>true,'anchor'=>$anchor,'outcome'=>$last,'post_observations'=>count($after),'raw_close_change_pct'=>$raw,'pre_daily_volatility_pct'=>$this->sd($preChanges),'post_daily_volatility_pct'=>$this->sd($postChanges),'pre_return_observations'=>count($preChanges),'post_return_observations'=>count($postChanges),'event_observed_before_event_day'=>$event['observed_at']<$day->setTime(0,0)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'evidence'=>$this->evidence($s)];
             if($benchmark!==null){
                 $b=$this->series($owner,$benchmark,$benchmarkSource,$from,$to,$cutoff);
                 $dates=array_column(array_merge($pre,$after),'date');
-                $matched=$b?array_values(array_filter($b['rows'],fn($r)=>in_array($r['date'],$dates,true))):[];
+                $matched=$b?array_values(array_filter($b['rows'],fn($r)=>$r['date']>=$dates[0]&&$r['date']<=end($dates)&&$r['date']!==$eventDay)):[];
                 if(!$b||substr(strrchr($benchmark,'@'),1)!==$mic||$b['currency']!==$s['currency']||$b['price_basis']!==$s['price_basis']||$b['source']!==$s['source']||array_column($matched,'date')!==$dates){
                     $base['comparison']=['status'=>'HOLD_INCOMPARABLE_BENCHMARK'];
                 }else{

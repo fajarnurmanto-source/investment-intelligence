@@ -56,4 +56,23 @@ final class EconomicEventImpactTest extends TestCase {
   $other=User::factory()->create();
   $this->expectExceptionMessage('II_IMPACT_OWNER');$s->study($other->id,'FED_MONETARY',str_repeat('a',64),'2330@XTAI','TWSE_DAILY','2025-03-02');
  }
+
+ public function test_release_and_filing_evidence_do_not_invent_surprise_or_issuer_link():void{
+  $u=$this->owner();$this->travelTo(now('UTC')->setDate(2025,3,1)->startOfDay());
+  $raw='<html><body><pre>Transmission of material in this release is embargoed until 8:30 a.m. (ET) Wednesday, February 12, 2025 USDL-25-9999 CONSUMER PRICE INDEX - JANUARY 2025 The Consumer Price Index for All Urban Consumers (CPI-U) increased 0.6 percent on a seasonally adjusted basis in January, after rising 0.4 percent in December. Over the last 12 months, the all items index increased 3.1 percent before seasonal adjustment.</pre></body></html>';
+  $d='2025-02-12';
+  DB::table('ii_market_history_evidence')->insert(['user_id'=>$u->id,'source'=>'BLS_CPI_RELEASE','identity'=>$d,'sha256'=>hash('sha256',$raw),'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>\App\Services\BlsCpiReleaseSource::url($d),'acquired_at'=>now('UTC')]);
+  $subject='0000320193-001';$accession='0000320193-25-000001';
+  $raw=json_encode(['accessionNumber'=>[$accession],'filingDate'=>['2025-02-14'],'reportDate'=>['2025-02-13'],'acceptanceDateTime'=>['2025-02-14T18:30:00Z'],'form'=>['8-K'],'items'=>['2.01'],'primaryDocument'=>['fixture.htm']],JSON_THROW_ON_ERROR);
+  DB::table('ii_official_market_reference_archives')->insert(['user_id'=>$u->id,'source'=>'SEC_OLDER_SUBMISSIONS','subject'=>$subject,'sha256'=>hash('sha256',$raw),'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>\App\Services\OfficialMarketReferenceArchive::spec('SEC_OLDER_SUBMISSIONS',$subject),'rights_reference'=>'Fixture research only','acquired_at'=>now('UTC')]);
+  $this->travel(1)->days();Http::preventStrayRequests();Http::fake();
+  $s=app(EconomicEventImpact::class);
+  $r=$s->study($u->id,'BLS_CPI_RELEASE',$d,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE','2025-03-02');
+  self::assertSame('HOLD_NO_PRICE_SERIES',$r['status']);self::assertSame('2025-02-12 13:30:00',$r['event']['published_at']);
+  self::assertSame(0.6,$r['event']['actual']['cpi_u_mom_sa_pct']);self::assertNull($r['event']['consensus']);self::assertNull($r['event']['surprise']);
+  $r=$s->study($u->id,'SEC_OLDER_SUBMISSIONS',$subject,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE','2025-03-02',3,null,null,$accession);
+  self::assertSame('HOLD_ISSUER_LINK',$r['status']);self::assertSame('SEC:0000320193',$r['event']['issuer_id']);
+  self::assertSame('FILING_METADATA_CANDIDATE',$r['event']['kind']);self::assertFalse($r['causal_attribution_verified']);
+  Http::assertNothingSent();
+ }
 }
