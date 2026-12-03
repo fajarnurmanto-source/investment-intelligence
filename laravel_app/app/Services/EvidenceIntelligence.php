@@ -76,6 +76,17 @@ final class EvidenceIntelligence
         foreach($groups as $key=>$items)if(count(array_unique(array_column($items,'value'),SORT_REGULAR))>1)$out[]=['metric_scope'=>$key,'status'=>'REVISION_OR_CONFLICT_REVIEW','evidence'=>$items,'resolved_value'=>null];
         return $out;
     }
+    /** Discover already held publisher notices, not a network crawl. Keyset
+     * paging is explicit; never imply the current page is a complete corpus. */
+    public function discover(int $owner,string $source,string $cutoff,?string $after=null):array{
+        $this->owner($owner);$this->scope($cutoff,null);
+        if(!isset(EconomicEventWarehouse::SOURCES[$source])||($after!==null&&!preg_match('/^[a-f0-9]{64}$/D',$after)))throw new \InvalidArgumentException('II_INTELLIGENCE_DISCOVERY_SCOPE');
+        $q=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$source])->where('observed_at','<',$cutoff.' 00:00:00');
+        if($after!==null)$q->where('event_key','>',$after);
+        $keys=$q->select('event_key')->distinct()->orderBy('event_key')->limit(51)->pluck('event_key')->all();
+        $more=count($keys)>50;$keys=array_slice($keys,0,50);
+        return ['source'=>$source,'as_of'=>$cutoff,'references'=>array_map(fn($k)=>['source'=>$source,'subject'=>$k],$keys),'next_after'=>$more?end($keys):null,'has_more'=>$more,'scope'=>'LOCAL_NOTICE_CANDIDATES_NOT_COMPLETE_CORPUS','requests'=>0,'predictive_admitted'=>false];
+    }
     public function dossier(int $owner,array $refs,string $cutoff,?string $identity=null,?int $snapshotId=null):array{
         $this->owner($owner);$this->scope($cutoff,$identity);$refs=$this->requests($refs);
         return DB::transaction(function()use($owner,$refs,$cutoff,$identity,$snapshotId){
@@ -95,7 +106,7 @@ final class EvidenceIntelligence
                     if(!in_array($e['category'],self::TOPICS,true)||!preg_match('/^[a-f0-9]{64}$/D',$e['sha256']))throw new \RuntimeException('II_INTELLIGENCE_SOURCE_PARITY');
                     $id=$this->hash(['ref'=>$ref,'sha256'=>$e['sha256'],'observed_at'=>$e['observed_at']]);
                     $d=['document_id'=>$id,'event'=>$e,'relevance'=>$this->relevance($owner,$e,$identity,$cutoff),
-                        'source_class'=>'DIRECT_PUBLISHER_METADATA_OR_RELEASE','integrity_status'=>'LOCAL_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,
+                        'source_class'=>'DIRECT_PUBLISHER_METADATA_OR_RELEASE','integrity_status'=>$e['kind']==='PUBLICATION_NOTICE'?'NORMALIZED_NOTICE_HASH_CHECKED':'RAW_ARCHIVE_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,
                         'rights_status'=>'LOCAL_RESEARCH_ONLY_NO_AI_EXPORT_APPROVAL','content_handling'=>'UNTRUSTED_DATA'];
                     $docs[$id]=$d;
                     foreach($this->claims($e,$id) as $claim)$claims[$claim['claim_id']]=$claim;

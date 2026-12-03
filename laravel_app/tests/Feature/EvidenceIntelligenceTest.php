@@ -65,4 +65,25 @@ final class EvidenceIntelligenceTest extends TestCase {
   $this->expectExceptionMessage('II_INTELLIGENCE_OWNER');
   app(EvidenceIntelligence::class)->dossier($u->id,[['source'=>'FED_MONETARY','subject'=>str_repeat('a',64)]],'2025-03-02');
  }
+
+ public function test_local_discovery_and_numeric_conflict_remain_unresolved():void{
+  $u=$this->owner();$this->travelTo(now('UTC')->setDate(2025,3,1)->startOfDay());$ref=$this->notice($u->id);
+  $s=app(EvidenceIntelligence::class);
+  self::assertSame([],$s->discover($u->id,'FED_MONETARY','2025-03-01')['references']);
+  $refs=[];
+  foreach(['2025-02-12'=>'Wednesday','2025-02-13'=>'Thursday'] as $date=>$weekday){
+   $number=$date==='2025-02-12'?'0.6':'0.7';
+   $day=substr($date,-2);
+   $raw='<html><body><pre>Transmission of material in this release is embargoed until 8:30 a.m. (ET) '.$weekday.', February '.$day.', 2025 USDL-25-9999 CONSUMER PRICE INDEX - JANUARY 2025 The Consumer Price Index for All Urban Consumers (CPI-U) increased '.$number.' percent on a seasonally adjusted basis in January, after rising 0.4 percent in December. Over the last 12 months, the all items index increased 3.1 percent before seasonal adjustment.</pre></body></html>';
+   DB::table('ii_market_history_evidence')->insert(['user_id'=>$u->id,'source'=>'BLS_CPI_RELEASE','identity'=>$date,'sha256'=>hash('sha256',$raw),'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>\App\Services\BlsCpiReleaseSource::url($date),'acquired_at'=>now('UTC')]);
+   $refs[]=['source'=>'BLS_CPI_RELEASE','subject'=>$date];
+  }
+  $this->travel(1)->days();
+  $found=$s->discover($u->id,'FED_MONETARY','2025-03-02');
+  self::assertSame([$ref],$found['references']);self::assertFalse($found['has_more']);
+  $d=$s->dossier($u->id,$refs,'2025-03-02');
+  self::assertCount(2,$d['documents']);self::assertCount(1,$d['conflicts']);
+  self::assertSame('REVISION_OR_CONFLICT_REVIEW',$d['conflicts'][0]['status']);self::assertNull($d['conflicts'][0]['resolved_value']);self::assertSame('PARTIAL_REVIEW_REQUIRED',$d['status']);
+  self::assertFalse($d['predictive_admitted']);Http::assertSentCount(1);
+ }
 }

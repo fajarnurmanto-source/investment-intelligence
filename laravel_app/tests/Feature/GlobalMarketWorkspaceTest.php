@@ -283,6 +283,11 @@ final class GlobalMarketWorkspaceTest extends TestCase
         self::assertSame($last[18]['date'],$impact['measurement']['outcome']['date']);
         self::assertEqualsWithDelta(100*($last[18]['close']/$last[14]['close']-1),$impact['measurement']['raw_close_change_pct'],1e-8);
         self::assertFalse($impact['causal_attribution_verified']);self::assertFalse($impact['predictive_admitted']);
+        $dossier=$this->benchmark('evidence_intelligence_linked_snapshot',fn()=>app(\App\Services\EvidenceIntelligence::class)->dossier($owner->id,[['source'=>'FED_MONETARY','subject'=>hash('sha256',$link)]],$cutoff,'AAPL@XNAS',$f['id']),$queries,$sqlMs);
+        self::assertSame($f['snapshot_sha256'],$dossier['snapshot']['snapshot_sha256']);
+        self::assertCount(1,$dossier['documents']);self::assertCount(4,$dossier['claims']);
+        self::assertSame('NORMALIZED_NOTICE_HASH_CHECKED',$dossier['documents'][0]['integrity_status']);
+        self::assertFalse($dossier['predictive_admitted']);self::assertFalse($dossier['llm_connected']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
         $this->travelBack();
         DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);

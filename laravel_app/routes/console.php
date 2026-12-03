@@ -443,18 +443,19 @@ Artisan::command('ii:event-impact {--user=} {--event-source=} {--subject=} {--id
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_IMPACT_FAILED');return 1;}
 })->purpose('Cutoff-bounded retrospective event reaction; no causal or predictive claim');
 
-Artisan::command('ii:evidence-intelligence {action : definitions|dossier|review} {--user=} {--refs=} {--as-of=} {--identity=} {--snapshot=} {--proposal=}',function(){
+Artisan::command('ii:evidence-intelligence {action : definitions|discover|dossier|review} {--user=} {--source=} {--after=} {--refs=} {--as-of=} {--identity=} {--snapshot=} {--proposal=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_INTELLIGENCE_OWNER');
   $s=app(\App\Services\EvidenceIntelligence::class);
   $raw=(string)$this->option('refs');
   if(strlen($raw)>32768)throw new \InvalidArgumentException('II_INTELLIGENCE_REFS');
-  $refs=$this->argument('action')==='definitions'?[]:json_decode($raw,true,12,JSON_THROW_ON_ERROR);
+  $refs=in_array($this->argument('action'),['definitions','discover'],true)?[]:json_decode($raw,true,12,JSON_THROW_ON_ERROR);
   $snapshot=$this->option('snapshot')===null?null:filter_var($this->option('snapshot'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if($snapshot===false)throw new \InvalidArgumentException('II_INTELLIGENCE_SNAPSHOT_SCOPE');
   $r=match($this->argument('action')){
    'definitions'=>$s->definitions(),
+   'discover'=>$s->discover($owner,(string)$this->option('source'),(string)$this->option('as-of'),$this->option('after')),
    'dossier'=>$s->dossier($owner,$refs,(string)$this->option('as-of'),$this->option('identity'),$snapshot),
    'review'=>$s->review($owner,$refs,(string)$this->option('as-of'),(string)$this->option('proposal'),$this->option('identity'),$snapshot),
    default=>throw new \InvalidArgumentException('II_INTELLIGENCE_ACTION')

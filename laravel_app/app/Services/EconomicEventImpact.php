@@ -30,7 +30,7 @@ final class EconomicEventImpact
             $r=app(EconomicEventWarehouse::class)->event($owner,$source,$subject,$cutoff);
             if(!$r)return null;
             $e=$r['event'];$p=json_decode($e['payload'],true,16,JSON_THROW_ON_ERROR);
-            if($p['published_at']!==$e['published_at']||$p['source_url']!==$e['source_url']||$p['title']!==$e['title']||hash('sha256',$p['source_url'])!==$subject)throw new \RuntimeException('II_IMPACT_EVENT_PARITY');
+            if($p['published_at']!==$e['published_at']||$p['source_url']!==$e['source_url']||$p['title']!==$e['title']||$e['category']!==EconomicEventWarehouse::SOURCES[$source][1]||($p['kind']??null)!=='PUBLICATION_NOTICE'||hash('sha256',$p['source_url'])!==$subject)throw new \RuntimeException('II_IMPACT_EVENT_PARITY');
             return ['source'=>$source,'subject'=>$subject,'kind'=>'PUBLICATION_NOTICE','category'=>$e['category'],'title'=>$p['title'],'published_at'=>$this->utc($p['published_at']),'observed_at'=>$this->utc($r['locally_observed_at']),'sha256'=>$e['version_hash'],'source_url'=>$p['source_url'],'actual'=>null,'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
         }
         if($source==='BLS_CPI_RELEASE'){

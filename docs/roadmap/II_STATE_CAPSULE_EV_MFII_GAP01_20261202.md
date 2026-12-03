@@ -68,3 +68,5 @@ GAP07 9caee47 BYOK Laravel PASS: 309 passed, 7 skipped, 2865 assertions; synthet
 GAP08 exact date alignment, mixed actual-price/synthetic-event acceptance, BLS/SEC evidence guard regressions added. No real event study claim, no deployment.
 
 6d56e4b 15/15 PASS. GAP09 local EvidenceIntelligence V1 dossier, shared event resolver, source-bound claims, exact proposal validation, revision/conflict review, PIT snapshot linkage, owner/cutoff, no FRED/BYOK/cloud LLM/training. No actual LLM runtime connected. CI pending, production untouched; GAP09 remains open.
+
+GAP09 follow-up: bounded local notice discovery by owner/source/cutoff and keyset pagination, normalized notice hash distinguished from original-byte archives, source category parity, synthetic CPI conflicting metric values remain unresolved, mixed actual-price/synthetic-notice snapshot linkage benchmark. No complete corpus, real LLM, independent credibility or actual event claim. New CI pending.
