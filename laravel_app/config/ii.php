@@ -12,6 +12,11 @@ return [
         'document_processing' => env('II_LOCAL_AI_DOCUMENT_PROCESSING', false),
         'document_review_sha256' => env('II_LOCAL_AI_DOCUMENT_REVIEW_SHA256', ''),
     ],
+    // Cloud inference is optional, off until explicitly enabled. No billing API.
+    'cloud_ai' => [
+        'enabled' => env('II_CLOUD_AI_ENABLED', false),
+        'document_review_sha256' => env('II_CLOUD_AI_DOCUMENT_REVIEW_SHA256', ''),
+    ],
     'official_connectors' => [
         'sec_companyfacts' => [
             'host' => 'data.sec.gov',

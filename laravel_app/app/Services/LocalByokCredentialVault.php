@@ -17,6 +17,7 @@ final class LocalByokCredentialVault
         return match ($provider) {
             'marketdata' => ByokRightsPolicy::RESTRICTED,
             'twelve_data' => 'LICENSED_FEED_CREDENTIAL_ONLY',
+            'gemini_ai' => 'FREE_PROJECT_AI_CREDENTIAL_ONLY',
             default => throw new \InvalidArgumentException('BYOK_PROVIDER_UNSUPPORTED'),
         };
     }
