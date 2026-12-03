@@ -41,7 +41,16 @@
    @endif
   @endif
   @if($result)
-   <p role="status">{{ $result['status'] }}</p>
+   <p role="status">{{ match($result['reason']??$result['status']) {
+       'II_CLOUD_AI_WAIT_QUOTA','HOLD_PROVIDER_COOLDOWN'=>'Penyedia AI membatasi permintaan. Analisis lokal tetap tersedia; jangan mengulang pengiriman saat pembatasan aktif.',
+       'II_CLOUD_AI_BLOCKED_COST','BLOCKED_COST'=>'AI dihentikan untuk melindungi anggaran Rp0.',
+       'II_CLOUD_AI_ACCESS_HOLD'=>'Penyedia menolak akses atau parameter. Periksa status proyek dan model, tanpa mengaktifkan billing.',
+       'HOLD_LOCAL_DAILY_CAP'=>'Batas harian II tercapai. Gunakan hasil lokal.',
+       'SYNTHETIC_CLOUD_QUALIFICATION_PASS'=>'Uji AI berhasil.',
+       default=>'Hasil pemeriksaan AI tersedia di bawah.',
+   } }}</p>
+   <p><small>{{ $result['status'] }}</small></p>
+   <p><a href="{{ route('ii.cloud-ai.index') }}">Kembali ke Pengaturan AI</a></p>
    <p>Permintaan jaringan: {{ $result['requests'] }}. Hasil tetap kandidat penelitian, bukan prediksi.</p>
    @if(isset($result['ai_metrics']))<p>F1 tanpa AI: {{ round($result['baseline_metrics']['f1'],3) }} · F1 AI: {{ round($result['ai_metrics']['f1'],3) }}</p>@endif
    @if(isset($result['baseline_excerpts']))<h3>Hasil tanpa AI</h3>@forelse($result['baseline_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif

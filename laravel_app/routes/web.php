@@ -39,10 +39,10 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
         // Local-user BYOK; no provider key or market payload leaves this device.
         Route::get('/data-sources', [LocalByokController::class, 'index'])->name('byok.index');
         Route::get('/ai-settings', [\App\Http\Controllers\CloudAiSettingsController::class,'index'])->name('cloud-ai.index');
-        Route::post('/ai-settings/connect', [\App\Http\Controllers\CloudAiSettingsController::class,'connect'])->middleware('throttle:3,1')->name('cloud-ai.connect');
-        Route::post('/ai-settings/disconnect', [\App\Http\Controllers\CloudAiSettingsController::class,'disconnect'])->middleware('throttle:3,1')->name('cloud-ai.disconnect');
-        Route::post('/ai-settings/preview', [\App\Http\Controllers\CloudAiSettingsController::class,'preview'])->middleware('throttle:6,1')->name('cloud-ai.preview');
-        Route::post('/ai-settings/run', [\App\Http\Controllers\CloudAiSettingsController::class,'run'])->middleware('throttle:2,1')->name('cloud-ai.run');
+        Route::post('/ai-settings/connect', [\App\Http\Controllers\CloudAiSettingsController::class,'connect'])->middleware('throttle:ii-ai-credentials')->name('cloud-ai.connect');
+        Route::post('/ai-settings/disconnect', [\App\Http\Controllers\CloudAiSettingsController::class,'disconnect'])->middleware('throttle:ii-ai-credentials')->name('cloud-ai.disconnect');
+        Route::post('/ai-settings/preview', [\App\Http\Controllers\CloudAiSettingsController::class,'preview'])->middleware('throttle:ii-ai-preview')->name('cloud-ai.preview');
+        Route::post('/ai-settings/run', [\App\Http\Controllers\CloudAiSettingsController::class,'run'])->middleware('throttle:ii-ai-run')->name('cloud-ai.run');
         Route::post('/data-sources/connect', [LocalByokController::class, 'connect'])
             ->middleware('throttle:3,1')->name('byok.connect');
         Route::post('/data-sources/disconnect', [LocalByokController::class, 'disconnect'])

@@ -13,7 +13,7 @@ final class CloudEvidenceModelGateway
     public const MODEL='gemini-3.5-flash-lite';
     public const PROVIDER='gemini_ai';
     public const CONTRACT='II_CLOUD_EVIDENCE_V1';
-    private const URL='https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+    public const URL='https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
     private const DAILY_LIMIT=10;
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_CLOUD_AI_OWNER');
@@ -65,12 +65,13 @@ final class CloudEvidenceModelGateway
         return ['precision'=>$p,'recall'=>$r,'f1'=>$p+$r>0?2*$p*$r/($p+$r):0.0,'false_positive'=>count($selected)-$tp,'false_negative'=>count($expected)-$tp];
     }
     private function request(string $key,array $body):array{
-        $response=Http::acceptJson()->asJson()->withHeaders(['x-goog-api-key'=>$key])->connectTimeout(4)->timeout(25)
+        $encoded=$this->json($body);
+        $response=app(CloudEvidenceDispatchPermit::class)->dispatch($key,$encoded,fn()=>Http::acceptJson()->asJson()->withBody($encoded,'application/json')->withHeaders(['x-goog-api-key'=>$key])->connectTimeout(4)->timeout(25)
             ->withOptions(['allow_redirects'=>false,'proxy'=>'','stream'=>true,'read_timeout'=>8])
             ->withRequestMiddleware(function($r)use($key){
                 if((string)$r->getUri()!==self::URL||$r->getMethod()!=='POST'||$r->getHeaderLine('x-goog-api-key')!==$key||$r->hasHeader('Authorization')||$r->hasHeader('Cookie')||$r->hasHeader('Proxy-Authorization'))throw new \RuntimeException('II_CLOUD_AI_BOUNDARY');
                 return $r;
-            })->post(self::URL,$body);
+            })->post(self::URL));
         $stream=$response->toPsrResponse()->getBody();
         try{
             if($response->status()===402)throw new \RuntimeException('II_CLOUD_AI_BLOCKED_COST');

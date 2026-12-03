@@ -69,8 +69,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Production autoload refresh failed.' }
     & php artisan package:discover --ansi
     if ($LASTEXITCODE -ne 0) { throw 'Laravel package discovery failed.' }
-    & php artisan optimize:clear
-    if ($LASTEXITCODE -ne 0) { throw 'Laravel cache reset failed.' }
+    & php artisan optimize:clear --except=cache
+    if ($LASTEXITCODE -ne 0) { throw 'Laravel bootstrap cache reset failed.' }
+    Write-Host 'II_APPLICATION_CACHE_PRESERVED=PASS'
     & php artisan migrate --force
     if ($LASTEXITCODE -ne 0) { throw 'Laravel migration failed.' }
     foreach ($command in @('config:cache', 'event:cache', 'route:cache', 'view:cache')) {
