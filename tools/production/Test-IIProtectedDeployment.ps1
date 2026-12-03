@@ -9,6 +9,9 @@ function Assert-True([bool]$Condition,[string]$Label) {
     if (-not $Condition) { throw "ASSERT_FAILED=$Label" }
     Write-Host "ASSERT_PASS=$Label"
 }
+$deploymentSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Deploy-IIProduction.ps1') -Raw
+Assert-True ($deploymentSource -match '(?m)^\s*& php artisan optimize:clear --except=cache\s*$') 'deployment clears bootstrap caches without deleting application quota ledger'
+Assert-True ($deploymentSource -notmatch '(?m)^\s*& php artisan (?:cache:clear|optimize:clear)\s*$') 'deployment never flushes application cache'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('ii-cutover-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
