@@ -114,7 +114,8 @@ final class ScientificValidationReadiness
         }
         return $this->seal(['contract'=>self::CONTRACT,'status'=>'SYNTHETIC_DIAGNOSTICS_ONLY','scenario'=>$scenario,
             'competition_report_sha256'=>$r['report_sha256'],'folds'=>$rows,'decision'=>'ABSTAIN',
-            'monitoring_status'=>'RETROSPECTIVE_SYNTHETIC_NOT_LIVE','multiple_testing_status'=>'NOT_CORRECTED',
+            'monitoring_status'=>'RETROSPECTIVE_SYNTHETIC_NOT_LIVE','multiple_testing_status'=>'SYNTHETIC_FIXED_FAMILY_HOLM_ONLY',
+            'scientific_diagnostics'=>$r['scientific_diagnostics'],
             'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0]);
     }
 }
