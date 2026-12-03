@@ -488,3 +488,17 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DOCUMENT_FAILED');return 1;}
 })->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');
+
+
+Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal}',function(){
+ try{
+  $s=app(\App\Services\ScientificValidationReadiness::class);
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $r=match($this->argument('action')){
+   'inspect'=>$owner?$s->inspect($owner):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
+   'synthetic'=>$s->synthetic((string)$this->option('scenario')),
+   default=>throw new \InvalidArgumentException('II_VALIDATION_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_VALIDATION_FAILED');return 1;}
+})->purpose('Read-only scientific cohort and synthetic decision/monitoring diagnostics; no admission');
