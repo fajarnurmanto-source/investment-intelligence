@@ -43,7 +43,25 @@ final class TwseMonthlyHistorySource
             $key=['user_id'=>$owner,'code'=>$code,'month'=>$month];
             $table=DB::table('ii_twse_monthly_receipts');
             $old=(clone $table)->where($key)->first();
-            if($old && $old->status==='STORED') return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>(int)$old->observations];
+            if($old && $old->status==='STORED'){
+                try {
+                    if(!is_string($old->raw_base64)||strlen($old->raw_base64)>1398104||$old->rights_reference!==self::RIGHTS||$old->source_url!==self::URL.'?date='.str_replace('-','',$month).'01&stockNo='.$code.'&response=json')throw new \RuntimeException('II_TWSE_MONTH_INTEGRITY');
+                    $raw=base64_decode($old->raw_base64,true);
+                    if($raw===false||!hash_equals($old->source_sha256,hash('sha256',$raw)))throw new \RuntimeException('II_TWSE_MONTH_INTEGRITY');
+                    $review=$this->normalize($raw,$code,$month);
+                    if(count($review['rows'])!==(int)$old->observations)throw new \RuntimeException('II_TWSE_MONTH_COUNT');
+                    $stored=DB::table('ii_twse_history')->where('user_id',$owner)->where('identity',$code.'@XTAI')->whereIn('date',array_column($review['rows'],'date'))->get()->keyBy('date');
+                    foreach($review['rows'] as $row){
+                        $v=$stored->get($row['date']);
+                        if(!$v)throw new \RuntimeException('II_TWSE_MONTH_PARITY');
+                        foreach(['open','high','low','close','volume'] as $f)if((float)$v->$f!==$row[$f])throw new \RuntimeException('II_TWSE_MONTH_PARITY');
+                    }
+                    return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>count($review['rows'])];
+                }catch(\Throwable){
+                    // Keep original and receipt intact for diagnosis, never overwrite on a mismatch.
+                    return ['status'=>'REVIEW_REQUIRED','requests'=>0,'observations'=>0,'reason'=>'II_TWSE_MONTH_LOCAL_INTEGRITY'];
+                }
+            }
             if((clone $table)->where('status','BLOCKED_COST')->exists()) return ['status'=>'BLOCKED_COST','requests'=>0];
             if((clone $table)->where('next_attempt_at','>',now('UTC'))->where(function($q)use($key){$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA'])->orWhere(fn($s)=>$s->where($key));})->exists()) return ['status'=>'WAIT','requests'=>0];
             $url=self::URL.'?date='.str_replace('-','',$month).'01&stockNo='.$code.'&response=json';

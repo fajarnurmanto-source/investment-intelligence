@@ -1,0 +1,53 @@
+@extends('ii.layout')
+@section('title','Pengaturan AI')
+@section('surface','ii-light-content')
+@section('content')
+<div style="max-width:850px;margin:auto;display:grid;gap:18px;min-width:0">
+ <header><p class="eyebrow">Pengaturan</p><h1>AI untuk riset bukti</h1><p>Gemini 3.5 Flash-Lite · pemrosesan di server penyedia. II tetap berfungsi tanpa AI.</p></header>
+ @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
+ <article class="panel">
+  <h2>Akun penyedia</h2>
+  <p>{{ !$enabled ? 'AI dinonaktifkan oleh pengaturan keamanan' : ($connected ? 'AI siap digunakan setelah persetujuan' : 'AI belum aktif — hubungkan akun gratis Anda') }}</p>
+  <p>Gunakan proyek khusus Free Tier tanpa billing aktif. API key bukan bukti biaya nol. Google dapat menggunakan konten Free Tier untuk peningkatan produk. Jangan kirim data rahasia atau berlisensi terbatas.</p>
+  <p><a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a> · <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Harga dan Free Tier</a></p>
+  <form method="post" action="{{ route('ii.cloud-ai.connect') }}" autocomplete="off">@csrf
+   <label for="ai-key">API key Gemini</label><input id="ai-key" type="password" name="api_key" required maxlength="512" autocomplete="off">
+   <label for="ai-password">Kata sandi akun II</label><input id="ai-password" type="password" name="password" required maxlength="512" autocomplete="current-password">
+   <label><input type="checkbox" style="width:auto" name="free_project" value="1" required> Saya telah memeriksa proyek ini Free Tier dan billing tidak aktif.</label>
+   <button type="submit" @disabled(!$enabled)>Hubungkan AI (simpan kunci terenkripsi)</button>
+  </form>
+  @if($connected)<form method="post" action="{{ route('ii.cloud-ai.disconnect') }}">@csrf<label for="disconnect-password">Kata sandi akun II</label><input id="disconnect-password" type="password" name="password" required maxlength="512"><button type="submit">Hapus kunci AI</button></form>@endif
+ </article>
+ <article class="panel">
+  <h2>Uji AI dan bukti</h2>
+  <p>Pratinjau tidak mengirim data. Kosongkan ID untuk menguji model dengan data fiktif. Dokumen nyata membutuhkan review hak transfer terpisah.</p>
+  <form method="post" action="{{ route('ii.cloud-ai.preview') }}">@csrf
+   <label for="doc-id">ID dokumen (opsional)</label><input id="doc-id" type="number" min="1" name="document_id">
+   <label for="cutoff">Cutoff UTC (untuk dokumen)</label><input id="cutoff" type="date" name="cutoff">
+   <button type="submit">Pratinjau data yang akan dikirim</button>
+  </form>
+  @if($preview)
+   <p role="status">{{ $preview['status'] }}</p>
+   @if($preview['status']==='PREVIEW_ONLY')
+    <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">{{ json_encode($preview['body'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre>
+    <form method="post" action="{{ route('ii.cloud-ai.run') }}">@csrf
+     <input type="hidden" name="preview_sha256" value="{{ $preview['preview_sha256'] }}">
+     <input type="hidden" name="document_id" value="{{ $preview['document_id'] }}">
+     <input type="hidden" name="cutoff" value="{{ $preview['cutoff'] }}">
+     <label><input type="checkbox" style="width:auto" name="free_project" value="1" required> Saya baru saja memastikan billing proyek tidak aktif.</label>
+     <label><input type="checkbox" style="width:auto" name="approve_transfer" value="1" required> Saya menyetujui pengiriman persis data di atas, termasuk kemungkinan penggunaan oleh provider untuk peningkatan produk.</label>
+     <button type="submit" @disabled(!$enabled||!$connected)>Jalankan AI</button>
+    </form>
+   @endif
+  @endif
+  @if($result)
+   <p role="status">{{ $result['status'] }}</p>
+   <p>Permintaan jaringan: {{ $result['requests'] }}. Hasil tetap kandidat penelitian, bukan prediksi.</p>
+   @if(isset($result['ai_metrics']))<p>F1 tanpa AI: {{ round($result['baseline_metrics']['f1'],3) }} · F1 AI: {{ round($result['ai_metrics']['f1'],3) }}</p>@endif
+   @if(isset($result['baseline_excerpts']))<h3>Hasil tanpa AI</h3>@forelse($result['baseline_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
+   @if(isset($result['ai_excerpts']))<h3>Kandidat pilihan AI</h3>@forelse($result['ai_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
+   @if(isset($result['reason']))<p>{{ $result['reason'] }} — gunakan hasil lokal tanpa AI.</p>@endif
+  @endif
+ </article>
+</div>
+@endsection

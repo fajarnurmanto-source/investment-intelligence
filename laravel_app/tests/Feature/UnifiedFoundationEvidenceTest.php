@@ -1,0 +1,178 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\BulkMarketArchive;
+use App\Services\MarketHistoryCompression;
+use App\Services\ExtendedHistoryQueue;
+use App\Services\ExtendedMarketHistory;
+use App\Services\HistoricalMarketReferenceEvidence;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class UnifiedFoundationEvidenceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function owner():User
+    {
+        $u=User::factory()->create();
+        $u->forceFill(['ii_research_role'=>'analyst'])->save();
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        return $u;
+    }
+
+    public function test_extended_queue_is_disabled_until_authorized_and_stops_on_payment():void
+    {
+        $u=$this->owner();$queue=app(ExtendedHistoryQueue::class);
+        $ids=array_keys(ExtendedMarketHistory::FRED);sort($ids,SORT_STRING);
+        $first=$ids[0];$url=ExtendedMarketHistory::spec('FRED',$first)['url'];
+        Http::preventStrayRequests();Http::fake([$url=>Http::response('',402)]);
+        self::assertSame(5,$queue->seed($u->id,'FRED')['inserted']);
+        self::assertSame(0,$queue->seed($u->id,'FRED')['inserted']);
+        self::assertSame('DISABLED',$queue->tick($u->id,'FRED')['status']);
+        Http::assertNothingSent();
+        $queue->configure($u->id,'FRED',true,'Owner fixture authorization for individual research');
+        self::assertSame('BLOCKED_COST',$queue->tick($u->id,'FRED')['status']);
+        self::assertSame('BLOCKED_COST',$queue->status($u->id,'FRED')['provider_status']);
+        $this->travel(3)->days();
+        self::assertSame(0,$queue->tick($u->id,'FRED')['requests']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_fred_original_reuse_exclusions_and_cutoff_are_explicit():void
+    {
+        $u=$this->owner();$history=app(ExtendedMarketHistory::class);
+        $url=ExtendedMarketHistory::spec('FRED','DGS10')['url'];
+        $raw="observation_date,DGS10\n2025-01-02,4.1\n2025-01-03,.\n2025-01-06,4.2\n";
+        Http::preventStrayRequests();Http::fake([$url=>Http::response($raw,200)]);
+        $r=$history->acquire($u->id,'FRED','DGS10');
+        self::assertSame('STORED',$r['status']);self::assertSame(2,$r['observations']);
+        self::assertSame(1,$r['excluded']);
+        self::assertSame('ALREADY_STORED',$history->acquire($u->id,'FRED','DGS10')['status']);
+        $read=$history->read($u->id,'FRED','DGS10');
+        self::assertSame(['2025-01-03'],$read['excluded_dates']);
+        self::assertFalse($read['pit_verified']);self::assertFalse($read['predictive_admitted']);
+        self::assertNull($history->read($u->id,'FRED','DGS10','2025-01-07'));
+        self::assertCount(1,$history->inventory($u->id));
+        Http::assertSentCount(1);
+        DB::table('ii_market_history_evidence')->where('user_id',$u->id)->update(['sha256'=>str_repeat('0',64)]);
+        $this->expectExceptionMessage('II_TEMPORAL_CONTENT_MISSING');
+        $history->read($u->id,'FRED','DGS10');
+    }
+
+    public function test_attested_actions_never_create_predictive_admission_and_conflict_holds():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $common=['from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        $calendar=$common+['kind'=>'calendar','subject'=>'XNAS','rows'=>[['date'=>'2025-01-02'],['date'=>'2025-01-03']]];
+        $actions=$common+['kind'=>'actions','subject'=>'AAPL@XNAS','rows'=>[['date'=>'2025-01-03','type'=>'SPLIT','new_per_old'=>4,'cash_per_old'=>0]]];
+        $prices=[['date'=>'2025-01-02','close'=>100],['date'=>'2025-01-03','close'=>25]];
+        self::assertSame('HOLD_MISSING_OR_CONFLICTING_COVERAGE',$s->returns($u->id,'AAPL@XNAS',$prices)['status']);
+        foreach([$calendar,$actions] as $p){
+            $raw=json_encode($p,JSON_THROW_ON_ERROR);
+            self::assertSame(1,$s->import($u->id,$raw)['inserted']);
+            self::assertSame(0,$s->import($u->id,$raw)['inserted']);
+        }
+        $r=$s->returns($u->id,'AAPL@XNAS',$prices);
+        self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$r['status']);
+        self::assertEqualsWithDelta(0,$r['rows'][0]['total_return'],1e-12);
+        self::assertFalse($r['predictive_admitted']);self::assertFalse($r['trading_authorized']);
+        $actions['rows'][0]['new_per_old']=2;
+        $s->import($u->id,json_encode($actions,JSON_THROW_ON_ERROR));
+        self::assertSame('CONFLICT',$s->covering($u->id,'actions','AAPL@XNAS','2025-01-02','2025-01-03')['status']);
+        self::assertSame('HOLD_MISSING_OR_CONFLICTING_COVERAGE',$s->returns($u->id,'AAPL@XNAS',$prices)['status']);
+    }
+    public function test_bulk_seed_and_corrupt_archive_quarantine_do_not_block_next_candidate():void
+    {
+        $u=$this->owner();$s=app(BulkMarketArchive::class);
+        $spec=BulkMarketArchive::spec('sp500/AAPL');
+        $next=BulkMarketArchive::spec('hsi/HK0700');
+        Http::preventStrayRequests();Http::fake([$next['url']=>Http::response('',402)]);
+        self::assertSame('DISABLED',$s->tick($u->id)['status']);
+        $s->seed($u->id,'sp500');
+        self::assertSame(0,$s->seed($u->id,'sp500')['inserted']);
+        self::assertSame(count(BulkMarketArchive::group('sp500')),$s->candidates($u->id,'sp500')['total']);
+        // Keep only two explicitly selected jobs in the disposable test database.
+        DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->delete();
+        foreach([$spec,$next] as $item)DB::table('ii_bulk_market_jobs')->insert([
+            'user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'candidate'=>$item['candidate'],'status'=>'QUEUED','attempts'=>0
+        ]);
+        DB::table('ii_bulk_market_archives')->insert([
+            'user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'blob'=>$spec['blob'],
+            'sha256'=>str_repeat('0',64),'raw_base64'=>MarketHistoryCompression::encode('corrupt fixture'),
+            'encoding'=>'gzip_base64','rights_reference'=>'Fixture individual research authorization','acquired_at'=>now('UTC')
+        ]);
+        $s->configure($u->id,true,'Fixture individual research authorization');
+        self::assertSame('REVIEW_REQUIRED',$s->tick($u->id)['status']);
+        Http::assertNothingSent();
+        self::assertSame(1,$s->status($u->id)['unique_archives']);
+        self::assertSame('BLOCKED_COST',$s->tick($u->id)['status']);
+        self::assertSame(1,(int)$s->status($u->id)['jobs']['BLOCKED_COST']);
+        $this->travel(3)->days();
+        self::assertSame(0,$s->tick($u->id)['requests']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_actual_pinned_bulk_archive_is_reused_without_network():void
+    {
+        $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
+        if(!$root)$this->markTestSkipped('Dedicated pinned-source acceptance only.');
+        $u=$this->owner();$s=app(BulkMarketArchive::class);
+        $spec=BulkMarketArchive::spec('sp500/AAPL');
+        $raw=file_get_contents($root.'/history-0.csv');
+        self::assertSame($spec['bytes'],strlen($raw));
+        self::assertSame($spec['blob'],\App\Services\IdxHistoricalSnapshotSource::gitBlobHash($raw));
+        Http::preventStrayRequests();Http::fake([$spec['url']=>Http::response($raw,200)]);
+        $s->configure($u->id,true,'CI pinned fixture scope, no production permission grant');
+        DB::table('ii_bulk_market_jobs')->insert(['user_id'=>$u->id,'source_commit'=>BulkMarketArchive::COMMIT,'candidate'=>$spec['candidate'],'status'=>'QUEUED','attempts'=>0]);
+        self::assertSame('STORED',$s->tick($u->id)['status']);
+        $r=$s->read($u->id,$spec['candidate']);
+        self::assertSame(2718,$r['observations']);self::assertFalse($r['predictive_admitted']);
+        self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        $observed=substr($r['locally_observed_at'],0,10);
+        $after=(new \DateTimeImmutable($observed))->modify('+1 day')->format('Y-m-d');
+        $unified=app(\App\Services\UnifiedHistoricalMarketData::class);
+        self::assertSame('NO_LOCAL_SERIES',$unified->candidate($u->id,$spec['candidate'],'2025-01-01','2025-08-22',$observed)['status']);
+        $bounded=$unified->candidate($u->id,$spec['candidate'],'2025-01-01','2025-08-22',$after);
+        self::assertGreaterThan(0,$bounded['observations']);
+        self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$bounded['information_mode']);
+        self::assertFalse($bounded['predictive_admitted']);
+        DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->update(['status'=>'QUEUED','next_at'=>null]);
+        $this->travel(6)->minutes();
+        self::assertSame(0,$s->tick($u->id)['requests']);
+        self::assertSame(1,$s->status($u->id)['unique_archives']);Http::assertSentCount(1);
+    }
+    public function test_security_alias_does_not_establish_continuity_and_conflicting_interval_holds():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $p=['kind'=>'security_identity','subject'=>'AAPL@XNAS','from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true,'rows'=>[['identity'=>'AAPL@XNAS','security_id'=>'FIXTURE:SECURITY1','issuer_id'=>'FIXTURE:ISSUER1','listing_status'=>'LISTED']]];
+        $s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $r=$s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03');
+        self::assertSame('FIXTURE:SECURITY1',$r['security_id']);self::assertSame('FIXTURE:ISSUER1',$r['issuer_id']);
+        self::assertFalse($r['historical_identity_verified']);self::assertFalse($r['predictive_admitted']);
+        self::assertNull($s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-04')['security_id']);
+        $p['from']='2025-01-03';$p['rows'][0]['security_id']='FIXTURE:SECURITY2';
+        $s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $r=$s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-03');
+        self::assertSame('CONFLICT',$r['status']);self::assertNull($r['security_id']);
+    }
+
+    public function test_equity_cutoff_excludes_later_local_observations_and_never_claims_vintage():void
+    {
+        $u=$this->owner();$s=app(\App\Services\UnifiedHistoricalMarketData::class);
+        $raw=json_encode(['symbol'=>'AAPL','symbol_id'=>41,'timestamp'=>'2025-01-02T00:00:00Z','open'=>100,'high'=>102,'low'=>99,'close'=>101,'volume'=>10000,'is_gap'=>false,'gap_fill_method'=>0])."\n";
+        DB::table('ii_mh_raw_archives')->insert(['user_id'=>$u->id,'source_sha256'=>hash('sha256',$raw),'raw_base64'=>base64_encode($raw),'source_url'=>\App\Services\MarketHistoryRawPilot::URL,'rights_reference'=>\App\Services\MarketHistoryRawPilot::RIGHTS,'symbol_id'=>41,'observations'=>1,'fetched_at'=>'2025-01-04 12:00:00']);
+        Http::preventStrayRequests();Http::fake();
+        $r=$s->read($u->id,'AAPL@XNAS','2025-01-01','2025-01-02','2025-01-04');
+        self::assertSame([],$r['series']);
+        $r=$s->read($u->id,'AAPL@XNAS','2025-01-01','2025-01-02','2025-01-05');
+        self::assertCount(1,$r['series']);self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$r['information_mode']);
+        self::assertFalse($r['series'][0]['pit_verified']);self::assertFalse($r['predictive_admitted']);
+        $tw=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-02','2025-01-05');
+        self::assertSame([],$tw['series']);self::assertFalse($tw['predictive_admitted']);
+        Http::assertNothingSent();
+    }
+}

@@ -1,0 +1,85 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+/** Laravel-native bounded durable coordinator for already allowlisted sources.
+ * Scope-specific owner rights required. No automatic billing, no cross-identity
+ * fallback, no inference of official coverage from a stored file. */
+final class ExtendedHistoryQueue
+{
+    private function owner(int $owner):void{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
+    }
+    private function source(string $source):void{
+        if(!in_array($source,['IDX','FRED'],true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
+    }
+    private function lock(int $owner,string $source){
+        return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
+    }
+    public function configure(int $owner,string $source,bool $enabled,string $rights=''):array{
+        $this->owner($owner);$this->source($source);$rights=trim($rights);
+        if($enabled&&(strlen($rights)<20||strlen($rights)>500))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_RIGHTS');
+        return $this->lock($owner,$source)->block(2,function()use($owner,$source,$enabled,$rights){
+            $key=['user_id'=>$owner,'source'=>$source];
+            $old=DB::table('ii_extended_history_policies')->where($key)->first();
+            DB::table('ii_extended_history_policies')->updateOrInsert($key,[
+                'enabled'=>$enabled,'rights_reference'=>$enabled?$rights:($old->rights_reference??''),
+                'status'=>$old->status??'READY','next_at'=>$old->next_at??null]);
+            return ['status'=>'CONFIGURED','enabled'=>$enabled,'requests'=>0];
+        });
+    }
+    public function seed(int $owner,string $source):array{
+        $this->owner($owner);$this->source($source);
+        $ids=$source==='FRED'?array_keys(ExtendedMarketHistory::FRED):array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS)));
+        sort($ids,SORT_STRING);$n=0;
+        foreach(array_chunk($ids,100) as $chunk){
+            foreach($chunk as $id)ExtendedMarketHistory::spec($source,(string)$id);
+            $n+=DB::table('ii_extended_history_jobs')->insertOrIgnore(array_map(fn($id)=>['user_id'=>$owner,'source'=>$source,'identity'=>(string)$id,'status'=>'QUEUED','attempts'=>0],$chunk));
+        }
+        return ['status'=>'SEEDED_NOT_ACTIVATED','source'=>$source,'candidates'=>count($ids),'inserted'=>$n,'requests'=>0];
+    }
+    public function tick(int $owner,string $source):array{
+        $this->owner($owner);$this->source($source);
+        return $this->lock($owner,$source)->block(2,function()use($owner,$source){
+            $this->owner($owner);
+            $key=['user_id'=>$owner,'source'=>$source];$pol=DB::table('ii_extended_history_policies')->where($key);$p=$pol->first();
+            if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
+            if($p->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
+            if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
+            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
+            if(!$j)return ['status'=>'IDLE','requests'=>0];
+            $job=DB::table('ii_extended_history_jobs')->where('id',$j->id)->where($key);
+            // Pre-commit a retry lease and provider throttle before network I/O.
+            $job->update(['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
+            $pol->update(['next_at'=>now('UTC')->addMinutes(5)]);
+            try{
+                $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
+                $status=$r['status'];$requests=(int)($r['requests']??0);
+                $attempts=(int)$j->attempts+$requests;
+                if(in_array($status,['STORED','ALREADY_STORED'],true)){
+                    $job->update(['status'=>'STORED','attempts'=>$attempts,'next_at'=>null]);
+                    $pol->update(['status'=>'READY']);
+                }elseif($status==='BLOCKED_COST'){
+                    $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);
+                    $job->update(['status'=>'BLOCKED_COST','attempts'=>$attempts,'next_at'=>null]);
+                }else{
+                    $terminal=$attempts>=7;
+                    $job->update(['status'=>$terminal?'REVIEW_REQUIRED':'RETRY','attempts'=>$attempts,'next_at'=>$terminal?null:now('UTC')->addDay()]);
+                    if(in_array($status,['WAIT_QUOTA','ACCESS_DENIED'],true))$pol->update(['status'=>$status,'next_at'=>now('UTC')->addDay()]);
+                }
+                return $r+['source'=>$source,'identity'=>$j->identity,'predictive_admitted'=>false,'trading_authorized'=>false];
+            }catch(\Throwable $e){
+                // Integrity/read exceptions are not permission to overwrite or mix data.
+                $job->update(['status'=>'REVIEW_REQUIRED','next_at'=>null]);
+                return ['status'=>'REVIEW_REQUIRED','source'=>$source,'identity'=>$j->identity,'requests'=>null,'predictive_admitted'=>false];
+            }
+        });
+    }
+    public function status(int $owner,string $source):array{
+        $this->owner($owner);$this->source($source);$key=['user_id'=>$owner,'source'=>$source];
+        $p=DB::table('ii_extended_history_policies')->where($key)->first();
+        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>$p->status??'DISABLED','jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
+    }
+}

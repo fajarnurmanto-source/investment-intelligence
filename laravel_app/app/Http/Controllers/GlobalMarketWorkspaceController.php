@@ -107,9 +107,14 @@ final class GlobalMarketWorkspaceController extends Controller
         $input=$request->validate(['filter'=>['required','in:all,above_sma20,below_sma20'],'rights'=>['accepted']]+\App\Services\GlobalHistoricalScreen::RULES);
         $refiner=app(\App\Services\GlobalHistoricalScreen::class);
         // Reject contradictory criteria before making any external request.
-        $refiner->refine(['rows'=>[]],$input);
+        $refiner->refine(['rows'=>[]],$input,$owner);
         try {
-            $screen=$refiner->refine($source->screen($input['filter'],$owner),$input);
+            $ids=null;
+            if(isset($input['country'])&&$input['country']!=='ALL'){
+                $profiles=app(\App\Services\IssuerCountryContext::class)->profiles($owner);
+                $ids=array_values(array_filter(array_column(PinnedGlobalHistorySource::manifest()['series'],'id'),fn($id)=>\App\Services\IssuerCountryContext::matches(\App\Services\IssuerCountryContext::context($profiles,$id),$input['country_basis']??'headquarters',$input['country'])));
+            }
+            $screen=$refiner->refine($source->screen($input['filter'],$owner,$ids),$input,$owner);
             return $this->page('', $warehouse->summary($owner), null, null, 200, null, null, $screen);
         } catch (\Throwable) {
             return $this->page('', null, null, 'Penyaringan arsip belum dapat dilakukan.',503);
@@ -152,22 +157,42 @@ final class GlobalMarketWorkspaceController extends Controller
         $research=app(\App\Services\GlobalResearchWarehouse::class);
         $owner=(int)request()->user()->id;
         $watchlist=[];$archives=[];$taiwan=['rows'=>[],'date'=>null,'age_days'=>null];$researchUnavailable=false;
-        try {
-            $watchlist=$research->watchlist($owner);
-            $archives=$research->stored($owner);
-            foreach(app(\App\Services\GlobalStoredHistoryReader::class)->inventory($owner) as $entry) {
-                $archives=array_values(array_filter($archives,fn($old)=>$old['identity']!==$entry['identity'] || $old['source_sha256']!==$entry['source_sha256']));
-                $archives[]=$entry;
-            }
-            $twq=request()->query('twq',''); $tws=request()->query('tws','identity');
-            $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
-        } catch (\Throwable) { $researchUnavailable=true; }
+        $tab=$history?'history':($screen?'screener':(request()->has('twq')||request()->has('tws')||$search||$profile?'market':request()->query('tab','market')));
+        if(!is_string($tab)||!in_array($tab,['market','country','screener','watchlist','history','chart','data'],true))$tab='market';
+        try{$watchlist=$research->watchlist($owner);}catch(\Throwable){$researchUnavailable=true;}
+        // Archive integrity checks are needed only on the tab that renders them.
+        // Retain the existing verification rules; never replace them with row counts.
+        if($tab==='data'){
+            $archiveIssues=[];$pinnedIssues=[];
+            try{$archives=$research->stored($owner,$archiveIssues);}catch(\Throwable){$researchUnavailable=true;}
+            try{
+                foreach(app(\App\Services\GlobalStoredHistoryReader::class)->inventory($owner,$pinnedIssues) as $entry){
+                    $archives=array_values(array_filter($archives,fn($old)=>$old['identity']!==$entry['identity'] || $old['source_sha256']!==$entry['source_sha256']));
+                    $archives[]=$entry;
+                }
+            }catch(\Throwable){$researchUnavailable=true;}
+            $researchUnavailable=$researchUnavailable||!empty($archiveIssues)||!empty($pinnedIssues);
+        }
+        // All non-chart tabs show latest Taiwan coverage; only market needs sorting/filtering.
+        if($tab!=='chart'){
+            try{
+                if($tab==='market'){
+                    $twq=request()->query('twq','');$tws=request()->query('tws','identity');
+                    $taiwan=$research->taiwanScreen($owner,is_string($twq)?$twq:'',is_string($tws)?$tws:'identity');
+                }else{
+                    $taiwan=$research->latestTaiwan($owner);
+                    $taiwan['coverage']=count($taiwan['rows']);$taiwan['rows']=[];
+                }
+            }catch(\Throwable){$researchUnavailable=true;}
+        }
         $taiwanHistory=null;$taiwanHistoryError=false;$bulkStatus=[];$bulkEnabled=false;$taiwanHistoricalScreen=null;$taiwanScreenError=false;
         try {
-            $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
-            $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
+            if($tab==='data'){
+                $bulkStatus=app(\App\Services\TwseBulkBackfill::class)->status($owner);
+                $bulkEnabled=(bool)\Illuminate\Support\Facades\DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled');
+            }
             $code=request()->query('taiwan_code');
-            if($code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
+            if($tab==='history'&&$code!==null){if(!is_string($code))throw new \InvalidArgumentException();$taiwanHistory=app(\App\Services\TaiwanLocalHistory::class)->read($owner,$code);}
         } catch (\Throwable) { $taiwanHistoryError=true; }
         if(request()->query('tab')==='screener' && request()->query('taiwan_screen')==='1') {
             try {
@@ -198,7 +223,16 @@ final class GlobalMarketWorkspaceController extends Controller
                 }
             } catch (\Throwable) { $tvError=true;$tvMatches=[];$tvCandidate=null; }
         }
-        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError','tvMatches','tvCandidate','tvError'), $status)
+        $countryResults=null;$countryError=false;
+        if(request()->query('tab')==='country'){
+            try{
+                $basis=request()->query('country_basis','headquarters');$country=request()->query('country','ALL');
+                $query=request()->query('country_q','');$page=request()->query('country_page','1');
+                if(!is_string($basis)||!is_string($country)||!is_string($query)||!is_scalar($page)||!preg_match('/^[1-9][0-9]{0,3}$/D',(string)$page))throw new \InvalidArgumentException();
+                $countryResults=app(GlobalCatalogWarehouse::class)->countrySearch($owner,$query,$basis,$country,(int)$page);
+            }catch(\Throwable){$countryError=true;}
+        }
+        return response()->view('ii.global-market', compact('q','catalog','search','notice','history','exchanges','series','profile','screen','watchlist','archives','taiwan','researchUnavailable','taiwanHistory','taiwanHistoryError','bulkStatus','bulkEnabled','taiwanHistoricalScreen','taiwanScreenError','tvMatches','tvCandidate','tvError','countryResults','countryError'), $status)
             ->header('Cache-Control', 'private, no-store')
             ->header('X-Content-Type-Options', 'nosniff');
     }

@@ -10,7 +10,9 @@
     .research-explore-form .field{margin:0}
     .research-explore-form .button{white-space:nowrap}
     .research-workspace-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,.8fr);gap:18px;margin-top:19px;align-items:start}
-    .research-workspace-grid .panel{margin-bottom:18px}
+    .research-workspace-grid>*{min-width:0;max-width:100%}
+    .research-workspace-grid .panel{margin-bottom:18px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+    .research-workspace-grid .tablewrap{min-width:0;max-width:100%;overflow-x:auto}
     .research-workspace-grid code{overflow-wrap:anywhere}
     .research-workspace-table{min-width:440px}
     .research-workspace-status{color:var(--amber);font-weight:700;font-size:.81rem}
@@ -18,8 +20,8 @@
     .research-workspace-note{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
     .research-workspace-note:first-of-type{border-top:0}
     .research-workspace-note p{white-space:pre-wrap;margin:4px 0}
-    @media(max-width:1220px){.research-workspace-grid{grid-template-columns:1fr}}
-    @media(max-width:760px){.research-explore-form{grid-template-columns:1fr}.research-explore-form button,.research-explore-form .button{width:100%;text-align:center}}
+    @media(max-width:1220px){.research-workspace-grid{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:760px){.research-explore-form{grid-template-columns:minmax(0,1fr)}.research-explore-form button,.research-explore-form .button{width:100%;text-align:center}}
 </style>
 @endpush
 

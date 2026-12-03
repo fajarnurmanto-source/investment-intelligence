@@ -94,6 +94,11 @@ final class HistoricalSignalBootstrapTest extends TestCase
         $this->app->instance(HistoricalMarketSnapshotSource::class, $source);
         $args = ['--user' => $owner->id, '--rights-confirmed' => true, '--import' => true];
         $this->artisan('ii:bootstrap-idx-history', $args)->expectsOutput('II_HISTORICAL_BOOTSTRAP=IMPORTED')->assertSuccessful();
+        $history=app(\App\Services\UnifiedHistoricalMarketData::class);
+        $this->assertSame([],$history->read($owner->id,'BBCA@XIDX','2024-01-01','2024-09-06',now('UTC')->toDateString())['series']);
+        $r=$history->read($owner->id,'BBCA@XIDX','2024-01-01','2024-09-06',now('UTC')->addDay()->toDateString());
+        $this->assertSame(['IDX_PINNED_NORMALIZED'],array_column($r['series'],'source'));
+        $this->assertFalse($r['series'][0]['pit_verified']);
         $source->offline = true;
         $this->artisan('ii:bootstrap-idx-history', $args)->expectsOutput('II_HISTORICAL_BOOTSTRAP=OFFLINE_ARCHIVE')->assertFailed();
         $this->assertCount(1, Storage::disk('local')->files('ii_signal_center/u'.$owner->id));

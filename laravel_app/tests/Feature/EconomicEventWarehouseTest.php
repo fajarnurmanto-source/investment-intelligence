@@ -29,4 +29,15 @@ final class EconomicEventWarehouseTest extends TestCase
   $this->expectException(\InvalidArgumentException::class);
   EconomicEventWarehouse::parse('FED_MONETARY','<!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]><rss/>');
  }
+ public function test_payment_stop_survives_cooldown_and_other_feed_works():void {
+  $u=User::factory()->create();$u->forceFill(['ii_research_role'=>'analyst'])->save();
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  Http::fake([EconomicEventWarehouse::SOURCES['FED_MONETARY'][0]=>Http::response('',402),EconomicEventWarehouse::SOURCES['BLS_CPI'][0]=>Http::response('',503)]);
+  $s=app(EconomicEventWarehouse::class);
+  self::assertSame('BLOCKED_COST',$s->acquire($u->id,'FED_MONETARY')['status']);
+  $this->travel(2)->days();
+  self::assertSame(0,$s->acquire($u->id,'FED_MONETARY')['requests']);
+  self::assertSame('RETRY',$s->acquire($u->id,'BLS_CPI')['status']);
+  Http::assertSentCount(2);
+ }
 }

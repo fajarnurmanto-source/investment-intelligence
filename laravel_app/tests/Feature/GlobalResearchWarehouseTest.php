@@ -111,4 +111,15 @@ final class GlobalResearchWarehouseTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         app(GlobalResearchWarehouse::class)->storePinned($u->id,'AAPL@XNAS','invalid','');
     }
+ public function test_corrupt_old_archive_does_not_block_market_tab_or_valid_archive_inventory():void
+    {
+        $u=$this->owner();$s=app(GlobalResearchWarehouse::class);
+        $s->storeTwse($u->id,$this->raw());
+        $s->storeTwse($u->id,str_replace('1140822','1140825',$this->raw()));
+        DB::table('ii_global_price_archives')->where('last_date','2025-08-22')->update(['payload_sha256'=>str_repeat('0',64)]);
+        $issues=[];$rows=$s->stored($u->id,$issues);
+        self::assertCount(1,$rows);self::assertCount(1,$issues);
+        $this->actingAs($u)->get('/ii/global-market')->assertOk()->assertSee('2025-08-25')->assertViewHas('researchUnavailable',false);
+        $this->get('/ii/global-market?tab=data')->assertOk()->assertViewHas('researchUnavailable',true)->assertViewHas('archives',fn($a)=>count($a)===1);
+    }
 }

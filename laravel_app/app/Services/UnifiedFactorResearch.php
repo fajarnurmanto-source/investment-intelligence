@@ -1,0 +1,105 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+
+/** Deterministic research transformations of immutable PIT snapshots.
+ * No model training, prediction, security recommendation or live IC export. */
+final class UnifiedFactorResearch
+{
+    public const CONTRACT='II_FACTOR_V1';
+    private const MINIMUM=5;
+    public function definitions():array{
+        return ['contract'=>self::CONTRACT,'factors'=>[
+            'momentum_5'=>['pillar'=>'market','field'=>'close_change_5_observations_pct','direction'=>1],
+            'momentum_20'=>['pillar'=>'market','field'=>'close_change_20_observations_pct','direction'=>1],
+            'low_volatility'=>['pillar'=>'market','field'=>'volatility_20_observations_pct','direction'=>-1],
+            'liquidity_proxy'=>['pillar'=>'market','field'=>'mean_close_times_volume_20','direction'=>1],
+            'quality_margin'=>['pillar'=>'fundamental','field'=>'net_margin_pct','direction'=>1],
+            'quality_roa'=>['pillar'=>'fundamental','field'=>'roa_end_pct','direction'=>1],
+            'growth'=>['pillar'=>'fundamental','field'=>'revenue_growth_pct','direction'=>1],
+            'value'=>['pillar'=>'fundamental','field'=>null,'direction'=>1,'hold'=>'PRICE_SHARE_CLASS_FX_ACTION_LINK_REQUIRED']
+        ],'normalization'=>'MIDRANK_PERCENTILE_0_TO_100','minimum_group'=>self::MINIMUM,'model_training_admitted'=>false];
+    }
+    private function owner(int $owner):void{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FACTOR_OWNER');
+    }
+    private function snapshots(int $owner,array $ids):array{
+        $this->owner($owner);
+        if(!$ids||count($ids)>500||count(array_unique($ids))!==count($ids))throw new \InvalidArgumentException('II_FACTOR_IDS');
+        $rows=[];$cutoff=null;$seen=[];
+        foreach($ids as $id){
+            if(!is_int($id)||$id<1)throw new \InvalidArgumentException('II_FACTOR_IDS');
+            $p=app(PointInTimeFeatureStore::class)->read($owner,$id);
+            if($cutoff!==null&&$cutoff!==$p['decision_cutoff'])throw new \InvalidArgumentException('II_FACTOR_MIXED_CUTOFF');
+            if(isset($seen[$p['identity']]))throw new \InvalidArgumentException('II_FACTOR_DUPLICATE_IDENTITY');
+            $seen[$p['identity']]=true;$cutoff=$p['decision_cutoff'];$rows[$p['identity']]=$p;
+        }
+        ksort($rows,SORT_STRING);return $rows;
+    }
+    private function group(array $p,string $basis):?string{
+        $m=$p['market']['evidence']??null;
+        if(!$m||($p['market']['anchor']['date']??null)!==$p['to']||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['observation_dates_sha256']??'')))return null;
+        // Same source, currency, price basis, exchange and exact date window.
+        // Never normalize reported lots/shares across different exchanges.
+        $parts=[$p['selected_source'],$m['currency'],$m['price_basis'],substr(strrchr($p['identity'],'@'),1),$p['from'],$p['to'],$m['observations'],$m['first_date'],$m['observation_dates_sha256']];
+        if($basis!=='exchange'){
+            $c=$p['country_context']??[];
+            $code=$c[$basis.'_country']??null;
+            if(!is_string($code)||!IssuerCountryContext::validCode($code)||empty($c['sources'])||empty($c['observed_on'])||$c['observed_on']>=$p['decision_cutoff']||in_array($c['source_status']??'UNKNOWN',['UNKNOWN','CONFLICT_REVIEW'],true))return null;
+            $parts[]=$code;
+        }
+        return implode('|',$parts);
+    }
+    public function study(int $owner,array $ids,string $basis='exchange'):array{
+        if(!in_array($basis,['exchange','domicile','headquarters'],true))throw new \InvalidArgumentException('II_FACTOR_GROUP_BASIS');
+        return DB::transaction(function()use($owner,$ids,$basis){
+            $snapshots=$this->snapshots($owner,$ids);$defs=$this->definitions()['factors'];$rows=[];$groups=[];
+            foreach($snapshots as $identity=>$p){
+                $g=$this->group($p,$basis);$raw=[];$scores=[];
+                foreach($defs as $name=>$d){
+                    $v=$d['field']===null?null:($p[$d['pillar']]['values'][$d['field']]??null);
+                    $raw[$name]=(is_int($v)||is_float($v))&&is_finite((float)$v)?$v:null;$scores[$name]=null;
+                }
+                $rows[$identity]=['identity'=>$identity,'snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'group'=>$g,'raw'=>$raw,'percentiles'=>$scores,'country_context'=>$p['country_context']??null,'issues'=>$p['issues']];
+                if($g!==null)$groups[$g][]=$identity;
+            }
+            ksort($groups);$diagnostics=[];$stats=app(FactorStatistics::class);
+            foreach($groups as $g=>$members){
+                $factors=[];$pairs=[];$arrays=[];
+                foreach($defs as $name=>$d){
+                    $v=[];
+                    foreach($members as $id)if($rows[$id]['raw'][$name]!==null)$v[$id]=$rows[$id]['raw'][$name]*$d['direction'];
+                    $n=count($v);$status=$d['field']===null?'HOLD_REQUIRED_EVIDENCE':($n<self::MINIMUM?'INSUFFICIENT_GROUP':(max($v)===min($v)?'CONSTANT':'RESEARCH_ONLY'));
+                    if($status==='RESEARCH_ONLY'){
+                        foreach($stats->ranks($v) as $id=>$rank)$rows[$id]['percentiles'][$name]=round(100*($rank-1)/($n-1),8);
+                        $arrays[$name]=$v;
+                    }
+                    $factors[$name]=['status'=>$status,'observed'=>$n,'missing'=>count($members)-$n,'coverage'=>round($n/count($members),8)];
+                }
+                $names=array_keys($arrays);
+                for($i=0;$i<count($names);$i++)for($j=$i+1;$j<count($names);$j++){
+                    $a=$names[$i];$b=$names[$j];$r=$stats->spearman($arrays[$a],$arrays[$b],self::MINIMUM);
+                    $pairs[]=['a'=>$a,'b'=>$b,'spearman'=>$r,'paired'=>count(array_intersect_key($arrays[$a],$arrays[$b])),'redundancy_review'=>$r!==null&&abs($r)>=0.85];
+                }
+                $diagnostics[$g]=['members'=>count($members),'factors'=>$factors,'correlations'=>$pairs];
+            }
+            $result=['contract'=>self::CONTRACT,'decision_cutoff'=>reset($snapshots)['decision_cutoff'],'basis'=>$basis,'rows'=>array_values($rows),'groups'=>$diagnostics,'unclassified'=>count(array_filter($rows,fn($r)=>$r['group']===null)),'issuer_independence_verified'=>false,'sector_status'=>'HOLD_NO_PIT_SECTOR_EVIDENCE','factor_selection'=>'NOT_PERFORMED','status'=>'RESEARCH_ONLY','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
+            return $result+['study_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)),'requests'=>0];
+        });
+    }
+    /** Validate exact matured label linkage, but do not compute predictive IC
+     * from data that have not passed scientific and rights admission. */
+    public function evaluationReadiness(int $owner,array $ids,array $labels):array{
+        $snapshots=$this->snapshots($owner,$ids);
+        if(count($labels)>500||count(array_unique($labels))!==count($labels))throw new \InvalidArgumentException('II_FACTOR_LABEL_IDS');
+        $byId=array_column(array_values($snapshots),null,'id');$linked=[];$outcome=null;
+        foreach($labels as $id){
+            if(!is_int($id)||$id<1)throw new \InvalidArgumentException('II_FACTOR_LABEL_IDS');
+            $l=app(PointInTimeFeatureStore::class)->readLabel($owner,$id);$sid=$l['snapshot_id'];
+            if(!isset($byId[$sid])||isset($linked[$sid])||($outcome!==null&&$outcome!==$l['outcome_date']))throw new \InvalidArgumentException('II_FACTOR_LABEL_SCOPE');
+            $outcome=$l['outcome_date'];$linked[$sid]=$id;
+        }
+        return ['status'=>'HOLD_SCIENTIFIC_ADMISSION','snapshots'=>count($snapshots),'matched_labels'=>count($linked),'outcome_date'=>$outcome,'ic'=>null,'reason'=>'NO_ADMITTED_TOTAL_RETURN_LABELS_OR_FEATURES','model_training_admitted'=>false,'requests'=>0];
+    }
+}

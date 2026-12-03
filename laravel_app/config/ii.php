@@ -3,6 +3,22 @@
 return [
     // Single UI release label, no scattered stale VS6-style strings.
     'release' => env('II_PRODUCT_RELEASE', 'V11'),
+    // Qualification of an existing reviewed local model only. Never download.
+    'local_ai' => [
+        'enabled' => env('II_LOCAL_AI_ENABLED', false),
+        'offline_reviewed' => env('II_LOCAL_AI_OFFLINE_REVIEWED', false),
+        'model' => env('II_LOCAL_AI_MODEL', ''),
+        'digest' => env('II_LOCAL_AI_DIGEST', ''),
+        'document_processing' => env('II_LOCAL_AI_DOCUMENT_PROCESSING', false),
+        'document_review_sha256' => env('II_LOCAL_AI_DOCUMENT_REVIEW_SHA256', ''),
+    ],
+    // Global availability / kill switch. Owner opt-in is a new encrypted
+    // Gemini credential plus exact per-request consent. No key = no inference.
+    // Explicit false disables all requests, even for connected owners.
+    'cloud_ai' => [
+        'enabled' => env('II_CLOUD_AI_ENABLED', true),
+        'document_review_sha256' => env('II_CLOUD_AI_DOCUMENT_REVIEW_SHA256', ''),
+    ],
     'official_connectors' => [
         'sec_companyfacts' => [
             'host' => 'data.sec.gov',

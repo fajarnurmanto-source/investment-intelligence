@@ -334,6 +334,7 @@ final class LocalLineageRegistry
     {
         return [
             'id' => $row->id, 'kind' => $row->kind,
+            'locally_registered_at' => $row->created_at,
             'reference_type' => $row->reference_type,
             'reference_id' => $row->reference_id,
             'operation' => $row->operation,

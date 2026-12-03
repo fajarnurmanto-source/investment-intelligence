@@ -1,0 +1,214 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+
+/** Local read facade: source alternatives remain distinct, never silently splice bases.
+ * Reference symbols are not independently verified security identities. */
+final class UnifiedHistoricalMarketData
+{
+    public static function date(string $date): bool
+    {
+        $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$date,new \DateTimeZone('UTC'));
+        return $d!==false && $d->format('Y-m-d')===$date;
+    }
+    private function owner(int $owner): void
+    {
+        if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_HISTORY_OWNER');
+    }
+    public function read(int $owner,string $identity,string $from,string $to,?string $asOf=null): array
+    {
+        $this->owner($owner);
+        if (!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)
+            || !self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')) throw new \InvalidArgumentException('II_HISTORY_SCOPE');
+        if($asOf!==null&&(!self::date($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
+        [$code,$mic]=explode('@',$identity);
+        $series=[];$issues=[];$sourceErrors=[];$excluded=[];
+        // Failure isolation is local to each source. Authorization and scope
+        // validation above are never caught or downgraded.
+        $attempt=function(string $source,callable $read)use(&$sourceErrors){
+            try{return $read();}
+            catch(\Throwable $e){
+                $reason=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_HISTORY_SOURCE_UNAVAILABLE';
+                $sourceErrors[$source]=$reason;
+                \Illuminate\Support\Facades\Log::warning('II_HISTORY_SOURCE_REVIEW',['source'=>$source,'reason'=>$reason,'exception_class'=>get_class($e)]);
+                return null;
+            }
+        };
+        $append=function(string $source,string $basis,string $currency,array $rows,?string $sha,string $integrity,?string $observedAt=null)use(&$series,$from,$to,$asOf){
+            if($asOf!==null&&($observedAt===null||$observedAt>=$asOf.' 00:00:00'))throw new \RuntimeException('II_HISTORY_OBSERVATION_CUTOFF');
+            $out=[];$last='';
+            foreach($rows as $r){
+                $date=$r['date']??'';
+                if(!is_string($date)||!self::date($date)||$date<=$last)throw new \RuntimeException('II_HISTORY_ORDER');
+                $last=$date;
+                if($date<$from||$date>$to)continue;
+                $bar=['date'=>$date];
+                foreach(['open','high','low','close','volume'] as $field){
+                    if(!is_numeric($r[$field]??null)||!is_finite((float)$r[$field]))throw new \RuntimeException('II_HISTORY_NUMBER');
+                    $bar[$field]=(float)$r[$field];
+                }
+                // Preserve source rounding but do not repair invalid records.
+                $tol=max($bar['open'],$bar['high'],$bar['low'],$bar['close'])*1e-12;
+                if(min($bar['open'],$bar['high'],$bar['low'],$bar['close'])<=0||$bar['volume']<0||$bar['high']+$tol<max($bar['open'],$bar['close'],$bar['low'])||$bar['low']-$tol>min($bar['open'],$bar['close']))throw new \RuntimeException('II_HISTORY_OHLCV');
+                $out[]=$bar+['source_sha256'=>$r['source_sha256']??$sha,'locally_observed_at'=>$r['locally_observed_at']??$observedAt];
+            }
+            if($out)$series[]=['source'=>$source,'price_basis'=>$basis,'currency'=>$currency,'integrity'=>$integrity,'locally_observed_at'=>$observedAt,'observations'=>count($out),'first_date'=>$out[0]['date'],'last_date'=>$out[array_key_last($out)]['date'],'rows'=>$out,'calendar_verified'=>false,'identity_verified'=>false,'pit_verified'=>false];
+        };
+        if(in_array($identity,array_column(PinnedGlobalHistorySource::manifest()['series'],'id'),true)){
+            $attempt('PINNED_GLOBAL_ARCHIVE',function()use($owner,$identity,$append,$asOf){
+                $p=app(GlobalStoredHistoryReader::class)->read($owner,$identity,true,$asOf);
+                if($p)$append('PINNED_GLOBAL_ARCHIVE',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED',$p['locally_observed_at']);
+            });
+        }
+        if($identity==='AAPL@XNAS'){
+            $attempt('MARKET_HISTORY',function()use($owner,$append,$asOf){
+                $p=app(MarketHistoryRawPilot::class)->read($owner,$asOf);
+                if($p)$append('MARKET_HISTORY',$p['source_price_basis'],$p['currency'],$p['rows'],$p['source_sha256'],'RAW_HASH_VERIFIED',$p['locally_observed_at']);
+            });
+        }
+        if($mic==='XTAI'&&preg_match('/^[0-9]{4}$/D',$code)){
+            if($asOf!==null){
+                $p=$attempt('TAIWAN_LOCAL',fn()=>app(TaiwanLocalHistory::class)->at($owner,$code,$from,$to,$asOf));
+                if($p!==null){
+                    foreach($p['provider_series'] as $provider=>$v)if($v['rows'])
+                        $attempt($provider,fn()=>$append($provider,'SOURCE_REPORTED_UNVERIFIED','TWD',$v['rows'],null,'RAW_HASH_VERIFIED',$v['locally_observed_at']));
+                    foreach($p['provider_errors'] as $provider=>$reason)$sourceErrors[$provider]=$reason;
+                }
+            }
+            else{
+            $p=$attempt('TAIWAN_LOCAL',fn()=>app(TaiwanLocalHistory::class)->read($owner,$code,true,true));
+            if($p!==null){
+            // The existing reader prioritizes official overlap and reports disagreements.
+            foreach(['TWSE','FINMIND'] as $provider){
+                $rows=$p['provider_series'][$provider];
+                $attempt($provider,fn()=>$append($provider,'SOURCE_REPORTED_UNVERIFIED','TWD',$rows,null,'RAW_HASH_VERIFIED'));
+            }
+            if($p['conflicts'])$issues['taiwan_overlap_conflicts']=$p['conflicts'];
+            foreach($p['provider_errors'] as $provider=>$reason)$sourceErrors[$provider]=$reason;
+            }
+            }
+        }
+        if($mic==='XIDX'){
+            if(preg_match('/^[A-Z0-9]{4}$/D',$code)&&(isset(IdxHistoricalSnapshotSource::BLOBS[$code])||isset(app(IdxHistoricalCatalog::class)->entries()[$code]))){
+                $attempt('IDX_FULL_ARCHIVE',function()use($owner,$code,$append,&$issues,$asOf){
+                $full=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code,$asOf);
+                if($full){$append('IDX_FULL_ARCHIVE','SOURCE_REPORTED_UNVERIFIED','IDR',$full['rows'],$full['source_sha256'],'RAW_HASH_VERIFIED',$full['acquired_at']);$issues['idx_excluded_dates']=$full['excluded_dates'];$issues['idx_share_basis_changes']=$full['share_basis_changes'];}
+                });
+            }
+            $attempt('IDX_PINNED_NORMALIZED',function()use($owner,$identity,$code,$append,$asOf){
+                $latest=null;$ambiguous=false;
+                foreach(app(SignalInsightService::class)->validVersions($owner,$code) as $d){
+                    if(($d['provider_identity']??null)!==$identity||($d['lineage_source_status']??null)!=='REGISTERED'||($d['acquisition_mode']??null)!=='PINNED_HISTORICAL_SNAPSHOT')continue;
+                    $observed=$d['locally_registered_at']??null;
+                    if(!is_string($observed)||!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$observed))continue;
+                    if($asOf!==null&&$observed>=$asOf.' 00:00:00')continue;
+                    if($latest===null||$observed>$latest['locally_registered_at']){$latest=$d;$ambiguous=false;}
+                    elseif($observed===$latest['locally_registered_at']&&$d['registered_document_sha256']!==$latest['registered_document_sha256'])$ambiguous=true;
+                }
+                if($ambiguous)throw new \RuntimeException('II_IDX_NORMALIZED_VERSION_CONFLICT');
+                if($latest){
+                    $m=MarketSourceMetadataService::fromDocument($latest);
+                    $append('IDX_PINNED_NORMALIZED',$m['price_adjustment'],$m['currency'],$latest['rows'],$latest['source_sha256']??null,'NORMALIZED_DOCUMENT_LINEAGE_VERIFIED',$latest['locally_registered_at']);
+                }
+            });
+            $attempt('IDX_REVIEWED_EXPORT',function()use($owner,$code,$from,$to,$append,$asOf){
+            $observed=null;
+            $rows=[];
+            $query=DB::table('ii_idx_evidence_rows as r')->join('ii_idx_evidence_batches as b','b.id','=','r.batch_id')->where('b.user_id',$owner)->where('r.ticker',$code)->whereBetween('b.session_date',[$from,$to])->where('r.quality','STRUCTURAL_CANDIDATE')->select('r.payload','b.review_json','b.review_sha256','b.source_sha256','b.session_date','b.created_at')->orderBy('b.session_date');
+            if($asOf!==null)$query->where('b.created_at','<',$asOf.' 00:00:00');
+            foreach($query->cursor() as $r){
+                $observed=max($observed??'',$r->created_at);
+                $meta=json_decode($r->review_json,true,12,JSON_THROW_ON_ERROR);
+                $v=json_decode($r->payload,true,12,JSON_THROW_ON_ERROR);
+                if(!hash_equals($r->review_sha256,hash('sha256',$r->review_json))||($meta['document_sha256']??null)!==$r->source_sha256||($meta['session_date']??null)!==$r->session_date||($meta['source_url']??null)!==IdxOfficialExportIntake::SOURCE||($meta['rights_confirmed']??null)!==true||($meta['local_retention_confirmed']??null)!==true||($meta['direct_cost_idr']??null)!==0||array_keys($v)!==IdxDailyEvidenceWarehouse::HEADERS||$v['Stock Code']!==$code||$v['Last Trading Date']!==(new \DateTimeImmutable($r->session_date))->format('d M Y'))throw new \RuntimeException('II_HISTORY_IDX_EVIDENCE');
+                $rows[]=['date'=>$r->session_date,'open'=>$v['Open Price'],'high'=>$v['High'],'low'=>$v['Low'],'close'=>$v['Close'],'volume'=>$v['Volume'],'source_sha256'=>$r->source_sha256,'locally_observed_at'=>$r->created_at];
+            }
+            if($rows)$append('IDX_REVIEWED_EXPORT','SOURCE_REPORTED_UNVERIFIED','IDR',$rows,null,'USER_ATTESTED_ORIGINAL_NOT_REHASHED',$observed);
+            });
+        }
+        $calendar=$asOf!==null?null:$attempt('REFERENCE_CALENDAR',fn()=>app(HistoricalReferenceArchive::class)->calendar($owner,$mic,$from,$to));
+        if($calendar!==null){
+            $dates=array_column($calendar['sessions'],'date');
+            foreach($series as &$s){
+                $observed=array_column($s['rows'],'date');
+                $s['reference_calendar_coverage_complete']=$calendar['range_covered'];
+                $s['reference_missing_sessions']=$calendar['range_covered']?array_values(array_diff($dates,$observed)):null;
+                $s['reference_non_session_rows']=$calendar['range_covered']?array_values(array_diff($observed,$dates)):null;
+            }
+            unset($s);
+        }
+        if($asOf!==null)$excluded['REFERENCE_CALENDAR']='REFERENCE_FIXTURE_CUTOFF_NOT_VERIFIED';
+        $profiles=$attempt('ISSUER_COUNTRY',fn()=>app(IssuerCountryContext::class)->profiles($owner,$asOf??$to));
+        $security=$attempt('SECURITY_IDENTITY',fn()=>app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$from,$to,$asOf));
+        $official=null;
+        // SEC is only issuer discovery, never a stable security identifier.
+        if(in_array($mic,['XNAS','XNYS','XASE'],true))
+            $official=$attempt('SEC_ISSUER_CANDIDATES',fn()=>app(OfficialMarketReferenceArchive::class)->issuerCandidates($owner,$identity,$asOf));
+        $country=IssuerCountryContext::context($profiles??[],$identity);
+        $country['historical_security_link_verified']=false;
+        return ['identity'=>$identity,'country_context'=>$country,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+    /** A source candidate remains separate until its identity interval is attested.
+     * Do not present index-member-only observations as continuous trading history. */
+    public function candidate(int $owner,string $candidate,string $from,string $to,?string $asOf=null):array
+    {
+        $this->owner($owner);
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_HISTORY_RANGE');
+        if($asOf!==null&&(!self::date($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
+        $spec=BulkMarketArchive::spec($candidate);
+        $r=app(BulkMarketArchive::class)->read($owner,$candidate,$asOf);
+        if(!$r)return ['status'=>'NO_LOCAL_SERIES','candidate'=>$candidate,'requests'=>0,'predictive_admitted'=>false];
+        $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
+        $r['observations']=count($r['rows']);
+        $r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
+        $r['identity_evidence']=$spec['is_index']?null:app(HistoricalMarketReferenceEvidence::class)->covering($owner,'identity',$candidate,$from,$to,$asOf);
+        $mapped=$r['identity_evidence']['rows'][0]['identity']??null;
+        $r['security_context']=$mapped===null?null:app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$mapped,$from,$to,$asOf);
+        if($r['security_context']!==null&&$r['security_context']['issuer_id']!==null&&$r['security_context']['issuer_id']!==($r['identity_evidence']['rows'][0]['issuer_id']??null)){
+            $r['security_context']['status']='HOLD_CANDIDATE_ISSUER_CONFLICT';
+            $r['security_context']['security_id']=null;$r['security_context']['issuer_id']=null;
+        }
+        $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';
+        $r['status']='RESEARCH_ONLY';return $r;
+    }
+    /** Cross-asset levels are never represented as equity OHLCV or vintages. */
+    public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null):array
+    {
+        $this->owner($owner);
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
+        $r=app(ExtendedMarketHistory::class)->read($owner,'FRED',$id,$asOf);
+        if(!$r)return ['status'=>'NO_LOCAL_SERIES','identity'=>$id,'requests'=>0,'predictive_admitted'=>false];
+        $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
+        $r['excluded_dates']=array_values(array_filter($r['excluded_dates'],fn($day)=>$day>=$from&&$day<=$to));
+        $r['archive_source_rows']=$r['source_rows'];unset($r['source_rows']);
+        $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
+        $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
+        $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';$r['historical_vintage_verified']=false;return $r;
+    }
+    /** Source-reported release time is distinct from the local observation
+     * cutoff. Exact dated official release only, no nearest/current fallback. */
+    public function releaseVintage(int $owner,string $releaseDate,string $asOf):array{
+        $this->owner($owner);BlsCpiReleaseSource::url($releaseDate);
+        if(!self::date($asOf))throw new \InvalidArgumentException('II_BLS_RELEASE_CUTOFF');
+        $r=app(ExtendedMarketHistory::class)->read($owner,'BLS_CPI_RELEASE',$releaseDate);
+        $base=['release_date'=>$releaseDate,'as_of'=>$asOf,'information_mode'=>'SOURCE_REPORTED_RELEASE_ARCHIVE','requests'=>0,'publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+        if(!$r)return $base+['status'=>'NO_LOCAL_RELEASE','rows'=>[]];
+        $versions=DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>'BLS_CPI_RELEASE','identity'=>$releaseDate])->count();
+        if($versions!==1)return $base+['status'=>'HOLD_ARCHIVE_VERSION_CONFLICT','rows'=>[]];
+        if($r['rows'][0]['published_at']>=$asOf.' 00:00:00')return $base+['status'=>'NOT_YET_RELEASED','rows'=>[]];
+        return $base+['status'=>'RESEARCH_ONLY','rows'=>$r['rows'],'source_url'=>$r['source_url'],'source_sha256'=>$r['source_sha256'],'locally_observed_at'=>$r['acquired_at'],'rights_reference'=>$r['rights_reference'],'release_time_source'=>$r['release_time_source']];
+    }
+    public function inventory(int $owner): array
+    {
+        $this->owner($owner);
+        $catalog=app(GlobalCatalogWarehouse::class)->summary($owner);
+        $counts=[];
+        // Counts refer to distinct stores, not deduplicated global price coverage.
+        foreach(['ii_global_history_prices','ii_twse_history','ii_finmind_history_receipts','ii_mh_raw_archives','ii_idx_evidence_batches','ii_economic_event_versions'] as $table){
+            $counts[$table]=DB::table($table)->where('user_id',$owner)->count();
+        }
+        $counts['ii_idx_evidence_rows']=DB::table('ii_idx_evidence_rows')->whereIn('batch_id',DB::table('ii_idx_evidence_batches')->where('user_id',$owner)->select('id'))->count();
+        return ['catalog'=>$catalog,'store_row_counts'=>$counts,'pinned_verified_inventory'=>app(GlobalStoredHistoryReader::class)->inventory($owner),'references'=>app(HistoricalReferenceArchive::class)->inventory($owner),'bulk'=>app(BulkMarketArchive::class)->status($owner),'extended'=>app(ExtendedMarketHistory::class)->inventory($owner),'requests'=>0,'predictive_admitted'=>false];
+    }
+}

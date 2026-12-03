@@ -180,28 +180,29 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
 })->purpose('Manage durable individual TWSE backfill queue');
 Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping();
 
-Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh}',function(){
+Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh} {--as-of=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_SEC_OWNER');
   $s=app(\App\Services\SecFundamentalArchive::class);$cik=(string)$this->argument('cik');
   $r=match($this->argument('action')){
    'acquire'=>$s->acquire($owner,$cik,(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
-   'read'=>$s->read($owner,$cik),
-   'analysis'=>$s->analysis($owner,$cik),
+   'read'=>$s->read($owner,$cik,true,$this->option('as-of')),
+   'analysis'=>$s->analysis($owner,$cik,$this->option('as-of')),
    default=>throw new \InvalidArgumentException('II_SEC_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_SEC_ARCHIVE_FAILED');return 1;}
 })->purpose('Archive official annual SEC facts for local research; contact from II_SEC_CONTACT');
 
-Artisan::command('ii:economic-events {action : acquire|read} {--user=}',function(){
+Artisan::command('ii:economic-events {action : acquire|read|event} {--user=} {--source=} {--event-key=} {--as-of=}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_ECON_OWNER');
   $s=app(\App\Services\EconomicEventWarehouse::class);
   $action=$this->argument('action');
   if($action==='read')$r=$s->read($owner);
+  elseif($action==='event')$r=$s->event($owner,(string)$this->option('source'),(string)$this->option('event-key'),$this->option('as-of'));
   elseif($action==='acquire'){$r=[];foreach(array_keys(\App\Services\EconomicEventWarehouse::SOURCES) as $provider)$r[]=$s->acquire($owner,$provider);}
   else throw new \InvalidArgumentException('II_ECON_ACTION');
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
@@ -217,3 +218,273 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
+
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--personal-research}',function(){
+ try {
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
+  $s=app(\App\Services\UnifiedHistoricalMarketData::class);$r=app(\App\Services\HistoricalReferenceArchive::class);
+  $result=match($this->argument('action')){
+   'inventory'=>$s->inventory($owner),
+   'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
+   'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
+   'universe'=>$r->universe($owner,(string)$this->option('to')),
+   default=>throw new \InvalidArgumentException('II_HISTORY_ACTION')
+  };
+  $this->line(json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_HISTORICAL_DATA_FAILED');return 1;}
+})->purpose('Read unified local histories and acquire pinned market reference archives');
+
+Artisan::command('ii:global-bulk-history {action : seed|enable|disable|tick|read|status|scheduled} {--user=} {--group=all} {--candidate=} {--rights-reference=}',function(){
+ try{
+  $s=app(\App\Services\BulkMarketArchive::class);$action=$this->argument('action');
+  if($action==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_bulk_market_settings')->where('enabled',true)->pluck('user_id') as $owner)
+    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->tick((int)$owner),JSON_THROW_ON_ERROR));
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_BULK_OWNER');
+  if(in_array($action,['enable','disable'],true)){
+   $s->configure($owner,$action==='enable',(string)$this->option('rights-reference'));$r=['status'=>'CONFIGURED'];
+  }else $r=match($action){
+   'seed'=>$s->seed($owner,(string)$this->option('group')),
+   'tick'=>$s->tick($owner),
+   'read'=>$s->read($owner,(string)$this->option('candidate')),
+   'status'=>$s->status($owner),
+   default=>throw new \InvalidArgumentException('II_BULK_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_GLOBAL_BULK_HISTORY_FAILED');return 1;}
+})->purpose('Manage pinned historical constituent and index archive; zero-cost local research');
+Schedule::command('ii:global-bulk-history scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_bulk_market_settings'));
+
+Artisan::command('ii:issuer-country {action : import|search} {--user=} {--file=} {--basis=headquarters} {--country=ALL} {--query=} {--page=1} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_COUNTRY_OWNER');
+  if($this->argument('action')==='import'){
+   $file=(string)$this->option('file');
+   if(!$this->option('personal-research')||!is_file($file)||filesize($file)>5000000)throw new \InvalidArgumentException('II_COUNTRY_INPUT');
+   $raw=file_get_contents($file,false,null,0,5000001);
+   if(!is_string($raw))throw new \InvalidArgumentException('II_COUNTRY_INPUT');
+   $r=app(\App\Services\IssuerCountryContext::class)->import($owner,$raw);
+  }elseif($this->argument('action')==='search'){
+   $r=app(\App\Services\GlobalCatalogWarehouse::class)->countrySearch($owner,(string)$this->option('query'),(string)$this->option('basis'),(string)$this->option('country'),(int)$this->option('page'));
+  }else throw new \InvalidArgumentException('II_COUNTRY_ACTION');
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_ISSUER_COUNTRY_FAILED');return 1;}
+})->purpose('Country-based equity research and owner-attested profile intake');
+
+Artisan::command('ii:extended-market-history {action : acquire|read|inventory} {--user=} {--source=FRED} {--identity=} {--as-of=} {--refresh} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_OWNER');
+  $s=app(\App\Services\ExtendedMarketHistory::class);$source=(string)$this->option('source');$id=(string)$this->option('identity');
+  $r=match($this->argument('action')){
+   'acquire'=>$this->option('personal-research')?$s->acquire($owner,$source,$id,(bool)$this->option('refresh')):throw new \InvalidArgumentException('II_EXTENDED_SCOPE'),
+   'read'=>$s->read($owner,$source,$id,$this->option('as-of')),
+   'inventory'=>$s->inventory($owner),
+   default=>throw new \InvalidArgumentException('II_EXTENDED_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_EXTENDED_MARKET_HISTORY_FAILED');return 1;}
+})->purpose('Acquire full IDX originals or cross-asset FRED series and read immutable local snapshots');
+
+Artisan::command('ii:market-reference {action : import|read|candidate|candidates|security} {--user=} {--file=} {--kind=} {--subject=} {--from=} {--to=} {--as-of=} {--page=1} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_REFERENCE_OWNER');
+  $s=app(\App\Services\HistoricalMarketReferenceEvidence::class);
+  $action=$this->argument('action');
+  if($action==='import'){
+   $file=(string)$this->option('file');
+   if(!$this->option('personal-research')||!is_file($file)||filesize($file)>5000000)throw new \InvalidArgumentException('II_REFERENCE_INPUT');
+   $raw=file_get_contents($file,false,null,0,5000001);
+   if(!is_string($raw))throw new \InvalidArgumentException('II_REFERENCE_INPUT');
+   $r=$s->import($owner,$raw);
+  }else $r=match($action){
+   'read'=>$s->covering($owner,(string)$this->option('kind'),(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'candidate'=>app(\App\Services\UnifiedHistoricalMarketData::class)->candidate($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'security'=>$s->securityContext($owner,(string)$this->option('subject'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'candidates'=>app(\App\Services\BulkMarketArchive::class)->candidates($owner,(string)$this->option('subject'),(int)$this->option('page')),
+   default=>throw new \InvalidArgumentException('II_REFERENCE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
+})->purpose('Import reference coverage, read provenance and browse bulk market candidates');
+
+Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=}',function(){
+ try{
+  $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
+  if($a==='scheduled'){
+   $failed=false;
+   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p){
+    try{
+     if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
+    }catch(\Throwable $e){
+     $failed=true;
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
+    }
+   }
+   return $failed?1:0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
+  $source=(string)$this->option('source');
+  $r=match($a){
+   'seed'=>$s->seed($owner,$source),
+   'enable','disable'=>$s->configure($owner,$source,$a==='enable',(string)$this->option('rights-reference')),
+   'tick'=>$s->tick($owner,$source),
+   'status'=>$s->status($owner,$source),
+   default=>throw new \InvalidArgumentException('II_EXTENDED_QUEUE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
+})->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
+Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+
+Artisan::command('ii:official-market-reference {action : acquire|read|issuer|compare-twse|lifecycle-history} {--user=} {--source=SEC_TICKERS} {--subject=ALL} {--identity=} {--as-of=} {--rights-reference=} {--refresh} {--page=1}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_OWNER');
+  $s=app(\App\Services\OfficialMarketReferenceArchive::class);$source=(string)$this->option('source');$subject=(string)$this->option('subject');
+  $r=match($this->argument('action')){
+   'acquire'=>$s->acquire($owner,$source,$subject,(string)$this->option('rights-reference'),(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
+   'read'=>$s->read($owner,$source,$subject,$this->option('as-of')),
+   'issuer'=>$s->issuerCandidates($owner,(string)$this->option('identity'),$this->option('as-of')),
+   'lifecycle-history'=>$s->lifecycleHistory($owner,$source,$subject,$this->option('identity'),$this->option('as-of'),(int)$this->option('page')),
+   'compare-twse'=>$s->compareTaiwanMonth($owner,$subject,$this->option('as-of')),
+   default=>throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_OFFICIAL_MARKET_REFERENCE_FAILED');return 1;}
+})->purpose('Archive official SEC mappings and TWSE observed index sessions; no historical certification');
+
+Artisan::command('ii:temporal-evidence {--user=} {--domain=} {--source=} {--subject=} {--as-of=} {--page=1}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TEMPORAL_OWNER');
+  $r=app(\App\Services\TemporalEvidence::class)->history($owner,(string)$this->option('domain'),(string)$this->option('source'),(string)$this->option('subject'),$this->option('as-of'),(int)$this->option('page'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TEMPORAL_EVIDENCE_FAILED');return 1;}
+})->purpose('Read local observation timeline; no network or predictive admission');
+
+Artisan::command('ii:release-vintage {action : acquire|read} {--user=} {--release-date=} {--as-of=} {--personal-research}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_BLS_RELEASE_OWNER');
+  $date=(string)$this->option('release-date');
+  $r=match($this->argument('action')){
+   'acquire'=>$this->option('personal-research')?app(\App\Services\ExtendedMarketHistory::class)->acquire($owner,'BLS_CPI_RELEASE',$date):throw new \InvalidArgumentException('II_BLS_RELEASE_SCOPE'),
+   'read'=>app(\App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,$date,(string)$this->option('as-of')),
+   default=>throw new \InvalidArgumentException('II_BLS_RELEASE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_RELEASE_VINTAGE_FAILED');return 1;}
+})->purpose('Acquire and read dated BLS CPI release evidence; no original-byte vintage certification');
+
+Artisan::command('ii:pit-features {action : definitions|build|read|label|read-label|inventory} {--user=} {--identity=} {--source=} {--from=} {--to=} {--as-of=} {--release=} {--id=} {--outcome=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FEATURE_OWNER');
+  $s=app(\App\Services\PointInTimeFeatureStore::class);
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'build'=>$s->build($owner,(string)$this->option('identity'),(string)$this->option('source'),(string)$this->option('from'),(string)$this->option('to'),(string)$this->option('as-of'),$this->option('release')),
+   'read'=>$s->read($owner,(int)$this->option('id')),
+   'label'=>$s->label($owner,(int)$this->option('id'),(string)$this->option('outcome'),(string)$this->option('as-of')),
+   'read-label'=>$s->readLabel($owner,(int)$this->option('id')),
+   'inventory'=>$s->inventory($owner),
+   default=>throw new \InvalidArgumentException('II_FEATURE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FEATURE_FAILED');return 1;}
+})->purpose('Build immutable cutoff-scoped research features and separate matured outcome labels; no training export');
+
+Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FACTOR_OWNER');
+  $ids=function($raw){if($raw===null||$raw==='')return [];if(!preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',$raw))throw new \InvalidArgumentException('II_FACTOR_IDS');return array_map('intval',explode(',',$raw));};
+  $s=app(\App\Services\UnifiedFactorResearch::class);
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis')),
+   'readiness'=>$s->evaluationReadiness($owner,$ids($this->option('snapshots')),$ids($this->option('labels'))),
+   default=>throw new \InvalidArgumentException('II_FACTOR_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
+})->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
+
+Artisan::command('ii:model-competition {action : definitions|synthetic} {--scenario=signal}',function(){
+ try{
+  $s=app(\App\Services\PredictiveModelCompetition::class);
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'synthetic'=>$s->runSynthetic((string)$this->option('scenario')),
+   default=>throw new \InvalidArgumentException('II_MODEL_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_MODEL_COMPETITION_FAILED');return 1;}
+})->purpose('Deterministic synthetic model competition; no real-data training or trading');
+
+Artisan::command('ii:event-impact {--user=} {--event-source=} {--subject=} {--identity=} {--price-source=} {--as-of=} {--post=3} {--benchmark=} {--benchmark-source=} {--accession=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $post=filter_var($this->option('post'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10]]);
+  if(!$owner||!$post)throw new \InvalidArgumentException('II_IMPACT_SCOPE');
+  $r=app(\App\Services\EconomicEventImpact::class)->study($owner,(string)$this->option('event-source'),(string)$this->option('subject'),(string)$this->option('identity'),(string)$this->option('price-source'),(string)$this->option('as-of'),$post,$this->option('benchmark'),$this->option('benchmark-source'),$this->option('accession'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_IMPACT_FAILED');return 1;}
+})->purpose('Cutoff-bounded retrospective event reaction; no causal or predictive claim');
+
+Artisan::command('ii:evidence-intelligence {action : definitions|discover|dossier|review} {--user=} {--source=} {--after=} {--refs=} {--as-of=} {--identity=} {--snapshot=} {--proposal=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_INTELLIGENCE_OWNER');
+  $s=app(\App\Services\EvidenceIntelligence::class);
+  $raw=(string)$this->option('refs');
+  if(strlen($raw)>32768)throw new \InvalidArgumentException('II_INTELLIGENCE_REFS');
+  $refs=in_array($this->argument('action'),['definitions','discover'],true)?[]:json_decode($raw,true,12,JSON_THROW_ON_ERROR);
+  $snapshot=$this->option('snapshot')===null?null:filter_var($this->option('snapshot'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if($snapshot===false)throw new \InvalidArgumentException('II_INTELLIGENCE_SNAPSHOT_SCOPE');
+  $r=match($this->argument('action')){
+   'definitions'=>$s->definitions(),
+   'discover'=>$s->discover($owner,(string)$this->option('source'),(string)$this->option('as-of'),$this->option('after')),
+   'dossier'=>$s->dossier($owner,$refs,(string)$this->option('as-of'),$this->option('identity'),$snapshot),
+   'review'=>$s->review($owner,$refs,(string)$this->option('as-of'),(string)$this->option('proposal'),$this->option('identity'),$snapshot),
+   default=>throw new \InvalidArgumentException('II_INTELLIGENCE_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_INTELLIGENCE_FAILED');return 1;}
+})->purpose('Local evidence extraction and exact claim verification; no LLM or external export');
+
+Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-ai} {--user=} {--file=} {--url=} {--publisher=} {--published=} {--rights=} {--attest-local-rights} {--id=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_DOCUMENT_OWNER');
+  $s=app(\App\Services\LocalEvidenceDocuments::class);
+  $r=match($this->argument('action')){
+   'qualify-ai'=>app(\App\Services\LocalEvidenceModelGateway::class)->qualify($owner),
+   'analyze-ai'=>app(\App\Services\LocalEvidenceModelGateway::class)->document($owner,(int)$this->option('id'),(string)$this->option('as-of')),
+   'extract'=>$s->extract($owner,(int)$this->option('id'),(string)$this->option('as-of')),
+   'import'=>(function()use($s,$owner){
+    $name=(string)$this->option('file');
+    if(!$this->option('attest-local-rights')||!preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\.txt$/D',$name)||str_contains($name,'..'))throw new \InvalidArgumentException('II_DOCUMENT_INTAKE_SCOPE');
+    $root=realpath(storage_path('app/private/ii-evidence-intake'));
+    $path=$root===false?false:realpath($root.DIRECTORY_SEPARATOR.$name);
+    if(!$path||dirname($path)!==$root||!is_file($path)||is_link($root.DIRECTORY_SEPARATOR.$name)||filesize($path)>\App\Services\LocalEvidenceDocuments::MAX_BYTES)throw new \InvalidArgumentException('II_DOCUMENT_INTAKE_PATH');
+    $raw=file_get_contents($path,false,null,0,\App\Services\LocalEvidenceDocuments::MAX_BYTES+1);
+    if($raw===false)throw new \RuntimeException('II_DOCUMENT_INTAKE_READ');
+    return $s->import($owner,$raw,(string)$this->option('url'),(string)$this->option('publisher'),(string)$this->option('published'),(string)$this->option('rights'),true);
+   })(),
+   default=>throw new \InvalidArgumentException('II_DOCUMENT_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DOCUMENT_FAILED');return 1;}
+})->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');

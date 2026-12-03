@@ -5,7 +5,7 @@ final class FreeResearchSourceRegistry
 {
     public function sources(): array
     {
-        return [
+        $sources = [
             ['id'=>'twse_daily','market'=>'XTAI','kind'=>'daily_snapshot','url'=>TwseDailySource::URL,'rights'=>TwseDailySource::RIGHTS,'cost'=>'PUBLIC_NO_ACCOUNT','enabled'=>true],
             ['id'=>'twse_local','market'=>'XTAI','kind'=>'daily_snapshot','url'=>null,'rights'=>TwseDailySource::RIGHTS,'cost'=>'LOCAL_NO_REQUEST','enabled'=>true],
             ['id'=>'pinned_global','market'=>'MULTI','kind'=>'pinned_history','url'=>null,'rights'=>'Owner-specific archive authorization required','cost'=>'PUBLIC_NO_ACCOUNT','enabled'=>true],
@@ -14,9 +14,31 @@ final class FreeResearchSourceRegistry
             ['id'=>'twse_mi_index','market'=>'XTAI','kind'=>'dated_market_snapshot','url'=>'https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX','rights'=>'Bulk and commercial permission unverified','cost'=>'UNVERIFIED','enabled'=>false],
             ['id'=>'tpex_daily','market'=>'ROCO','kind'=>'daily_snapshot','url'=>'https://www.tpex.org.tw/openapi/','rights'=>'Dataset-specific permission unverified','cost'=>'UNVERIFIED','enabled'=>false],
         ];
+        // Public/no-account is not proof of no quota. Record unknown explicitly.
+        $classes=['twse_local'=>'LOCAL_NO_REQUEST','twse_daily'=>'UNKNOWN','pinned_global'=>'UNKNOWN','twse_stock_day'=>'UNKNOWN','finmind_daily'=>'FREE_METERED'];
+        foreach($sources as &$source){
+            $source['quota_class']=$classes[$source['id']]??'UNKNOWN';
+            $source['selection_rank']=self::quotaRank($source['quota_class']);
+        }
+        unset($source);
+        return $sources;
+    }
+
+    public static function quotaRank(string $class):int
+    {
+        return match($class){
+            'LOCAL_NO_REQUEST'=>0,
+            'NO_METERED_QUOTA_BULK'=>1,
+            'NO_METERED_QUOTA'=>2,
+            'UNKNOWN'=>3,
+            'FREE_METERED'=>4,
+            default=>99
+        };
     }
     public function eligible(string $market,string $kind): array
     {
-        return array_values(array_filter($this->sources(),fn($s)=>$s['enabled'] && $s['market']===$market && $s['kind']===$kind));
+        $sources=array_values(array_filter($this->sources(),fn($s)=>$s['enabled'] && $s['market']===$market && $s['kind']===$kind));
+        usort($sources,fn($a,$b)=>$a['selection_rank']<=>$b['selection_rank']?:strcmp($a['id'],$b['id']));
+        return $sources;
     }
 }

@@ -5,11 +5,59 @@ namespace App\Services;
 use GuzzleHttp\Psr7\Request;
 use Illuminate\Support\Facades\Http;
 
-/** Read-only transport. Production policy currently denies both endpoints. */
+/** Shared bounded public read transport; credential-based pilot methods remain blocked by production policy. */
 final class GlobalProviderTransport
 {
     public const ITICK = 'https://api-free.itick.org/stock/kline';
     public const FINNHUB = 'https://finnhub.io/api/v1/quote';
+
+    /** Reuse Laravel HTTP + existing TLS and allowlist. No retries or redirects here:
+     * the durable owner/source queue owns retry policy. Returns original bytes only. */
+    public function publicBytes(string $url, int $maxBytes, array $headers = []): string
+    {
+        if ($maxBytes < 1 || $maxBytes > 20 * 1024 * 1024) {
+            throw new \InvalidArgumentException('II_PUBLIC_TRANSPORT_BOUND');
+        }
+        foreach ($headers as $name => $value) {
+            if (!in_array($name, ['Accept', 'User-Agent'], true) || !is_string($value)
+                || strlen($value)>512 || preg_match('/[\x00-\x1f\x7f]/', $value)) {
+                throw new \InvalidArgumentException('II_PUBLIC_TRANSPORT_HEADER');
+            }
+        }
+        // Guard before invoking HTTP, and again on the actual outgoing request.
+        $policy=app(ZeroCostAcquisitionPolicy::class);
+        $policy->assertAllowed(new Request('GET', $url, $headers));
+        $response=Http::withHeaders($headers)->withRequestMiddleware(function ($request) use ($policy) {
+            $policy->assertAllowed($request);
+            return $request;
+        })->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(), [
+            'allow_redirects'=>false, 'stream'=>true, 'read_timeout'=>15,
+        ]))->connectTimeout(10)->timeout(45)->get($url);
+        $body=$response->toPsrResponse()->getBody();
+        try {
+            if ($response->status()===402) throw new \RuntimeException('BLOCKED_COST');
+            if ($response->status()===429) throw new \RuntimeException('WAIT_QUOTA');
+            if (in_array($response->status(), [401,403], true)) throw new \RuntimeException('ACCESS_DENIED');
+            if ($response->status()!==200) throw new \RuntimeException('II_PUBLIC_TRANSPORT_HTTP');
+            $length=$response->header('Content-Length');
+            if (is_string($length) && ctype_digit($length) && (float)$length>$maxBytes) {
+                throw new \RuntimeException('II_PUBLIC_TRANSPORT_SIZE');
+            }
+            $raw='';
+            $deadline=hrtime(true)+45_000_000_000;
+            while (!$body->eof()) {
+                if (hrtime(true)>$deadline) throw new \RuntimeException('II_PUBLIC_TRANSPORT_TIMEOUT');
+                $part=$body->read(min(65536,$maxBytes+1-strlen($raw)));
+                if ($part==='' && !$body->eof()) throw new \RuntimeException('II_PUBLIC_TRANSPORT_READ');
+                $raw.=$part;
+                if (strlen($raw)>$maxBytes) throw new \RuntimeException('II_PUBLIC_TRANSPORT_SIZE');
+            }
+            if ($raw==='') throw new \RuntimeException('II_PUBLIC_TRANSPORT_EMPTY');
+            return $raw;
+        } finally {
+            $body->close();
+        }
+    }
 
     public function itickDaily(string $identity, string $region, int $limit, string $token): array
     {

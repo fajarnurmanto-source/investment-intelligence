@@ -32,16 +32,21 @@ final class MarketHistoryRawPilot
   return ['rows'=>$rows,'symbol_id'=>$symbolId,'observations'=>count($rows),'last_date'=>$previous,'source_sha256'=>hash('sha256',$raw),'identity'=>'AAPL@XNAS','currency'=>'USD','source_price_basis'=>'unadjusted_close','identity_verified'=>false,'calendar_verified'=>false,'trading_authorized'=>false,'valuation_admitted'=>false];
  }
  private function owner(int $owner):void {if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_MH_OWNER');}
- public function read(int $owner):?array {
+ public function read(int $owner,?string $asOf=null):?array {
   $this->owner($owner);
-  $a=DB::table('ii_mh_raw_archives')->where('user_id',$owner)->latest('id')->first();
+  $q=DB::table('ii_mh_raw_archives')->where('user_id',$owner);
+  if($asOf!==null){
+   if(!UnifiedHistoricalMarketData::date($asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
+   $q->where('fetched_at','<',$asOf.' 00:00:00');
+  }
+  $a=$q->orderByDesc('fetched_at')->orderByDesc('id')->first();
   if(!$a)return null;
   if(strlen($a->raw_base64)>1398104)throw new \RuntimeException('II_MH_ARCHIVE_SIZE');
   $raw=base64_decode($a->raw_base64,true);
   if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw))||$a->source_url!==self::URL||$a->rights_reference!==self::RIGHTS)throw new \RuntimeException('II_MH_ARCHIVE_INTEGRITY');
   $r=self::normalize($raw);
   if($r['observations']!==(int)$a->observations||$r['symbol_id']!==(int)$a->symbol_id)throw new \RuntimeException('II_MH_ARCHIVE_PARITY');
-  return $r+['archive_id'=>$a->id,'requests'=>0,'stored'=>true,'rights_reference'=>self::RIGHTS,'source_url'=>self::URL];
+  return $r+['archive_id'=>$a->id,'locally_observed_at'=>$a->fetched_at,'requests'=>0,'stored'=>true,'rights_reference'=>self::RIGHTS,'source_url'=>self::URL];
  }
  public function acquire(int $owner):array {
   $this->owner($owner);

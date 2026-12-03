@@ -43,8 +43,9 @@ class SecCompanyFactsNormalizationService
      * Same exact normalized CSV source for offline uploads and sanctioned
      * official API responses. No DB or storage mutations.
      */
-    public function convertRaw(string $raw): array
+    public function convertRaw(string $raw,?string $filedBefore=null): array
     {
+        if($filedBefore!==null&&!UnifiedHistoricalMarketData::date($filedBefore))throw new \InvalidArgumentException('II_SEC_FILING_CUTOFF');
         if ($raw === '' || strlen($raw) > 20 * 1024 * 1024) {
             throw new \InvalidArgumentException('Berkas JSON kosong atau melebihi 20 MB.');
         }
@@ -79,6 +80,10 @@ class SecCompanyFactsNormalizationService
                         || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($fact['end'] ?? ''))
                         || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($fact['filed'] ?? ''))
                         || ($fact['filed'] > date('Y-m-d'))
+                        || !UnifiedHistoricalMarketData::date((string)$fact['filed'])
+                        || !UnifiedHistoricalMarketData::date((string)$fact['end'])
+                        || $fact['end']>$fact['filed']
+                        || ($filedBefore!==null&&$fact['filed']>=$filedBefore)
                         || ! preg_match('/^\d{10}-\d{2}-\d{6}$/', (string) ($fact['accn'] ?? ''))) {
                         continue;
                     }
@@ -157,7 +162,7 @@ class SecCompanyFactsNormalizationService
                 $years[$year] = $group;
             }
         }
-        if ($years === []) {
+        if ($years === [] && $filedBefore===null) {
             throw new \InvalidArgumentException('Tidak ditemukan fakta tahunan 10-K US-GAAP yang dapat dinormalisasi. IFRS dan formulir 10-Q belum didukung.');
         }
 

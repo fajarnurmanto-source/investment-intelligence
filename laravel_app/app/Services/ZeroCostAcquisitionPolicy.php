@@ -39,11 +39,23 @@ class ZeroCostAcquisitionPolicy
                 if ((string)$uri===PinnedGlobalHistorySource::url($manifest,$item)) return;
             }
         }
+        if ($host==='www.bls.gov'&&$query===''&&preg_match('#^/news\.release/archives/cpi_(\d{2})(\d{2})(\d{4})\.htm$#D',$path,$m)
+            && UnifiedHistoricalMarketData::date($m[3].'-'.$m[1].'-'.$m[2]) && $m[3].'-'.$m[1].'-'.$m[2]>='2015-01-01' && $m[3].'-'.$m[1].'-'.$m[2]<gmdate('Y-m-d'))return;
         if ((string)$uri===MarketHistoryRawPilot::URL) return;
         if ((string)$uri===TwseDailySource::URL) return;
         if ($host==='api.finmindtrade.com' && $path==='/api/v4/data' && preg_match('/^dataset=TaiwanStockPrice&data_id=[0-9]{4}&start_date=([0-9]{4}-[0-9]{2})-01&end_date=([0-9]{4}-[0-9]{2})-([0-9]{2})$/D',$query,$m) && $m[1]===$m[2]) { $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$m[1].'-01'); if ($d && $d->format('Y-m')===$m[1] && $d->format('t')===$m[3] && $m[1]>='2010-01' && $m[1]<now('Asia/Taipei')->format('Y-m')) return; }
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/afterTrading/STOCK_DAY' && preg_match('/^date=[0-9]{6}01&stockNo=[0-9]{4}&response=json$/D',$query)) return;
         foreach (EconomicEventWarehouse::SOURCES as $source) if ((string)$uri===$source[0]) return;
+        foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
+        if (BulkMarketArchive::allowedUrl((string)$uri)) return;
+        if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
+        if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
+        if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
+        if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
+        if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;
+        if ($host==='www.twse.com.tw' && $path==='/rwd/zh/TAIEX/MI_5MINS_HIST'
+            && preg_match('/^date=(20[0-9]{2})(0[1-9]|1[0-2])01&response=json$/D',$query,$m)
+            && $m[1].'-'.$m[2]>='2010-01' && $m[1].'-'.$m[2]<now('Asia/Taipei')->format('Y-m')) return;
         throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
     }
 

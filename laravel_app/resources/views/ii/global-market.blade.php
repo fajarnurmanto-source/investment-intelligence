@@ -22,7 +22,7 @@
 @if($notice)<div class="error" role="alert">{{ $notice }}</div>@endif
 @if($errors->any())<div class="error" role="alert">Periksa pilihan, masukan dan izin penggunaan data.</div>@endif
 @php
-$tabs=['market'=>'Pasar','screener'=>'Screener','watchlist'=>'Watchlist','history'=>'Histori','chart'=>'Grafik','data'=>'Pengaturan data'];
+$tabs=['market'=>'Pasar','country'=>'Negara emiten','screener'=>'Screener','watchlist'=>'Watchlist','history'=>'Histori','chart'=>'Grafik','data'=>'Pengaturan data'];
 $tab=$history?'history':($screen?'screener':(request()->has('twq')||request()->has('tws')||$search||$profile?'market':request()->query('tab','market')));
 if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 @endphp
@@ -78,12 +78,17 @@ if(!is_string($tab)||!isset($tabs[$tab])) $tab='market';
 @else<p>Belum ada data penutupan tersimpan. <a href="{{ route('ii.global-market.index',['tab'=>'data']) }}">Perbarui sumber data</a>.</p>@endif
 </section>
 
+@elseif($tab==='country')
+@include('ii.partials.issuer-country-workspace')
+
 @elseif($tab==='screener')
 @include('ii.partials.taiwan-historical-screener')
-<section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang.</p>
+<section class="panel"><h2>Screening historis</h2><p>Bandingkan lima seri arsip yang didukung, bukan seluruh katalog atau harga terkini. Dasar harga berbeda antarseri; tidak ada ranking lintas mata uang. Negara kantor pusat berbeda dari lokasi bursa. <a href="{{ route('ii.global-market.index',['tab'=>'country']) }}">Telusuri negara emiten</a>.</p>
 <form method="post" action="{{ route('ii.global-market.screen') }}">@csrf
 <label for="gm-filter">Kriteria</label><select id="gm-filter" name="filter"><option value="all">Semua seri</option><option value="above_sma20">Penutupan di atas SMA20</option><option value="below_sma20">Penutupan di bawah SMA20</option></select>
 <div class="gm-tiles">
+<div><label for="gm-country-basis">Dasar negara</label><select id="gm-country-basis" name="country_basis">@foreach(\App\Services\IssuerCountryContext::BASIS as $key=>$label)<option value="{{ $key }}" @selected(($screen['criteria']['country_basis']??'headquarters')===$key)>{{ $label }}</option>@endforeach</select></div>
+<div><label for="gm-country">Negara / yurisdiksi</label><select id="gm-country" name="country"><option value="ALL">Semua</option><option value="UNKNOWN" @selected(($screen['criteria']['country']??'')==='UNKNOWN')>Belum diketahui</option>@foreach(\App\Services\IssuerCountryContext::LABELS as $key=>$label)<option value="{{ $key }}" @selected(($screen['criteria']['country']??'')===$key)>{{ $label }}</option>@endforeach</select></div>
 <div><label for="gm-mic">Bursa</label><select id="gm-mic" name="mic"><option value="">Semua bursa arsip</option>@foreach(['XNAS','XHKG','XTKS','XSHG','XETR'] as $mic)<option value="{{ $mic }}" @selected(($screen['criteria']['mic']??null)===$mic)>{{ $mic }}</option>@endforeach</select></div>
 <div><label for="gm-min-rsi">RSI minimum</label><input id="gm-min-rsi" name="min_rsi" type="number" min="0" max="100" step=".01" value="{{ $screen['criteria']['min_rsi']??'' }}"></div>
 <div><label for="gm-max-rsi">RSI maksimum</label><input id="gm-max-rsi" name="max_rsi" type="number" min="0" max="100" step=".01" value="{{ $screen['criteria']['max_rsi']??'' }}"></div>

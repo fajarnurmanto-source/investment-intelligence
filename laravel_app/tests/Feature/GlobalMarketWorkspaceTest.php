@@ -182,6 +182,32 @@ final class GlobalMarketWorkspaceTest extends TestCase
             self::assertSame(0,DB::table('ii_global_catalog_snapshots')->count());
         } finally { $this->travelBack(); }
     }
+    // The dedicated actual-source workflow already downloads and verifies these five
+    // pinned CSVs. Measure the existing acceptance path without a second download.
+    private function benchmark(string $name, callable $operation, int &$queries, float &$sqlMs): mixed
+    {
+        $queries=0;$sqlMs=0.0;
+        $mem=memory_get_usage(false);memory_reset_peak_usage();
+        $cpuBefore=getrusage();$start=hrtime(true);
+        $result=$operation();
+        $elapsed=(hrtime(true)-$start)/1000000;
+        $cpuAfter=getrusage();
+        $cpuMs=0.0;
+        foreach(['utime','stime'] as $mode){
+            $cpuMs+=1000*($cpuAfter['ru_'.$mode.'.tv_sec']-$cpuBefore['ru_'.$mode.'.tv_sec'])
+                +($cpuAfter['ru_'.$mode.'.tv_usec']-$cpuBefore['ru_'.$mode.'.tv_usec'])/1000;
+        }
+        fwrite(STDOUT,'II_REAL_DATA_BENCHMARK='.json_encode([
+            'operation'=>$name,'wall_ms'=>round($elapsed,3),'cpu_ms'=>round($cpuMs,3),
+            'queries'=>$queries,'query_ms'=>round($sqlMs,3),
+            'php_peak_bytes'=>memory_get_peak_usage(false),
+            'php_peak_delta_bytes'=>max(0,memory_get_peak_usage(false)-$mem),
+            'database'=>'sqlite_memory','source'=>'five_pinned_real_csvs',
+            'transport'=>'local_fixture_http_fake','production'=>false
+        ],JSON_THROW_ON_ERROR)."\n");
+        return $result;
+    }
+
     public function test_permanent_history_and_screen_need_no_network(): void
     {
         $root=getenv('II_WORKSPACE_FIXTURE_ROOT');
@@ -195,15 +221,75 @@ final class GlobalMarketWorkspaceTest extends TestCase
         }
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Http::fake($responses);
+        $queries=0;$sqlMs=0.0;
+        DB::listen(function(\Illuminate\Database\Events\QueryExecuted $event)use(&$queries,&$sqlMs){
+            $queries++;$sqlMs+=(float)$event->time;
+        });
         $cycle=app(\App\Services\GlobalArchiveCycle::class);
         $cycle->configure($owner->id,true,'CI actual-source authorization');
-        self::assertSame(13419,$cycle->run($owner->id)['observations_stored']);
+        $stored=$this->benchmark('archive_ingest_13419',fn()=>$cycle->run($owner->id),$queries,$sqlMs);
+        self::assertSame(13419,$stored['observations_stored']);
+        self::assertSame(13419,DB::table('ii_global_history_prices')->where('user_id',$owner->id)->count());
         \Illuminate\Support\Facades\Http::assertSentCount(5);
-        $this->actingAs($owner)->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])
+        $this->actingAs($owner);
+        $this->benchmark('aapl_verified_local_read',fn()=>$this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1']),$queries,$sqlMs)
             ->assertOk()->assertViewHas('history',fn($h)=>$h['stored'] && $h['source_rows']===2718);
-        $this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1'])
+        $this->benchmark('five_series_local_screen',fn()=>$this->post('/ii/global-market/screen',['filter'=>'all','rights'=>'1']),$queries,$sqlMs)
             ->assertOk()->assertViewHas('screen',fn($s)=>$s['available']===5 && $s['stored'] && $s['local_count']===5);
+        foreach(['market','history','data'] as $tab){
+            for($sample=1;$sample<=3;$sample++){
+                $this->benchmark('page_'.$tab.'_'.$sample,fn()=>$this->get('/ii/global-market?tab='.$tab),$queries,$sqlMs)
+                    ->assertOk();
+            }
+        }
+        $reused=$this->benchmark('archive_reuse_13419',fn()=>$cycle->run($owner->id),$queries,$sqlMs);
+        self::assertSame(0,$reused['requests']);self::assertSame(5,$reused['skipped']);self::assertSame('COMPLETE',$reused['status']);
         \Illuminate\Support\Facades\Http::assertSentCount(5);
+        // Actual pinned source bytes, not fabricated observations.
+        $real=app(\App\Services\GlobalStoredHistoryReader::class)->read($owner->id,'AAPL@XNAS',true);
+        $last=array_slice($real['rows'],-21);$day=substr($real['locally_observed_at'],0,10);
+        $features=app(\App\Services\PointInTimeFeatureStore::class);
+        $unavailable=$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$day);
+        self::assertNull($unavailable['market']['anchor']);
+        $this->travel(1)->days();
+        $cutoff=now('UTC')->toDateString();
+        $f=$this->benchmark('pit_features_actual_aapl',fn()=>$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff),$queries,$sqlMs);
+        self::assertSame(21,$f['market']['evidence']['observations']);
+        self::assertEqualsWithDelta(100*($last[20]['close']/$last[0]['close']-1),$f['market']['values']['close_change_20_observations_pct'],1e-7);
+        self::assertEqualsWithDelta(100*($last[20]['close']/$last[15]['close']-1),$f['market']['values']['close_change_5_observations_pct'],1e-7);
+        self::assertEqualsWithDelta(array_sum(array_column(array_slice($last,1),'volume'))/20,$f['market']['values']['mean_volume_20_observations'],1e-7);
+        self::assertSame([$real['source_sha256']],$f['market']['evidence']['source_hashes']);
+        self::assertFalse($f['model_training_admitted']);
+        self::assertEqualsWithDelta(array_sum(array_map(fn($r)=>$r['close']*$r['volume'],array_slice($last,1)))/20,$f['market']['values']['mean_close_times_volume_20'],1e-5);
+        $factor=$this->benchmark('factor_actual_aapl',fn()=>app(\App\Services\UnifiedFactorResearch::class)->study($owner->id,[$f['id']]),$queries,$sqlMs);
+        self::assertSame($f['market']['values']['close_change_20_observations_pct'],$factor['rows'][0]['raw']['momentum_20']);
+        self::assertSame($f['market']['values']['mean_close_times_volume_20'],$factor['rows'][0]['raw']['liquidity_proxy']);
+        self::assertNull($factor['rows'][0]['percentiles']['momentum_20']);
+        self::assertSame('INSUFFICIENT_GROUP',reset($factor['groups'])['factors']['momentum_20']['status']);
+        self::assertFalse($factor['predictive_admitted']);
+        self::assertSame($f['id'],$features->build($owner->id,'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$last[0]['date'],$last[20]['date'],$cutoff)['id']);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+        // Mixed fixture: actual prices, explicitly synthetic notice. No
+        // assertion that a real release occurred or caused these changes.
+        $eventDate=$last[15]['date'];$link='https://www.federalreserve.gov/newsevents/ii-synthetic-ci-notice.htm';
+        $pub=(new \DateTimeImmutable($eventDate.' 17:00:00',new \DateTimeZone('UTC')))->format('D, d M Y H:i:s').' GMT';
+        $xml='<rss version="2.0"><channel><item><title>CI synthetic notice - not a real event</title><link>'.$link.'</link><pubDate>'.$pub.'</pubDate></item></channel></rss>';
+        foreach(\App\Services\EconomicEventWarehouse::parse('FED_MONETARY',$xml) as $notice){
+            DB::table('ii_economic_event_versions')->insert(['user_id'=>$owner->id,'provider'=>'FED_MONETARY','feed_sha256'=>hash('sha256',$xml),'observed_at'=>$day.' 23:00:00']+$notice);
+        }
+        $impact=$this->benchmark('event_impact_actual_prices_synthetic_notice',fn()=>app(\App\Services\EconomicEventImpact::class)->study($owner->id,'FED_MONETARY',hash('sha256',$link),'AAPL@XNAS','PINNED_GLOBAL_ARCHIVE',$cutoff,3),$queries,$sqlMs);
+        self::assertSame('RETROSPECTIVE_REACTION_ONLY',$impact['status']);
+        self::assertSame($last[14]['date'],$impact['measurement']['anchor']['date']);
+        self::assertSame($last[18]['date'],$impact['measurement']['outcome']['date']);
+        self::assertEqualsWithDelta(100*($last[18]['close']/$last[14]['close']-1),$impact['measurement']['raw_close_change_pct'],1e-8);
+        self::assertFalse($impact['causal_attribution_verified']);self::assertFalse($impact['predictive_admitted']);
+        $dossier=$this->benchmark('evidence_intelligence_linked_snapshot',fn()=>app(\App\Services\EvidenceIntelligence::class)->dossier($owner->id,[['source'=>'FED_MONETARY','subject'=>hash('sha256',$link)]],$cutoff,'AAPL@XNAS',$f['id']),$queries,$sqlMs);
+        self::assertSame($f['snapshot_sha256'],$dossier['snapshot']['snapshot_sha256']);
+        self::assertCount(1,$dossier['documents']);self::assertCount(4,$dossier['claims']);
+        self::assertSame('NORMALIZED_NOTICE_HASH_CHECKED',$dossier['documents'][0]['integrity_status']);
+        self::assertFalse($dossier['predictive_admitted']);self::assertFalse($dossier['llm_connected']);
+        \Illuminate\Support\Facades\Http::assertSentCount(5);
+        $this->travelBack();
         DB::table('ii_global_history_archives')->where('identity','AAPL@XNAS')->update(['source_sha256'=>str_repeat('0',64)]);
         $this->post('/ii/global-market/acquire',['identity'=>'AAPL@XNAS','rights'=>'1'])->assertStatus(503);
         \Illuminate\Support\Facades\Http::assertSentCount(5);

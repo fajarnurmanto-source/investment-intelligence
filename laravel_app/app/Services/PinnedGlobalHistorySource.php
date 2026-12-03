@@ -66,11 +66,12 @@ final class PinnedGlobalHistorySource
         throw new \InvalidArgumentException('II_GLOBAL_ARCHIVE_IDENTITY');
     }
 
-    public function screen(string $filter, ?int $owner = null): array
+    public function screen(string $filter, ?int $owner = null, ?array $identities = null): array
     {
         if (!in_array($filter,['all','above_sma20','below_sma20'],true)) throw new \InvalidArgumentException('II_GLOBAL_SCREEN_FILTER');
         $rows=[];$unavailable=[];$localCount=0;
         foreach (self::manifest()['series'] as $item) {
+            if($identities!==null&&!in_array($item['id'],$identities,true))continue;
             try {
                 $h=$this->acquire($item['id'],$owner);
                 $i=$h['insight'];
