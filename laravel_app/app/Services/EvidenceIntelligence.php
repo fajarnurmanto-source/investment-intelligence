@@ -10,7 +10,7 @@ final class EvidenceIntelligence
 {
     public const CONTRACT='II_EVIDENCE_INTELLIGENCE_V1';
     private const TOPICS=['monetary','inflation','employment','corporate'];
-    private const SOURCES=['FED_MONETARY','BLS_CPI','BLS_EMPLOYMENT','BLS_CPI_RELEASE','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'];
+    private const SOURCES=['FED_MONETARY','BLS_CPI','BLS_EMPLOYMENT','BLS_CPI_RELEASE','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS','LOCAL_TEXT_DOCUMENT'];
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_INTELLIGENCE_OWNER');
     }
@@ -99,6 +99,23 @@ final class EvidenceIntelligence
             $docs=[];$claims=[];$issues=[];
             foreach($refs as $key=>$ref){
                 try{
+                    if($ref['source']==='LOCAL_TEXT_DOCUMENT'){
+                        if($ref['accession']!==null||!preg_match('/^[1-9][0-9]{0,14}$/D',$ref['subject']))throw new \InvalidArgumentException('II_INTELLIGENCE_DOCUMENT_REF');
+                        $v=app(LocalEvidenceDocuments::class)->extract($owner,(int)$ref['subject'],$cutoff);
+                        if(!isset($v['document'])){$issues[]=['ref'=>$ref,'status'=>'NO_EVIDENCE_AT_CUTOFF'];continue;}
+                        $m=$v['document'];$id=$this->hash(['ref'=>$ref,'sha256'=>$m['document_sha256'],'observed_at'=>$m['observed_at']]);
+                        $e=['source'=>'LOCAL_TEXT_DOCUMENT','kind'=>'OWNER_ATTESTED_TEXT','category'=>null,'title'=>$m['metadata']['publisher'],'published_at'=>$m['metadata']['published_at'],'observed_at'=>$m['observed_at'],'sha256'=>$m['raw_sha256'],'source_url'=>$m['metadata']['source_url'],'actual'=>null,'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
+                        $d=['document_id'=>$id,'event'=>$e,'relevance'=>['status'=>'HOLD_UNVERIFIED_ENTITY_LINK','identity'=>$identity,'sector'=>null,'economic_exposure_verified'=>false],'source_class'=>'OWNER_ATTESTED_TEXT','integrity_status'=>'RAW_TEXT_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,'rights_status'=>'LOCAL_RESEARCH_ONLY_NO_AI_EXPORT_APPROVAL','content_handling'=>'UNTRUSTED_DATA'];
+                        $selected=array_flip($v['extraction']['baseline_selected']);
+                        $spans=array_values(array_filter($v['extraction']['spans'],fn($x)=>isset($selected[$x['span_id']])));
+                        if(count($spans)>20||count($claims)+count($spans)>500||$v['extraction']['skipped_oversize']){$issues[]=['ref'=>$ref,'status'=>'EXCERPT_COVERAGE_LIMIT_REVIEW'];}
+                        $docs[$id]=$d;
+                        foreach(array_slice($spans,0,max(0,min(20,500-count($claims)))) as $span){
+                            $claim=['document_id'=>$id,'path'=>'byte:'.$span['start_byte'].':'.$span['length_bytes'],'kind'=>'VERBATIM_TEXT_CANDIDATE','value'=>$span['text'],'source_sha256'=>$e['sha256'],'source_url'=>$e['source_url'],'published_at'=>$e['published_at'],'observed_at'=>$e['observed_at'],'assertion_status'=>'OWNER_ATTESTED_EXCERPT_NOT_INDEPENDENTLY_VERIFIED'];
+                            $cid=$this->hash($claim);$claims[$cid]=$claim+['claim_id'=>$cid];
+                        }
+                        continue;
+                    }
                     $e=app(EconomicEventImpact::class)->event($owner,$ref['source'],$ref['subject'],$ref['accession'],$cutoff);
                     if(!$e||$e['published_at']>=$cutoff.' 00:00:00'||$e['observed_at']>=$cutoff.' 00:00:00'){
                         $issues[]=['ref'=>$ref,'status'=>'NO_EVIDENCE_AT_CUTOFF'];continue;
@@ -109,7 +126,10 @@ final class EvidenceIntelligence
                         'source_class'=>'DIRECT_PUBLISHER_METADATA_OR_RELEASE','integrity_status'=>$e['kind']==='PUBLICATION_NOTICE'?'NORMALIZED_NOTICE_HASH_CHECKED':'RAW_ARCHIVE_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,
                         'rights_status'=>'LOCAL_RESEARCH_ONLY_NO_AI_EXPORT_APPROVAL','content_handling'=>'UNTRUSTED_DATA'];
                     $docs[$id]=$d;
-                    foreach($this->claims($e,$id) as $claim)$claims[$claim['claim_id']]=$claim;
+                    foreach($this->claims($e,$id) as $claim){
+                        if(count($claims)>=500){$issues[]=['ref'=>$ref,'status'=>'CLAIM_LIMIT_REVIEW'];break;}
+                        $claims[$claim['claim_id']]=$claim;
+                    }
                 }catch(\Throwable $e){
                     $reason=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_INTELLIGENCE_SOURCE_REVIEW';
                     $issues[]=['ref'=>$ref,'status'=>'SOURCE_REVIEW_REQUIRED','reason'=>$reason];

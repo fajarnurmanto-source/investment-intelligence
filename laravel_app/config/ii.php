@@ -9,6 +9,8 @@ return [
         'offline_reviewed' => env('II_LOCAL_AI_OFFLINE_REVIEWED', false),
         'model' => env('II_LOCAL_AI_MODEL', ''),
         'digest' => env('II_LOCAL_AI_DIGEST', ''),
+        'document_processing' => env('II_LOCAL_AI_DOCUMENT_PROCESSING', false),
+        'document_review_sha256' => env('II_LOCAL_AI_DOCUMENT_REVIEW_SHA256', ''),
     ],
     'official_connectors' => [
         'sec_companyfacts' => [

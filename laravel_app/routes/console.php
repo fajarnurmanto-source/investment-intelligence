@@ -464,13 +464,14 @@ Artisan::command('ii:evidence-intelligence {action : definitions|discover|dossie
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_INTELLIGENCE_FAILED');return 1;}
 })->purpose('Local evidence extraction and exact claim verification; no LLM or external export');
 
-Artisan::command('ii:local-evidence {action : import|extract|qualify-ai} {--user=} {--file=} {--url=} {--publisher=} {--published=} {--rights=} {--attest-local-rights} {--id=} {--as-of=}',function(){
+Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-ai} {--user=} {--file=} {--url=} {--publisher=} {--published=} {--rights=} {--attest-local-rights} {--id=} {--as-of=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_DOCUMENT_OWNER');
   $s=app(\App\Services\LocalEvidenceDocuments::class);
   $r=match($this->argument('action')){
    'qualify-ai'=>app(\App\Services\LocalEvidenceModelGateway::class)->qualify($owner),
+   'analyze-ai'=>app(\App\Services\LocalEvidenceModelGateway::class)->document($owner,(int)$this->option('id'),(string)$this->option('as-of')),
    'extract'=>$s->extract($owner,(int)$this->option('id'),(string)$this->option('as-of')),
    'import'=>(function()use($s,$owner){
     $name=(string)$this->option('file');
