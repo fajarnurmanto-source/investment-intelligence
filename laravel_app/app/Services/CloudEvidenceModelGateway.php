@@ -103,11 +103,18 @@ final class CloudEvidenceModelGateway
         }
         ksort($out,SORT_STRING);return array_values($out);
     }
+    private function excerpts(array $p,array $selection):array{
+        $items=json_decode($p['body']['contents'][0]['parts'][0]['text'],true,8,JSON_THROW_ON_ERROR);
+        $selected=array_flip($selection);$out=[];
+        foreach($items as $item)if(isset($selected[$p['mapping'][$item['id']]]))$out[]=['span_id'=>$p['mapping'][$item['id']],'text'=>$item['text']];
+        return $out;
+    }
     public function execute(int $owner,string $digest,bool $freeProjectReviewed,bool $transferApproved,?int $id=null,?string $cutoff=null):array{
         $this->owner($owner);
         $base=['contract'=>self::CONTRACT,'provider'=>self::PROVIDER,'model'=>self::MODEL,'baseline'=>[],'ai_selection'=>null,'requests'=>0,'billing_verified_by_api'=>false,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         $p=$this->preview($owner,$id,$cutoff);$base['baseline']=$p['baseline']??[];
         if($p['status']!=='PREVIEW_ONLY')return $base+['status'=>$p['status']];
+        $base['baseline_excerpts']=$this->excerpts($p,$p['baseline']);
         if(!hash_equals($p['preview_sha256'],$digest)||!$freeProjectReviewed||!$transferApproved)return $base+['status'=>'HOLD_EXACT_PREVIEW_OR_FREE_PROJECT_APPROVAL'];
         if(config('ii.cloud_ai.enabled')!==true)return $base+['status'=>'CLOUD_AI_DISABLED_BASELINE_AVAILABLE'];
         // Reviewed pricing has a bounded validity window. Do not silently assume free tier forever.
@@ -119,15 +126,19 @@ final class CloudEvidenceModelGateway
         try{
             if($store->get('ii-cloud-ai-gemini-cost-stop'))return $base+['status'=>'BLOCKED_COST'];
             if($store->get('ii-cloud-ai-gemini-cooldown'))return $base+['status'=>'HOLD_PROVIDER_COOLDOWN'];
-            $cacheKey='ii-cloud-ai-result:'.hash('sha256',$owner.'|'.$digest);
+            $generation=$vault->generation($owner,self::PROVIDER);
+            if($generation===null)return $base+['status'=>'HOLD_NO_CREDENTIAL'];
+            $qualificationKey='ii-cloud-ai-qualified:'.hash('sha256',$owner.'|'.$generation.'|'.self::MODEL);
+            $cacheKey='ii-cloud-ai-result:'.hash('sha256',$owner.'|'.$generation.'|'.$digest);
             $r=$store->get($cacheKey);$cached=$r!==null;
             if(!$cached){
                 // Real document processing needs a previous successful synthetic qualification.
-                if($id!==null&&!$store->get('ii-cloud-ai-qualified:'.$owner))return $base+['status'=>'HOLD_REAL_QUALIFICATION'];
+                if($id!==null&&!$store->get($qualificationKey))return $base+['status'=>'HOLD_REAL_QUALIFICATION'];
                 $day='ii-cloud-ai-gemini-day:'.now('UTC')->toDateString();
                 $n=$store->get($day,0);
                 if(!is_int($n)||$n<0||$n>=self::DAILY_LIMIT)return $base+['status'=>'HOLD_LOCAL_DAILY_CAP'];
                 $key=$vault->key($owner,self::PROVIDER);
+                if($generation!==$vault->generation($owner,self::PROVIDER))return $base+['status'=>'HOLD_CREDENTIAL_CHANGED'];
                 // Reserve before dispatch. No refund on error/uncertain delivery.
                 if(!$store->put($day,$n+1,172800)||$store->get($day)!==$n+1)throw new \RuntimeException('II_CLOUD_AI_BUDGET');
                 $base['requests']=1;
@@ -135,14 +146,14 @@ final class CloudEvidenceModelGateway
             }
             if(!is_array($r)||!is_array($r['selected']??null)||!preg_match('/^[a-f0-9]{64}$/D',(string)($r['response_sha256']??'')))throw new \RuntimeException('II_CLOUD_AI_CACHE_INTEGRITY');
             $selection=$this->selected($r['selected'],$p['mapping']);
-            $result=array_replace($base,['status'=>'CLOUD_SELECTION_REVIEW_ONLY','cache_hit'=>$cached,'preview_sha256'=>$digest,'ai_selection'=>$selection,'response_sha256'=>$r['response_sha256'],'reported_tokens'=>$r['reported_tokens']??null,'free_project_review'=>'OWNER_ATTESTED_NOT_PROVIDER_VERIFIED']);
+            $result=array_replace($base,['status'=>'CLOUD_SELECTION_REVIEW_ONLY','cache_hit'=>$cached,'preview_sha256'=>$digest,'ai_selection'=>$selection,'ai_excerpts'=>$this->excerpts($p,$selection),'response_sha256'=>$r['response_sha256'],'reported_tokens'=>$r['reported_tokens']??null,'free_project_review'=>'OWNER_ATTESTED_NOT_PROVIDER_VERIFIED']);
             if($id===null){
                 $result['baseline_metrics']=$this->metrics($p['baseline'],$p['expected']);$result['ai_metrics']=$this->metrics($selection,$p['expected']);
                 $pass=$result['ai_metrics']['f1'] >= $result['baseline_metrics']['f1'];
                 $result['status']=$pass?'SYNTHETIC_CLOUD_QUALIFICATION_PASS':'SYNTHETIC_CLOUD_QUALIFICATION_HOLD';
-                if($pass&&!$cached)$store->put('ii-cloud-ai-qualified:'.$owner,true,86400);
+                if($pass&&!$cached&&!$store->put($qualificationKey,true,86400))throw new \RuntimeException('II_CLOUD_AI_QUALIFICATION_STORE');
             }
-            if(!$cached)$store->put($cacheKey,$r,86400);
+            if(!$cached&&!$store->put($cacheKey,$r,86400))throw new \RuntimeException('II_CLOUD_AI_CACHE_WRITE');
             return $result;
         }catch(\Throwable $e){
             $reason=preg_match('/^II_CLOUD_AI_[A-Z0-9_]{1,64}$/D',$e->getMessage())?$e->getMessage():'II_CLOUD_AI_UNAVAILABLE';

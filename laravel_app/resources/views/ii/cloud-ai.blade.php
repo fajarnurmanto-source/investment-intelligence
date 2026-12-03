@@ -44,7 +44,8 @@
    <p role="status">{{ $result['status'] }}</p>
    <p>Permintaan jaringan: {{ $result['requests'] }}. Hasil tetap kandidat penelitian, bukan prediksi.</p>
    @if(isset($result['ai_metrics']))<p>F1 tanpa AI: {{ round($result['baseline_metrics']['f1'],3) }} · F1 AI: {{ round($result['ai_metrics']['f1'],3) }}</p>@endif
-   @if(isset($result['ai_selection']))<p>Potongan bukti terpilih: {{ count($result['ai_selection']) }}</p>@endif
+   @if(isset($result['baseline_excerpts']))<h3>Hasil tanpa AI</h3>@forelse($result['baseline_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
+   @if(isset($result['ai_excerpts']))<h3>Kandidat pilihan AI</h3>@forelse($result['ai_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
    @if(isset($result['reason']))<p>{{ $result['reason'] }} — gunakan hasil lokal tanpa AI.</p>@endif
   @endif
  </article>

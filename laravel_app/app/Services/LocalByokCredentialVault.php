@@ -35,6 +35,14 @@ final class LocalByokCredentialVault
             || str_starts_with((string) $row->encrypted_api_key, WindowsDpapiCredentialProtector::PREFIX);
     }
 
+    /** Opaque local version of a credential, never sent to provider/browser. */
+    public function generation(int $userId,string $provider):?string
+    {
+        if(!$this->connected($userId,$provider))return null;
+        $row=DB::table('ii_byok_credentials')->where(['user_id'=>$userId,'provider'=>$provider,'rights_profile'=>$this->profile($provider)])->first(['encrypted_api_key','updated_at']);
+        return $row?hash('sha256',$row->encrypted_api_key.'|'.$row->updated_at):null;
+    }
+
     public function save(int $userId, string $provider, string $key): void
     {
         $profile = $this->profile($provider);

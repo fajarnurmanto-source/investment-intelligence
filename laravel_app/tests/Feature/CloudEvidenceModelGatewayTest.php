@@ -44,7 +44,8 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   }]);
   $r=$s->execute($u->id,$p['preview_sha256'],true,true);self::assertSame('SYNTHETIC_CLOUD_QUALIFICATION_PASS',$r['status'],json_encode($r));self::assertEqualsWithDelta(1,$r['ai_metrics']['f1'],1e-9);self::assertSame(1,$r['requests']);self::assertFalse($r['predictive_admitted']);
   $r=$s->execute($u->id,$p['preview_sha256'],true,true);self::assertTrue($r['cache_hit']);self::assertSame(0,$r['requests']);Http::assertSentCount(1);
-  Cache::store('database')->forget('ii-cloud-ai-result:'.hash('sha256',$u->id.'|'.$p['preview_sha256']));
+  $generation=app(LocalByokCredentialVault::class)->generation($u->id,'gemini_ai');
+  Cache::store('database')->forget('ii-cloud-ai-result:'.hash('sha256',$u->id.'|'.$generation.'|'.$p['preview_sha256']));
   $this->fake([self::URL=>fn()=>Http::response('',402)]);
   self::assertSame('II_CLOUD_AI_BLOCKED_COST',$s->execute($u->id,$p['preview_sha256'],true,true)['reason']);
   self::assertSame('BLOCKED_COST',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);Http::assertSentCount(1);
@@ -60,5 +61,30 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   $this->fake([self::URL=>fn()=>Http::response('',429)]);
   self::assertSame('II_CLOUD_AI_WAIT_QUOTA',$s->execute($u->id,$p['preview_sha256'],true,true)['reason']);
   self::assertSame('HOLD_PROVIDER_COOLDOWN',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);Http::assertSentCount(1);
+ }
+
+ public function test_reviewed_document_requires_live_qualification_and_key_rotation_invalidates_cache():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);$vault=app(LocalByokCredentialVault::class);$vault->save($u->id,'gemini_ai','first-key');
+  $d=app(\App\Services\LocalEvidenceDocuments::class)->import($u->id,"Revenue reached 10 units.\nA red door.",'https://example.test/report','Fixture','2025-01-01 00:00:00','local only',true);
+  $this->travel(1)->days();
+  $root=storage_path('app/private/ii-cloud-evidence-reviews');
+  if(!is_dir($root))mkdir($root,0700,true);
+  $path=$root.DIRECTORY_SEPARATOR.$d['document_sha256'].'.json';
+  $receipt=json_encode(['document_sha256'=>$d['document_sha256'],'provider'=>'gemini_ai','model'=>CloudEvidenceModelGateway::MODEL,'scope'=>'CLOUD_EXCERPT_SELECTION_ONLY','public_or_licensed'=>true,'provider_improvement_use_allowed'=>true,'no_sensitive_information_reviewed'=>true],JSON_THROW_ON_ERROR);
+  try{
+   file_put_contents($path,$receipt);
+   config(['ii.cloud_ai.document_review_sha256'=>hash('sha256',$receipt)]);
+   $p=$s->preview($u->id,$d['id'],'2026-12-04');self::assertSame('PREVIEW_ONLY',$p['status']);
+   $this->fake([self::URL=>function($r){$v=json_decode($r->data()['contents'][0]['parts'][0]['text'],true,8,JSON_THROW_ON_ERROR);return Http::response($this->response(count($v)===5?['S1','S2','S4']:['S1']));}]);
+   self::assertSame('HOLD_REAL_QUALIFICATION',$s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04')['status']);Http::assertNothingSent();
+   $q=$s->preview($u->id);self::assertSame('SYNTHETIC_CLOUD_QUALIFICATION_PASS',$s->execute($u->id,$q['preview_sha256'],true,true)['status']);
+   $r=$s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04');
+   self::assertSame('CLOUD_SELECTION_REVIEW_ONLY',$r['status']);self::assertSame('Revenue reached 10 units.',$r['ai_excerpts'][0]['text']);self::assertFalse($r['predictive_admitted']);Http::assertSentCount(2);
+   self::assertTrue($s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04')['cache_hit']);
+   $vault->save($u->id,'gemini_ai','replacement-key');
+   self::assertSame('HOLD_REAL_QUALIFICATION',$s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04')['status']);Http::assertSentCount(2);
+   config(['ii.cloud_ai.document_review_sha256'=>str_repeat('a',64)]);
+   self::assertSame('HOLD_CLOUD_DOCUMENT_RIGHTS',$s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04')['status']);
+  }finally{if(is_file($path))unlink($path);}
  }
 }

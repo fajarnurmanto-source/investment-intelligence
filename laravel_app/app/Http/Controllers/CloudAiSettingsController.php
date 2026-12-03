@@ -6,7 +6,6 @@ use App\Services\IdxDailyEvidenceWarehouse;
 use App\Services\LocalByokCredentialVault;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 
 final class CloudAiSettingsController extends Controller
@@ -25,14 +24,14 @@ final class CloudAiSettingsController extends Controller
         $owner=$this->owner($r);
         $v=Validator::make($r->only('api_key','password','free_project'),['api_key'=>['required','string','max:512'],'password'=>['required','string','max:512'],'free_project'=>['accepted']]);
         if($v->fails()||!Hash::check((string)$r->input('password'),$r->user()->password))return redirect()->route('ii.cloud-ai.index')->withErrors(['ai'=>'Periksa kata sandi, kunci dan status proyek gratis.']);
-        try{$vault->save($owner,CloudEvidenceModelGateway::PROVIDER,$v->validated()['api_key']);Cache::store('database')->forget('ii-cloud-ai-qualified:'.$owner);}
+        try{$vault->save($owner,CloudEvidenceModelGateway::PROVIDER,$v->validated()['api_key']);}
         catch(\Throwable){return redirect()->route('ii.cloud-ai.index')->withErrors(['ai'=>'Kunci tidak dapat disimpan secara aman.']);}
         return redirect()->route('ii.cloud-ai.index');
     }
     public function disconnect(Request $r,LocalByokCredentialVault $vault){
         $owner=$this->owner($r);
         if(!is_string($r->input('password'))||strlen($r->input('password'))>512||!Hash::check($r->input('password'),$r->user()->password))return redirect()->route('ii.cloud-ai.index')->withErrors(['ai'=>'Verifikasi kata sandi diperlukan.']);
-        $vault->disconnect($owner,CloudEvidenceModelGateway::PROVIDER);Cache::store('database')->forget('ii-cloud-ai-qualified:'.$owner);
+        $vault->disconnect($owner,CloudEvidenceModelGateway::PROVIDER);
         return redirect()->route('ii.cloud-ai.index');
     }
     private function scope(Request $r):array{
