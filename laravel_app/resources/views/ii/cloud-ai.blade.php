@@ -48,8 +48,8 @@
        'HOLD_LOCAL_DAILY_CAP'=>'Batas harian II tercapai. Gunakan hasil lokal.',
        'II_CLOUD_AI_HTTP_503','II_CLOUD_AI_HTTP_502','II_CLOUD_AI_HTTP_500','II_CLOUD_AI_HTTP_504','II_CLOUD_AI_HTTP_408'=>'Penyedia mengembalikan gangguan sementara. II tidak mengulang permintaan otomatis.',
        'II_CLOUD_AI_HTTP_404'=>'Endpoint atau model AI tidak tersedia untuk permintaan ini. Perlu pemeriksaan kompatibilitas dan akses.',
-       'II_CLOUD_AI_TLS_CONFIGURATION','II_CLOUD_AI_TRANSPORT_TLS'=>'Verifikasi koneksi aman gagal. II tidak menonaktifkan pemeriksaan sertifikat.',
-       'II_CLOUD_AI_TRANSPORT_DNS','II_CLOUD_AI_TRANSPORT_CONNECT','II_CLOUD_AI_TRANSPORT_TIMEOUT','II_CLOUD_AI_TRANSPORT_FAILED','II_CLOUD_AI_DISPATCH_FAILED','II_CLOUD_AI_STREAM_READ_FAILED'=>'Koneksi atau pembacaan respons AI gagal. Gunakan hasil lokal; periksa kode diagnosis.',
+       'II_CLOUD_AI_TLS_CONFIGURATION'=>'Verifikasi koneksi aman gagal. II tidak menonaktifkan pemeriksaan sertifikat.',
+       'II_CLOUD_AI_TRANSPORT_CONNECT','II_CLOUD_AI_TRANSPORT_CONNECT_TIMEOUT','II_CLOUD_AI_TRANSPORT_NETWORK','II_CLOUD_AI_TRANSPORT_TIMEOUT','II_CLOUD_AI_TRANSPORT_RESPONSE_TIMEOUT','II_CLOUD_AI_DISPATCH_FAILED','II_CLOUD_AI_STREAM_READ_FAILED'=>'Koneksi atau pembacaan respons AI gagal. Gunakan hasil lokal; periksa kode diagnosis.',
 
        'II_CLOUD_AI_RESPONSE_MAX_TOKENS'=>'Keluaran penyedia terpotong sebelum selesai. II tidak menerima hasil parsial.',
        'II_CLOUD_AI_RESPONSE_BLOCKED'=>'Penyedia memblokir keluaran. Analisis lokal tetap tersedia.',
