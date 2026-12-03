@@ -46,6 +46,10 @@
        'II_CLOUD_AI_BLOCKED_COST','BLOCKED_COST'=>'AI dihentikan untuk melindungi anggaran Rp0.',
        'II_CLOUD_AI_ACCESS_HOLD'=>'Penyedia menolak akses atau parameter. Periksa status proyek dan model, tanpa mengaktifkan billing.',
        'HOLD_LOCAL_DAILY_CAP'=>'Batas harian II tercapai. Gunakan hasil lokal.',
+       'II_CLOUD_AI_RESPONSE_MAX_TOKENS'=>'Keluaran penyedia terpotong sebelum selesai. II tidak menerima hasil parsial.',
+       'II_CLOUD_AI_RESPONSE_BLOCKED'=>'Penyedia memblokir keluaran. Analisis lokal tetap tersedia.',
+       'II_CLOUD_AI_RESPONSE_SCHEMA','II_CLOUD_AI_RESPONSE_JSON','II_CLOUD_AI_RESPONSE_CANDIDATE','II_CLOUD_AI_RESPONSE_FINISH','II_CLOUD_AI_RESPONSE_ROLE','II_CLOUD_AI_RESPONSE_PARTS','II_CLOUD_AI_RESPONSE_EMPTY','II_CLOUD_AI_PROPOSAL_JSON','II_CLOUD_AI_PROPOSAL_SCHEMA','II_CLOUD_AI_UNKNOWN_SPAN'=>'Keluaran AI tidak memenuhi kontrak bukti. II menolak hasil dan mempertahankan analisis lokal.',
+
        'SYNTHETIC_CLOUD_QUALIFICATION_PASS'=>'Uji AI berhasil.',
        default=>'Hasil pemeriksaan AI tersedia di bawah.',
    } }}</p>
