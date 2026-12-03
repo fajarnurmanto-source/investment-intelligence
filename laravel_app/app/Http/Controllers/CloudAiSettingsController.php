@@ -22,6 +22,7 @@ final class CloudAiSettingsController extends Controller
     public function index(Request $r){return $this->page($this->owner($r));}
     public function connect(Request $r,LocalByokCredentialVault $vault){
         $owner=$this->owner($r);
+        abort_unless(config('ii.cloud_ai.enabled')===true,403);
         $v=Validator::make($r->only('api_key','password','free_project'),['api_key'=>['required','string','max:512'],'password'=>['required','string','max:512'],'free_project'=>['accepted']]);
         if($v->fails()||!Hash::check((string)$r->input('password'),$r->user()->password))return redirect()->route('ii.cloud-ai.index')->withErrors(['ai'=>'Periksa kata sandi, kunci dan status proyek gratis.']);
         try{$vault->save($owner,CloudEvidenceModelGateway::PROVIDER,$v->validated()['api_key']);}

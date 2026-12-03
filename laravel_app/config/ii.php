@@ -12,9 +12,11 @@ return [
         'document_processing' => env('II_LOCAL_AI_DOCUMENT_PROCESSING', false),
         'document_review_sha256' => env('II_LOCAL_AI_DOCUMENT_REVIEW_SHA256', ''),
     ],
-    // Cloud inference is optional, off until explicitly enabled. No billing API.
+    // Global availability / kill switch. Owner opt-in is a new encrypted
+    // Gemini credential plus exact per-request consent. No key = no inference.
+    // Explicit false disables all requests, even for connected owners.
     'cloud_ai' => [
-        'enabled' => env('II_CLOUD_AI_ENABLED', false),
+        'enabled' => env('II_CLOUD_AI_ENABLED', true),
         'document_review_sha256' => env('II_CLOUD_AI_DOCUMENT_REVIEW_SHA256', ''),
     ],
     'official_connectors' => [

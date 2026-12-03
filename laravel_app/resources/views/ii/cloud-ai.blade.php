@@ -7,14 +7,14 @@
  @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
  <article class="panel">
   <h2>Akun penyedia</h2>
-  <p>{{ $enabled ? 'Gateway diaktifkan' : 'Gateway nonaktif (konfigurasi deployment)' }} · {{ $connected ? 'Kunci tersimpan di perangkat' : 'Belum terhubung' }}</p>
+  <p>{{ !$enabled ? 'AI dinonaktifkan oleh pengaturan keamanan' : ($connected ? 'AI siap digunakan setelah persetujuan' : 'AI belum aktif — hubungkan akun gratis Anda') }}</p>
   <p>Gunakan proyek khusus Free Tier tanpa billing aktif. API key bukan bukti biaya nol. Google dapat menggunakan konten Free Tier untuk peningkatan produk. Jangan kirim data rahasia atau berlisensi terbatas.</p>
   <p><a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a> · <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Harga dan Free Tier</a></p>
   <form method="post" action="{{ route('ii.cloud-ai.connect') }}" autocomplete="off">@csrf
    <label for="ai-key">API key Gemini</label><input id="ai-key" type="password" name="api_key" required maxlength="512" autocomplete="off">
    <label for="ai-password">Kata sandi akun II</label><input id="ai-password" type="password" name="password" required maxlength="512" autocomplete="current-password">
    <label><input type="checkbox" style="width:auto" name="free_project" value="1" required> Saya telah memeriksa proyek ini Free Tier dan billing tidak aktif.</label>
-   <button type="submit">Simpan kunci terenkripsi</button>
+   <button type="submit" @disabled(!$enabled)>Hubungkan AI (simpan kunci terenkripsi)</button>
   </form>
   @if($connected)<form method="post" action="{{ route('ii.cloud-ai.disconnect') }}">@csrf<label for="disconnect-password">Kata sandi akun II</label><input id="disconnect-password" type="password" name="password" required maxlength="512"><button type="submit">Hapus kunci AI</button></form>@endif
  </article>

@@ -87,4 +87,19 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
    self::assertSame('HOLD_CLOUD_DOCUMENT_RIGHTS',$s->execute($u->id,$p['preview_sha256'],true,true,$d['id'],'2026-12-04')['status']);
   }finally{if(is_file($path))unlink($path);}
  }
+
+ public function test_installed_app_owner_opt_in_and_global_kill_switch_are_local_only():void{
+  $u=$this->owner();$this->fake();$s=app(CloudEvidenceModelGateway::class);
+  $this->actingAs($u)->get('/ii/ai-settings')->assertOk()->assertSee('AI belum aktif');
+  $this->post('/ii/ai-settings/connect',['api_key'=>'test-ai-single-app-key','password'=>'password','free_project'=>'1'])->assertRedirect('/ii/ai-settings');
+  $this->get('/ii/ai-settings')->assertOk()->assertSee('AI siap digunakan')->assertDontSee('test-ai-single-app-key');
+  $p=$s->preview($u->id);
+  config(['ii.cloud_ai.enabled'=>false]);
+  self::assertSame('CLOUD_AI_DISABLED_BASELINE_AVAILABLE',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);
+  $this->post('/ii/ai-settings/connect',['api_key'=>'replacement','password'=>'password','free_project'=>'1'])->assertForbidden();
+  $this->get('/ii/ai-settings')->assertOk()->assertSee('AI dinonaktifkan');
+  $this->post('/ii/ai-settings/disconnect',['password'=>'password'])->assertRedirect('/ii/ai-settings');
+  self::assertFalse(app(LocalByokCredentialVault::class)->connected($u->id,'gemini_ai'));
+  Http::assertNothingSent();
+ }
 }
