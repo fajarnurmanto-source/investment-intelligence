@@ -19,7 +19,14 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   return $u;
  }
  private function fake(array $responses=[]):void{
-  Http::swap(new \Illuminate\Http\Client\Factory());Http::preventStrayRequests();Http::fake($responses);
+  Http::swap(new \Illuminate\Http\Client\Factory());
+  // Use the actual production guard, not TestCase's permissive fixture stub.
+  $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+  Http::globalOptions(['allow_redirects'=>false]);
+  Http::globalRequestMiddleware(function(\Psr\Http\Message\RequestInterface $r){
+   app(\App\Services\ZeroCostAcquisitionPolicy::class)->assertAllowed($r);return $r;
+  });
+  Http::preventStrayRequests();Http::fake($responses);
  }
  private function response(array $ids):array{return ['candidates'=>[['finishReason'=>'STOP','content'=>['role'=>'model','parts'=>[['text'=>json_encode(['selected'=>$ids],JSON_THROW_ON_ERROR)]]]]],'usageMetadata'=>['totalTokenCount'=>200]];}
  public function test_exact_preview_no_consent_no_network_and_key_encrypted():void{
@@ -101,5 +108,48 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   $this->post('/ii/ai-settings/disconnect',['password'=>'password'])->assertRedirect('/ii/ai-settings');
   self::assertFalse(app(LocalByokCredentialVault::class)->connected($u->id,'gemini_ai'));
   Http::assertNothingSent();
+ }
+
+ public function test_full_desktop_form_sequence_has_independent_limits_and_graceful_local_throttle():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
+  $this->fake([self::URL=>fn()=>Http::response($this->response(['S1','S2','S4']))]);
+  $this->actingAs($u)->post('/ii/ai-settings/connect',['api_key'=>'test-real-boundary','password'=>'password','free_project'=>'1'])->assertRedirect('/ii/ai-settings');
+  $p=$s->preview($u->id);
+  $this->post('/ii/ai-settings/preview')->assertOk()->assertSee('PREVIEW_ONLY');
+  $payload=['preview_sha256'=>$p['preview_sha256'],'free_project'=>'1','approve_transfer'=>'1'];
+  $this->post('/ii/ai-settings/run',$payload)->assertOk()->assertSee('SYNTHETIC_CLOUD_QUALIFICATION_PASS');
+  $this->post('/ii/ai-settings/run',$payload)->assertOk()->assertSee('Permintaan jaringan: 0');
+  $this->post('/ii/ai-settings/run',$payload)->assertStatus(303)->assertRedirect('/ii/ai-settings')->assertHeader('Retry-After');
+  $this->get('/ii/ai-settings')->assertOk()->assertSee('Batas tindakan lokal II tercapai');
+  $this->post('/ii/ai-settings/preview')->assertOk()->assertSee('PREVIEW_ONLY');
+  Http::assertSentCount(1);
+ }
+ public function test_provider_429_is_fallback_inside_settings_not_blank_local_429():void{
+  $u=$this->owner();app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','fixture-key');
+  $this->fake([self::URL=>fn()=>Http::response('',429)]);
+  $p=app(CloudEvidenceModelGateway::class)->preview($u->id);
+  $this->actingAs($u)->post('/ii/ai-settings/run',['preview_sha256'=>$p['preview_sha256'],'free_project'=>'1','approve_transfer'=>'1'])
+   ->assertOk()->assertSee('II_CLOUD_AI_WAIT_QUOTA')->assertSee('Hasil tanpa AI');
+  Http::assertSentCount(1);
+ }
+ public function test_direct_gemini_request_without_permit_is_rejected_even_with_key():void{
+  $u=$this->owner();$this->fake([self::URL=>fn()=>Http::response($this->response(['S1']))]);
+  try{
+   Http::withHeaders(['x-goog-api-key'=>'fixture-key'])->post(self::URL,['contents'=>[]]);
+   self::fail('Unexpected unauthorized dispatch');
+  }catch(\RuntimeException $e){self::assertSame('II_CLOUD_AI_PERMIT_DENIED',$e->getMessage());}
+  Http::assertNothingSent();
+ }
+ public function test_permit_is_exact_one_shot_and_cleared_after_dispatch():void{
+  $permit=app(\App\Services\CloudEvidenceDispatchPermit::class);
+  $req=new \GuzzleHttp\Psr7\Request('POST',self::URL,['Content-Type'=>'application/json','x-goog-api-key'=>'fixture'],'{}');
+  $policy=new \App\Services\ZeroCostAcquisitionPolicy();
+  $permit->dispatch('fixture','{}',function()use($req,$policy){
+   $policy->assertAllowed($req);
+   try{$policy->assertAllowed($req);self::fail('Replay permitted');}catch(\RuntimeException $e){self::assertSame('II_CLOUD_AI_PERMIT_DENIED',$e->getMessage());}
+  });
+  try{$policy->assertAllowed($req);self::fail('Leaked permit');}catch(\RuntimeException $e){self::assertSame('II_CLOUD_AI_PERMIT_DENIED',$e->getMessage());}
+  $this->expectExceptionMessage('II_CLOUD_AI_PERMIT_DENIED');
+  $permit->dispatch('fixture','{"changed":true}',fn()=>$policy->assertAllowed($req));
  }
 }
