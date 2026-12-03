@@ -41,8 +41,9 @@ final class ScientificValidationReadiness
                 $snapshots[$p['id']] = $p;
                 $scope[$p['identity'].'|'.$p['decision_cutoff']][] = $p['id'];
             }
-            foreach (DB::table('ii_pit_outcome_labels')->where('user_id',$owner)->orderBy('id')->pluck('id') as $id) {
-                $l = $store->readLabel($owner,(int)$id);
+            foreach (DB::table('ii_pit_outcome_labels')->where('user_id',$owner)->orderBy('id')->get(['id','created_at']) as $record) {
+                $l = $store->readLabel($owner,(int)$record->id);
+                $l['created_at'] = $record->created_at;
                 $labels[$l['snapshot_id']][] = $l;
             }
             $exclusions = ['missing_anchor'=>0,'ambiguous_snapshot'=>0,'missing_label'=>0,'ambiguous_label'=>0,'timing_or_basis'=>0];
@@ -57,7 +58,9 @@ final class ScientificValidationReadiness
                 $l=$ls[0]; $d=$p['decision_cutoff'];
                 if ($l['identity']!==$p['identity'] || $l['decision_cutoff']!==$d || $l['source']!==$p['selected_source']
                     || $l['label_type']!=='RAW_CLOSE_CHANGE_NOT_TOTAL_RETURN' || $l['outcome_date']<$d
-                    || $l['observation_cutoff']<=$l['outcome_date'] || $l['observation_cutoff']>now('UTC')->toDateString()) {
+                    || $l['observation_cutoff']<=$l['outcome_date'] || $l['observation_cutoff']>now('UTC')->toDateString()
+                    || !is_string($l['created_at']) || !preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D',$l['created_at'])
+                    || $l['created_at']<$l['observation_cutoff'].' 00:00:00' || $l['created_at']>now('UTC')->format('Y-m-d H:i:s')) {
                     $exclusions['timing_or_basis']++; continue;
                 }
                 // Group by source, market, currency, basis and calendar horizon.
