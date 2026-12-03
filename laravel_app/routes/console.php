@@ -518,3 +518,20 @@ Artisan::command('ii:validation-protocol {action : register|read} {--user=} {--t
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PROTOCOL_FAILED');return 1;}
 })->purpose('Register or read a prospective validation plan; no prediction or trading admission');
+
+
+Artisan::command('ii:shadow-ledger {action : issue|mature|report} {--user=} {--protocol=} {--snapshot=} {--outcome=} {--cutoff=} {--label=}',function(){
+ try{
+  $positive=fn($v)=>filter_var($v,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $owner=$positive($this->option('user'));$protocol=$positive($this->option('protocol'));
+  if(!$owner||!$protocol)throw new \InvalidArgumentException('II_SHADOW_SCOPE');
+  $s=app(\App\Services\ShadowOutcomeLedger::class);
+  $r=match($this->argument('action')){
+   'issue'=>($id=$positive($this->option('snapshot')))?$s->issue($owner,$protocol,$id,(string)$this->option('outcome')):throw new \InvalidArgumentException('II_SHADOW_SCOPE'),
+   'mature'=>($id=$positive($this->option('label')))?$s->mature($owner,$protocol,(string)$this->option('cutoff'),$id):throw new \InvalidArgumentException('II_SHADOW_SCOPE'),
+   'report'=>$s->report($owner,$protocol),
+   default=>throw new \InvalidArgumentException('II_SHADOW_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_FAILED');return 1;}
+})->purpose('Record and monitor prospective abstentions and actual stored raw-close outcomes; no trading');
