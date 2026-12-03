@@ -230,13 +230,18 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   Http::assertSentCount(1);
   self::assertSame(2,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
  }
- public function test_transport_errno_and_http_status_are_distinguished_without_secret_messages():void{
+ public function test_typed_transport_errors_and_http_status_are_distinguished_without_secret_messages():void{
   $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
   app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','test-secret');
   $p=$s->preview($u->id);
-  foreach([6=>'DNS',7=>'CONNECT',28=>'TIMEOUT',60=>'TLS'] as $errno=>$label){
-   $this->fake([self::URL=>function()use($errno){
-    throw new \GuzzleHttp\Exception\ConnectException('secret-message test-secret',new \GuzzleHttp\Psr7\Request('POST',self::URL),null,['errno'=>$errno]);
+  foreach([
+   \GuzzleHttp\Exception\ConnectException::class=>'CONNECT',
+   \GuzzleHttp\Exception\ConnectTimeoutException::class=>'CONNECT_TIMEOUT',
+   \GuzzleHttp\Exception\NetworkException::class=>'NETWORK',
+   \GuzzleHttp\Exception\NetworkTimeoutException::class=>'TIMEOUT',
+  ] as $class=>$label){
+   $this->fake([self::URL=>function()use($class){
+    throw new $class('secret-message test-secret',new \GuzzleHttp\Psr7\Request('POST',self::URL));
    }]);
    $r=$s->execute($u->id,$p['preview_sha256'],true,true);
    self::assertSame('II_CLOUD_AI_TRANSPORT_'.$label,$r['reason']);
