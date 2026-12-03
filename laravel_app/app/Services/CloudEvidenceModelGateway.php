@@ -85,15 +85,44 @@ final class CloudEvidenceModelGateway
                 if($chunk===''&&!$stream->eof())throw new \RuntimeException('II_CLOUD_AI_READ');
                 $raw.=$chunk;if(strlen($raw)>16384)throw new \RuntimeException('II_CLOUD_AI_RESPONSE_BOUND');
             }
-            $r=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
-            if(!is_array($r)||!empty($r['promptFeedback']['blockReason'])||count($r['candidates']??[])!==1)throw new \RuntimeException('II_CLOUD_AI_RESPONSE_SCHEMA');
-            $v=$r['candidates'][0];$parts=$v['content']['parts']??null;
-            if(($v['finishReason']??null)!=='STOP'||($v['content']['role']??null)!=='model'||!is_array($parts)||count($parts)!==1||array_keys($parts[0])!==['text']||!is_string($parts[0]['text']))throw new \RuntimeException('II_CLOUD_AI_RESPONSE_SCHEMA');
-            $p=json_decode($parts[0]['text'],true,8,JSON_THROW_ON_ERROR);
-            if(!is_array($p)||array_keys($p)!==['selected']||!is_array($p['selected'])||!array_is_list($p['selected'])||count($p['selected'])>20)throw new \RuntimeException('II_CLOUD_AI_PROPOSAL_SCHEMA');
-            $usage=$r['usageMetadata']['totalTokenCount']??null;
-            return ['selected'=>$p['selected'],'response_sha256'=>hash('sha256',$parts[0]['text']),'reported_tokens'=>is_int($usage)&&$usage>=0&&$usage<=1000000?$usage:null];
+            return $this->decodeResponse($raw);
         }finally{$stream->close();}
+    }
+    /** Gemini GenerateContent may attach opaque thoughtSignature metadata to
+     * text parts. This is a single-turn text-only selection, not chat history.
+     * Never execute tools, expose thought summaries/signatures or salvage
+     * truncated/malformed JSON. Every error is a fixed, non-secret code. */
+    private function decodeResponse(string $raw):array{
+        try{$r=json_decode($raw,true,16,JSON_THROW_ON_ERROR);}
+        catch(\JsonException){throw new \RuntimeException('II_CLOUD_AI_RESPONSE_JSON');}
+        if(!is_array($r))throw new \RuntimeException('II_CLOUD_AI_RESPONSE_SCHEMA');
+        if(!empty($r['promptFeedback']['blockReason']))throw new \RuntimeException('II_CLOUD_AI_RESPONSE_BLOCKED');
+        $c=$r['candidates']??null;
+        if(!is_array($c)||!array_is_list($c)||count($c)!==1||!is_array($c[0]))throw new \RuntimeException('II_CLOUD_AI_RESPONSE_CANDIDATE');
+        $v=$c[0];$finish=$v['finishReason']??null;
+        if($finish==='MAX_TOKENS')throw new \RuntimeException('II_CLOUD_AI_RESPONSE_MAX_TOKENS');
+        if($finish!=='STOP')throw new \RuntimeException('II_CLOUD_AI_RESPONSE_FINISH');
+        $content=$v['content']??null;
+        if(!is_array($content)||($content['role']??null)!=='model')throw new \RuntimeException('II_CLOUD_AI_RESPONSE_ROLE');
+        $parts=$content['parts']??null;
+        if(!is_array($parts)||!array_is_list($parts)||!$parts||count($parts)>20)throw new \RuntimeException('II_CLOUD_AI_RESPONSE_PARTS');
+        $text='';
+        foreach($parts as $part){
+            if(!is_array($part)||array_diff(array_keys($part),['text','thought','thoughtSignature'])||
+                (array_key_exists('thought',$part)&&!is_bool($part['thought']))||
+                (array_key_exists('thoughtSignature',$part)&&!is_string($part['thoughtSignature']))||
+                (array_key_exists('text',$part)&&!is_string($part['text']))||
+                (!array_key_exists('text',$part)&&!array_key_exists('thoughtSignature',$part)))
+                throw new \RuntimeException('II_CLOUD_AI_RESPONSE_PARTS');
+            if(($part['thought']??false)===true)continue;
+            $text.=$part['text']??'';
+        }
+        if(trim($text)==='')throw new \RuntimeException('II_CLOUD_AI_RESPONSE_EMPTY');
+        try{$p=json_decode($text,true,8,JSON_THROW_ON_ERROR);}
+        catch(\JsonException){throw new \RuntimeException('II_CLOUD_AI_PROPOSAL_JSON');}
+        if(!is_array($p)||array_keys($p)!==['selected']||!is_array($p['selected'])||!array_is_list($p['selected'])||count($p['selected'])>20)throw new \RuntimeException('II_CLOUD_AI_PROPOSAL_SCHEMA');
+        $usage=$r['usageMetadata']['totalTokenCount']??null;
+        return ['selected'=>$p['selected'],'response_sha256'=>hash('sha256',$text),'reported_tokens'=>is_int($usage)&&$usage>=0&&$usage<=1000000?$usage:null];
     }
     private function selected(array $ids,array $mapping):array{
         if(!array_is_list($ids)||count($ids)>count($mapping))throw new \RuntimeException('II_CLOUD_AI_UNKNOWN_SPAN');
