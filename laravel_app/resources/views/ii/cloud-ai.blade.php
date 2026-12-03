@@ -46,6 +46,11 @@
        'II_CLOUD_AI_BLOCKED_COST','BLOCKED_COST'=>'AI dihentikan untuk melindungi anggaran Rp0.',
        'II_CLOUD_AI_ACCESS_HOLD'=>'Penyedia menolak akses atau parameter. Periksa status proyek dan model, tanpa mengaktifkan billing.',
        'HOLD_LOCAL_DAILY_CAP'=>'Batas harian II tercapai. Gunakan hasil lokal.',
+       'II_CLOUD_AI_HTTP_503','II_CLOUD_AI_HTTP_502','II_CLOUD_AI_HTTP_500','II_CLOUD_AI_HTTP_504','II_CLOUD_AI_HTTP_408'=>'Penyedia mengembalikan gangguan sementara. II tidak mengulang permintaan otomatis.',
+       'II_CLOUD_AI_HTTP_404'=>'Endpoint atau model AI tidak tersedia untuk permintaan ini. Perlu pemeriksaan kompatibilitas dan akses.',
+       'II_CLOUD_AI_TLS_CONFIGURATION','II_CLOUD_AI_TRANSPORT_TLS'=>'Verifikasi koneksi aman gagal. II tidak menonaktifkan pemeriksaan sertifikat.',
+       'II_CLOUD_AI_TRANSPORT_DNS','II_CLOUD_AI_TRANSPORT_CONNECT','II_CLOUD_AI_TRANSPORT_TIMEOUT','II_CLOUD_AI_TRANSPORT_FAILED','II_CLOUD_AI_DISPATCH_FAILED','II_CLOUD_AI_STREAM_READ_FAILED'=>'Koneksi atau pembacaan respons AI gagal. Gunakan hasil lokal; periksa kode diagnosis.',
+
        'II_CLOUD_AI_RESPONSE_MAX_TOKENS'=>'Keluaran penyedia terpotong sebelum selesai. II tidak menerima hasil parsial.',
        'II_CLOUD_AI_RESPONSE_BLOCKED'=>'Penyedia memblokir keluaran. Analisis lokal tetap tersedia.',
        'II_CLOUD_AI_RESPONSE_SCHEMA','II_CLOUD_AI_RESPONSE_JSON','II_CLOUD_AI_RESPONSE_CANDIDATE','II_CLOUD_AI_RESPONSE_FINISH','II_CLOUD_AI_RESPONSE_ROLE','II_CLOUD_AI_RESPONSE_PARTS','II_CLOUD_AI_RESPONSE_EMPTY','II_CLOUD_AI_PROPOSAL_JSON','II_CLOUD_AI_PROPOSAL_SCHEMA','II_CLOUD_AI_UNKNOWN_SPAN'=>'Keluaran AI tidak memenuhi kontrak bukti. II menolak hasil dan mempertahankan analisis lokal.',
@@ -59,6 +64,7 @@
    @if(isset($result['ai_metrics']))<p>F1 tanpa AI: {{ round($result['baseline_metrics']['f1'],3) }} · F1 AI: {{ round($result['ai_metrics']['f1'],3) }}</p>@endif
    @if(isset($result['baseline_excerpts']))<h3>Hasil tanpa AI</h3>@forelse($result['baseline_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
    @if(isset($result['ai_excerpts']))<h3>Kandidat pilihan AI</h3>@forelse($result['ai_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
+   @if(isset($result['diagnostic_stage']))<p>Tahap diagnosis: {{ $result['diagnostic_stage'] }}</p>@endif
    @if(isset($result['reason']))<p>{{ $result['reason'] }} — gunakan hasil lokal tanpa AI.</p>@endif
   @endif
  </article>
