@@ -1,0 +1,133 @@
+<?php
+namespace App\Services;
+
+use Illuminate\Support\Facades\DB;
+use MathPHP\Statistics\Regression\Linear;
+
+/** Retrospective, cutoff-bounded event-window measurement. No causal or
+ * predictive inference, no external requests, no automatic event-time guessing. */
+final class EconomicEventImpact
+{
+    public const CONTRACT='II_EVENT_IMPACT_V1';
+    private const TZ=['XNAS'=>'America/New_York','XNYS'=>'America/New_York','XASE'=>'America/New_York','XIDX'=>'Asia/Jakarta','XTAI'=>'Asia/Taipei','XHKG'=>'Asia/Hong_Kong','XSHG'=>'Asia/Shanghai','XTKS'=>'Asia/Tokyo','XETR'=>'Europe/Berlin'];
+    private function owner(int $owner):void{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_IMPACT_OWNER');
+    }
+    private function hash(array $a):string{
+        return hash('sha256',json_encode($a,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION|JSON_UNESCAPED_SLASHES));
+    }
+    private function utc(string $s):string{
+        $d=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$s,new \DateTimeZone('UTC'));
+        if(!$d||$d->format('Y-m-d H:i:s')!==$s)throw new \RuntimeException('II_IMPACT_TIME');
+        return $s;
+    }
+    private function event(int $owner,string $source,string $subject,?string $accession,string $cutoff):?array{
+        if(isset(EconomicEventWarehouse::SOURCES[$source])){
+            if($accession!==null)throw new \InvalidArgumentException('II_IMPACT_EVENT_SCOPE');
+            $r=app(EconomicEventWarehouse::class)->event($owner,$source,$subject,$cutoff);
+            if(!$r)return null;
+            $e=$r['event'];$p=json_decode($e['payload'],true,16,JSON_THROW_ON_ERROR);
+            if($p['published_at']!==$e['published_at']||$p['source_url']!==$e['source_url']||$p['title']!==$e['title']||hash('sha256',$p['source_url'])!==$subject)throw new \RuntimeException('II_IMPACT_EVENT_PARITY');
+            return ['source'=>$source,'subject'=>$subject,'kind'=>'PUBLICATION_NOTICE','category'=>$e['category'],'title'=>$p['title'],'published_at'=>$this->utc($p['published_at']),'observed_at'=>$this->utc($r['locally_observed_at']),'sha256'=>$e['version_hash'],'source_url'=>$p['source_url'],'actual'=>null,'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
+        }
+        if($source==='BLS_CPI_RELEASE'){
+            if($accession!==null)throw new \InvalidArgumentException('II_IMPACT_EVENT_SCOPE');
+            $r=app(ExtendedMarketHistory::class)->read($owner,$source,$subject,$cutoff);
+            if(!$r)return null;
+            if(DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$subject])->where('acquired_at','<',$cutoff.' 00:00:00')->count()!==1)throw new \RuntimeException('II_IMPACT_RELEASE_CONFLICT');
+            $v=$r['rows'][0];
+            return ['source'=>$source,'subject'=>$subject,'kind'=>'PUBLISHER_RELEASE','category'=>'inflation','title'=>'BLS CPI release','published_at'=>$this->utc($v['published_at']),'observed_at'=>$this->utc($r['acquired_at']),'sha256'=>$r['source_sha256'],'source_url'=>$r['source_url'],'actual'=>array_intersect_key($v,array_flip(['cpi_u_mom_sa_pct','cpi_u_yoy_nsa_pct'])),'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
+        }
+        if(in_array($source,['SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)){
+            if(!is_string($accession)||!preg_match('/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/D',$accession))throw new \InvalidArgumentException('II_IMPACT_ACCESSION');
+            $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,$subject,$cutoff);
+            if(!$r)return null;
+            $v=array_values(array_filter($r['rows'],fn($x)=>($x['kind']??null)==='FILING_CANDIDATE'&&$x['accession']===$accession));
+            if(!$v)return null;
+            if(count($v)!==1)throw new \RuntimeException('II_IMPACT_FILING_CONFLICT');
+            $v=$v[0];$a=$v['acceptance_reported'];
+            // SEC acceptance may be missing or timezone-ambiguous: do not infer.
+            if(!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/D',$a))throw new \RuntimeException('II_IMPACT_FILING_TIME');
+            $d=new \DateTimeImmutable($a);
+            $errors=\DateTimeImmutable::getLastErrors();
+            if($errors!==false&&($errors['warning_count']||$errors['error_count']))throw new \RuntimeException('II_IMPACT_FILING_TIME');
+            return ['source'=>$source,'subject'=>$subject,'kind'=>'FILING_METADATA_CANDIDATE','category'=>'corporate','title'=>$v['form'],'published_at'=>$d->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'observed_at'=>$this->utc($r['acquired_at']),'sha256'=>$r['source_sha256'],'source_url'=>$v['document_url'],'actual'=>null,'consensus'=>null,'surprise'=>null,'issuer_id'=>$v['issuer_id'],'accession'=>$accession,'tags'=>$v['tags']];
+        }
+        throw new \InvalidArgumentException('II_IMPACT_EVENT_SOURCE');
+    }
+    private function series(int $owner,string $identity,string $source,string $from,string $to,string $cutoff):?array{
+        $h=app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$cutoff);
+        if(isset($h['source_errors'][$source]))throw new \RuntimeException('II_IMPACT_SOURCE_REVIEW');
+        $s=array_values(array_filter($h['series'],fn($x)=>$x['source']===$source));
+        if(!$s)return null;
+        if(count($s)!==1||$s[0]['integrity']!=='RAW_HASH_VERIFIED')throw new \RuntimeException('II_IMPACT_SOURCE_AMBIGUOUS');
+        foreach($s[0]['rows'] as $r)if(!is_string($r['locally_observed_at'])||$this->utc($r['locally_observed_at'])>=$cutoff.' 00:00:00'||!preg_match('/^[a-f0-9]{64}$/D',(string)$r['source_sha256']))throw new \RuntimeException('II_IMPACT_ROW_LINEAGE');
+        return $s[0];
+    }
+    private function changes(array $rows):array{
+        $out=[];
+        for($i=1;$i<count($rows);$i++)$out[]=100*($rows[$i]['close']/$rows[$i-1]['close']-1);
+        return $out;
+    }
+    private function sd(array $v):?float{
+        $n=count($v);if($n<2)return null;$mean=array_sum($v)/$n;
+        return sqrt(array_sum(array_map(fn($x)=>($x-$mean)**2,$v))/($n-1));
+    }
+    private function evidence(array $s):array{
+        return ['source'=>$s['source'],'currency'=>$s['currency'],'price_basis'=>$s['price_basis'],'rows_sha256'=>$this->hash($s['rows']),'source_hashes'=>array_values(array_unique(array_column($s['rows'],'source_sha256'))),'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'observations'=>$s['observations']];
+    }
+    public function study(int $owner,string $eventSource,string $subject,string $identity,string $priceSource,string $cutoff,int $post=3,?string $benchmark=null,?string $benchmarkSource=null,?string $accession=null):array{
+        $this->owner($owner);
+        if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString()||$post<1||$post>10||!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)||!in_array($priceSource,PointInTimeFeatureStore::SOURCES,true)||(($benchmark===null)!==($benchmarkSource===null))||($benchmark!==null&&($benchmark===$identity||!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$benchmark)||!in_array($benchmarkSource,PointInTimeFeatureStore::SOURCES,true))))throw new \InvalidArgumentException('II_IMPACT_SCOPE');
+        $mic=substr(strrchr($identity,'@'),1);$tz=self::TZ[$mic]??null;
+        if($tz===null)throw new \InvalidArgumentException('II_IMPACT_EXCHANGE_TIMEZONE');
+        return DB::transaction(function()use($owner,$eventSource,$subject,$identity,$priceSource,$cutoff,$post,$benchmark,$benchmarkSource,$accession,$mic,$tz){
+            $base=['contract'=>self::CONTRACT,'identity'=>$identity,'analysis_cutoff'=>$cutoff,'price_source'=>$priceSource,'requested_post_observations'=>$post,'benchmark_identity'=>$benchmark,'benchmark_source'=>$benchmarkSource,'event'=>null,'measurement'=>null,'comparison'=>null,'causal_attribution_verified'=>false,'publication_vintage_verified'=>false,'calendar_verified'=>false,'corporate_actions_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
+            $finish=fn(array $v)=>$v+['report_sha256'=>$this->hash($v)];
+            $event=$this->event($owner,$eventSource,$subject,$accession,$cutoff);$base['event']=$event;
+            if(!$event)return $finish($base+['status'=>'HOLD_NO_EVENT_AT_CUTOFF']);
+            if($event['published_at']>=$cutoff.' 00:00:00'||$event['observed_at']>=$cutoff.' 00:00:00')return $finish($base+['status'=>'HOLD_EVENT_NOT_KNOWN']);
+            $day=(new \DateTimeImmutable($event['published_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone($tz));
+            $eventDay=$day->format('Y-m-d');$base['event_local_date']=$eventDay;$base['exchange_timezone']=$tz;
+            if($event['issuer_id']!==null){
+                $sc=app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$eventDay,$eventDay,$cutoff);
+                $expected='CIK:'.substr($event['issuer_id'],4);
+                if(($sc['issuer_id']??null)!==$expected||$sc['status']!=='OWNER_ATTESTED_REFERENCE')return $finish($base+['status'=>'HOLD_ISSUER_LINK']);
+                $base['issuer_mapping_status']='OWNER_ATTESTED_ONLY';
+            }
+            $from=$day->modify('-180 days')->format('Y-m-d');
+            $to=min($day->modify('+30 days')->format('Y-m-d'),(new \DateTimeImmutable($cutoff))->modify('-1 day')->format('Y-m-d'),now('UTC')->subDay()->toDateString());
+            if($to<=$eventDay)return $finish($base+['status'=>'HOLD_POST_WINDOW_NOT_MATURE']);
+            $s=$this->series($owner,$identity,$priceSource,$from,$to,$cutoff);
+            if(!$s)return $finish($base+['status'=>'HOLD_NO_PRICE_SERIES']);
+            $pre=array_values(array_filter($s['rows'],fn($r)=>$r['date']<$eventDay));
+            $after=array_values(array_filter($s['rows'],fn($r)=>$r['date']>$eventDay));
+            if(count($pre)<21||count($after)<$post)return $finish($base+['status'=>'HOLD_INSUFFICIENT_WINDOW']);
+            $pre=array_slice($pre,-61);$after=array_slice($after,0,$post);
+            $anchor=end($pre);$last=end($after);
+            // Reject stale endpoints. Not a claim of complete trading calendar.
+            if((new \DateTimeImmutable($anchor['date']))->diff($day->setTime(0,0))->days>7||(new \DateTimeImmutable($eventDay))->diff(new \DateTimeImmutable($after[0]['date']))->days>7)return $finish($base+['status'=>'HOLD_STALE_ENDPOINT']);
+            $preChanges=$this->changes($pre);$postChanges=$this->changes($after);
+            $raw=100*($last['close']/$anchor['close']-1);
+            $base['measurement']=['definition'=>'LAST_OBSERVED_PRE_EVENT_CLOSE_TO_NTH_OBSERVED_POST_EVENT_CLOSE','event_day_close_excluded'=>true,'includes_unresolved_event_day_and_overnight_move'=>true,'anchor'=>$anchor,'outcome'=>$last,'post_observations'=>count($after),'raw_close_change_pct'=>$raw,'pre_daily_volatility_pct'=>$this->sd($preChanges),'post_daily_volatility_pct'=>$this->sd($postChanges),'pre_return_observations'=>count($preChanges),'post_return_observations'=>count($postChanges),'event_observed_before_event_day'=>$event['observed_at']<$day->setTime(0,0)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'evidence'=>$this->evidence($s)];
+            if($benchmark!==null){
+                $b=$this->series($owner,$benchmark,$benchmarkSource,$from,$to,$cutoff);
+                $dates=array_column(array_merge($pre,$after),'date');
+                $matched=$b?array_values(array_filter($b['rows'],fn($r)=>in_array($r['date'],$dates,true))):[];
+                if(!$b||substr(strrchr($benchmark,'@'),1)!==$mic||$b['currency']!==$s['currency']||$b['price_basis']!==$s['price_basis']||$b['source']!==$s['source']||array_column($matched,'date')!==$dates){
+                    $base['comparison']=['status'=>'HOLD_INCOMPARABLE_BENCHMARK'];
+                }else{
+                    $bp=array_slice($matched,0,count($pre));$ba=array_slice($matched,count($pre));$bx=end($bp);$by=end($ba);
+                    $br=100*($by['close']/$bx['close']-1);
+                    $x=$this->changes($bp);$y=$preChanges;$beta=null;
+                    if(count($x)>=30&&($this->sd($x)??0)>1e-9){
+                        $fit=new Linear(array_map(fn($i)=>[(float)$x[$i],(float)$y[$i]],array_keys($x)));
+                        $beta=$fit->evaluate(1.0)-$fit->evaluate(0.0);
+                    }
+                    $base['comparison']=['status'=>'RESEARCH_ONLY','benchmark_raw_close_change_pct'=>$br,'benchmark_relative_change_pp'=>$raw-$br,'pre_event_beta'=>$beta,'beta_sample'=>count($x),'market_model_abnormal_return'=>null,'reason'=>'EVENT_DAY_AND_SESSION_COUNT_UNVERIFIED','evidence'=>$this->evidence($b)];
+                }
+            }
+            return $finish($base+['status'=>'RETROSPECTIVE_REACTION_ONLY']);
+        });
+    }
+}

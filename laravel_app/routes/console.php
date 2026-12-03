@@ -432,3 +432,13 @@ Artisan::command('ii:model-competition {action : definitions|synthetic} {--scena
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_MODEL_COMPETITION_FAILED');return 1;}
 })->purpose('Deterministic synthetic model competition; no real-data training or trading');
+
+Artisan::command('ii:event-impact {--user=} {--event-source=} {--subject=} {--identity=} {--price-source=} {--as-of=} {--post=3} {--benchmark=} {--benchmark-source=} {--accession=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $post=filter_var($this->option('post'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10]]);
+  if(!$owner||!$post)throw new \InvalidArgumentException('II_IMPACT_SCOPE');
+  $r=app(\App\Services\EconomicEventImpact::class)->study($owner,(string)$this->option('event-source'),(string)$this->option('subject'),(string)$this->option('identity'),(string)$this->option('price-source'),(string)$this->option('as-of'),$post,$this->option('benchmark'),$this->option('benchmark-source'),$this->option('accession'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_IMPACT_FAILED');return 1;}
+})->purpose('Cutoff-bounded retrospective event reaction; no causal or predictive claim');
