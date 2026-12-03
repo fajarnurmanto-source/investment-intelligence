@@ -13,7 +13,7 @@ use Tests\TestCase;
 final class ProspectiveValidationProtocolTest extends TestCase
 {
     use RefreshDatabase;
-    private function seed(): array {
+    private function prepareProtocolFixtures(): array {
         $u=User::factory()->create(['ii_research_role'=>'analyst']);
         DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
         Http::preventStrayRequests();Http::fake();
@@ -32,7 +32,7 @@ final class ProspectiveValidationProtocolTest extends TestCase
         return [$u,$a['id'],$b['id']];
     }
     public function test_prospective_plan_is_idempotent_scoped_and_never_admitted():void{
-        [$u,$a,$b]=$this->seed();$s=app(ProspectiveValidationProtocol::class);
+        [$u,$a,$b]=$this->prepareProtocolFixtures();$s=app(ProspectiveValidationProtocol::class);
         $r=$s->register($u->id,$a,$b,'2025-02-04','2025-03-06');
         self::assertSame('PROSPECTIVE_PLAN_REGISTERED',$r['status']);
         self::assertSame('BEFORE_WINDOW',$r['phase']);
@@ -51,7 +51,7 @@ final class ProspectiveValidationProtocolTest extends TestCase
         Http::assertNothingSent();
     }
     public function test_past_window_same_identity_owner_and_tamper_fail_closed():void{
-        [$u,$a,$b]=$this->seed();$s=app(ProspectiveValidationProtocol::class);
+        [$u,$a,$b]=$this->prepareProtocolFixtures();$s=app(ProspectiveValidationProtocol::class);
         try{$s->register($u->id,$a,$b,'2025-02-02','2025-03-06');self::fail('Retrospective registration');}
         catch(\InvalidArgumentException $e){self::assertSame('II_PROTOCOL_FUTURE_WINDOW',$e->getMessage());}
         try{$s->register($u->id,$a,$a,'2025-02-04','2025-03-06');self::fail('Same benchmark');}
