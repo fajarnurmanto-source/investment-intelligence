@@ -152,4 +152,59 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   $this->expectExceptionMessage('II_CLOUD_AI_PERMIT_DENIED');
   $permit->dispatch('fixture','{"changed":true}',fn()=>$policy->assertAllowed($req));
  }
+ public function test_gemini_documented_thought_signature_and_fragmented_text_pass_full_form():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
+  app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','test-credential');
+  $body=$this->response(['S1','S2','S4']);
+  $body['candidates'][0]['content']['parts']=[
+   ['text'=>'Do not display this thought summary S99','thought'=>true],
+   ['text'=>'{"selected":["S1",','thought'=>false],
+   ['thoughtSignature'=>'ZmljdGl0aW91cy1vcGFxdWU=','text'=>'"S2","S4"]}'],
+  ];
+  $this->fake([self::URL=>fn()=>Http::response($body)]);
+  $p=$s->preview($u->id);
+  $this->actingAs($u)->post('/ii/ai-settings/preview')->assertOk()->assertSee('PREVIEW_ONLY');
+  $this->post('/ii/ai-settings/run',['preview_sha256'=>$p['preview_sha256'],'free_project'=>'1','approve_transfer'=>'1'])
+   ->assertOk()->assertSee('SYNTHETIC_CLOUD_QUALIFICATION_PASS')
+   ->assertDontSee('Do not display this thought summary S99')->assertDontSee('ZmljdGl0aW91cy1vcGFxdWU=');
+  $r=$s->execute($u->id,$p['preview_sha256'],true,true);
+  self::assertSame('SYNTHETIC_CLOUD_QUALIFICATION_PASS',$r['status']);
+  self::assertSame(0,$r['requests']);self::assertTrue($r['cache_hit']);
+  self::assertEqualsWithDelta(1,$r['ai_metrics']['f1'],1e-9);
+  Http::assertSentCount(1);
+ }
+ public function test_response_contract_failures_are_safe_distinct_and_not_retried():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);
+  app(LocalByokCredentialVault::class)->save($u->id,'gemini_ai','test-secret');
+  $p=$s->preview($u->id);
+  $valid=$this->response(['S1','S2','S4']);
+  $truncated=$valid;$truncated['candidates'][0]['finishReason']='MAX_TOKENS';
+  $blocked=$valid;$blocked['promptFeedback']=['blockReason'=>'SAFETY'];
+  $tool=$valid;$tool['candidates'][0]['content']['parts'][]=['functionCall'=>['name'=>'forbidden']];
+  $thought=$valid;$thought['candidates'][0]['content']['parts']=[['thought'=>true,'text'=>'{"selected":["S1"]}']];
+  $invalidJson=$valid;$invalidJson['candidates'][0]['content']['parts']=[['text'=>'{"selected":[']];
+  $invalidSchema=$valid;$invalidSchema['candidates'][0]['content']['parts']=[['text'=>'{"selected":["S1"],"extra":true}']];
+  $badSignature=$valid;$badSignature['candidates'][0]['content']['parts'][0]['thoughtSignature']=['unexpected'];
+  $cases=[
+   [$truncated,'II_CLOUD_AI_RESPONSE_MAX_TOKENS'],
+   [$blocked,'II_CLOUD_AI_RESPONSE_BLOCKED'],
+   [$tool,'II_CLOUD_AI_RESPONSE_PARTS'],
+   [$thought,'II_CLOUD_AI_RESPONSE_EMPTY'],
+   [$invalidJson,'II_CLOUD_AI_PROPOSAL_JSON'],
+   [$invalidSchema,'II_CLOUD_AI_PROPOSAL_SCHEMA'],
+   [$badSignature,'II_CLOUD_AI_RESPONSE_PARTS'],
+   [['candidates'=>[$valid['candidates'][0],$valid['candidates'][0]]],'II_CLOUD_AI_RESPONSE_CANDIDATE'],
+   [$this->response(['S99']),'II_CLOUD_AI_UNKNOWN_SPAN'],
+  ];
+  foreach($cases as [$body,$reason]){
+   $this->fake([self::URL=>fn()=>Http::response($body)]);
+   $r=$s->execute($u->id,$p['preview_sha256'],true,true);
+   self::assertSame('BASELINE_FALLBACK',$r['status']);
+   self::assertSame($reason,$r['reason']);self::assertSame(1,$r['requests']);
+   self::assertNull($r['ai_selection']);self::assertFalse($r['predictive_admitted']);
+   self::assertStringNotContainsString('test-secret',json_encode($r));Http::assertSentCount(1);
+  }
+  self::assertSame(9,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
+ }
+
 }
