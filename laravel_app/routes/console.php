@@ -463,3 +463,27 @@ Artisan::command('ii:evidence-intelligence {action : definitions|discover|dossie
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_INTELLIGENCE_FAILED');return 1;}
 })->purpose('Local evidence extraction and exact claim verification; no LLM or external export');
+
+Artisan::command('ii:local-evidence {action : import|extract|qualify-ai} {--user=} {--file=} {--url=} {--publisher=} {--published=} {--rights=} {--attest-local-rights} {--id=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_DOCUMENT_OWNER');
+  $s=app(\App\Services\LocalEvidenceDocuments::class);
+  $r=match($this->argument('action')){
+   'qualify-ai'=>app(\App\Services\LocalEvidenceModelGateway::class)->qualify($owner),
+   'extract'=>$s->extract($owner,(int)$this->option('id'),(string)$this->option('as-of')),
+   'import'=>(function()use($s,$owner){
+    $name=(string)$this->option('file');
+    if(!$this->option('attest-local-rights')||!preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\.txt$/D',$name)||str_contains($name,'..'))throw new \InvalidArgumentException('II_DOCUMENT_INTAKE_SCOPE');
+    $root=realpath(storage_path('app/private/ii-evidence-intake'));
+    $path=$root===false?false:realpath($root.DIRECTORY_SEPARATOR.$name);
+    if(!$path||dirname($path)!==$root||!is_file($path)||is_link($root.DIRECTORY_SEPARATOR.$name)||filesize($path)>\App\Services\LocalEvidenceDocuments::MAX_BYTES)throw new \InvalidArgumentException('II_DOCUMENT_INTAKE_PATH');
+    $raw=file_get_contents($path,false,null,0,\App\Services\LocalEvidenceDocuments::MAX_BYTES+1);
+    if($raw===false)throw new \RuntimeException('II_DOCUMENT_INTAKE_READ');
+    return $s->import($owner,$raw,(string)$this->option('url'),(string)$this->option('publisher'),(string)$this->option('published'),(string)$this->option('rights'),true);
+   })(),
+   default=>throw new \InvalidArgumentException('II_DOCUMENT_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DOCUMENT_FAILED');return 1;}
+})->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');

@@ -3,6 +3,13 @@
 return [
     // Single UI release label, no scattered stale VS6-style strings.
     'release' => env('II_PRODUCT_RELEASE', 'V11'),
+    // Qualification of an existing reviewed local model only. Never download.
+    'local_ai' => [
+        'enabled' => env('II_LOCAL_AI_ENABLED', false),
+        'offline_reviewed' => env('II_LOCAL_AI_OFFLINE_REVIEWED', false),
+        'model' => env('II_LOCAL_AI_MODEL', ''),
+        'digest' => env('II_LOCAL_AI_DIGEST', ''),
+    ],
     'official_connectors' => [
         'sec_companyfacts' => [
             'host' => 'data.sec.gov',
