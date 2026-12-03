@@ -182,6 +182,7 @@ final class CloudEvidenceModelGateway
         if(!$vault->connected($owner,self::PROVIDER))return $base+['status'=>'HOLD_NO_CREDENTIAL'];
         $store=Cache::store('database');$lock=$store->lock('ii-cloud-ai-gemini-global',150);
         if(!$lock->get())return $base+['status'=>'HOLD_PROVIDER_BUSY'];
+        $stage='CACHE_GATE';
         try{
             if($store->get('ii-cloud-ai-gemini-cost-stop'))return $base+['status'=>'BLOCKED_COST'];
             if($store->get('ii-cloud-ai-gemini-cooldown'))return $base+['status'=>'HOLD_PROVIDER_COOLDOWN'];
@@ -196,16 +197,21 @@ final class CloudEvidenceModelGateway
                 $day='ii-cloud-ai-gemini-day:'.now('UTC')->toDateString();
                 $n=$store->get($day,0);
                 if(!is_int($n)||$n<0||$n>=self::DAILY_LIMIT)return $base+['status'=>'HOLD_LOCAL_DAILY_CAP'];
+                $stage='CREDENTIAL_READ';
                 $key=$vault->key($owner,self::PROVIDER);
                 if($generation!==$vault->generation($owner,self::PROVIDER))return $base+['status'=>'HOLD_CREDENTIAL_CHANGED'];
                 // Reserve before dispatch. No refund on error/uncertain delivery.
+                $stage='BUDGET_RESERVATION';
                 if(!$store->put($day,$n+1,172800)||$store->get($day)!==$n+1)throw new \RuntimeException('II_CLOUD_AI_BUDGET');
                 $base['requests']=1;
+                $stage='PROVIDER_REQUEST';
                 $r=$this->request($key,$p['body']);
             }
+            $stage='RESULT_VALIDATION';
             if(!is_array($r)||!is_array($r['selected']??null)||!preg_match('/^[a-f0-9]{64}$/D',(string)($r['response_sha256']??'')))throw new \RuntimeException('II_CLOUD_AI_CACHE_INTEGRITY');
             $selection=$this->selected($r['selected'],$p['mapping']);
             $result=array_replace($base,['status'=>'CLOUD_SELECTION_REVIEW_ONLY','cache_hit'=>$cached,'preview_sha256'=>$digest,'ai_selection'=>$selection,'ai_excerpts'=>$this->excerpts($p,$selection),'response_sha256'=>$r['response_sha256'],'reported_tokens'=>$r['reported_tokens']??null,'free_project_review'=>'OWNER_ATTESTED_NOT_PROVIDER_VERIFIED']);
+            $stage='RESULT_PERSISTENCE';
             if($id===null){
                 $result['baseline_metrics']=$this->metrics($p['baseline'],$p['expected']);$result['ai_metrics']=$this->metrics($selection,$p['expected']);
                 $pass=$result['ai_metrics']['f1'] >= $result['baseline_metrics']['f1'];
@@ -218,15 +224,16 @@ final class CloudEvidenceModelGateway
             $reason=preg_match('/^II_CLOUD_AI_[A-Z0-9_]{1,64}$/D',$e->getMessage())?$e->getMessage():'II_CLOUD_AI_UNAVAILABLE';
             if($reason==='II_CLOUD_AI_BLOCKED_COST')$store->forever('ii-cloud-ai-gemini-cost-stop',true);
             if(in_array($reason,['II_CLOUD_AI_WAIT_QUOTA','II_CLOUD_AI_ACCESS_HOLD'],true))$store->put('ii-cloud-ai-gemini-cooldown',true,86400);
+            elseif(in_array($reason,['II_CLOUD_AI_HTTP_408','II_CLOUD_AI_HTTP_500','II_CLOUD_AI_HTTP_502','II_CLOUD_AI_HTTP_503','II_CLOUD_AI_HTTP_504'],true))$store->put('ii-cloud-ai-gemini-cooldown',true,60);
             // Persist only fixed codes and bounded scalar metadata, not provider
             // messages, payloads, credentials, raw response or stack traces.
             try{
                 $store->put('ii-cloud-ai-last-failure:'.$owner,[
-                    'reason'=>$reason,'recorded_at'=>now('UTC')->toIso8601String(),
+                    'reason'=>$reason,'stage'=>$stage,'recorded_at'=>now('UTC')->toIso8601String(),
                     'requests_reserved'=>$base['requests'],'model'=>self::MODEL,
                 ],86400);
             }catch(\Throwable){}
-            return $base+['status'=>'BASELINE_FALLBACK','reason'=>$reason];
+            return $base+['status'=>'BASELINE_FALLBACK','reason'=>$reason,'diagnostic_stage'=>$stage];
         }finally{$lock->release();}
     }
 }
