@@ -236,7 +236,7 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   $p=$s->preview($u->id);
   foreach([6=>'DNS',7=>'CONNECT',28=>'TIMEOUT',60=>'TLS'] as $errno=>$label){
    $this->fake([self::URL=>function()use($errno){
-    throw new \\GuzzleHttp\\Exception\\ConnectException('secret-message test-secret',new \\GuzzleHttp\\Psr7\\Request('POST',self::URL),null,['errno'=>$errno]);
+    throw new \GuzzleHttp\Exception\ConnectException('secret-message test-secret',new \GuzzleHttp\Psr7\Request('POST',self::URL),null,['errno'=>$errno]);
    }]);
    $r=$s->execute($u->id,$p['preview_sha256'],true,true);
    self::assertSame('II_CLOUD_AI_TRANSPORT_'.$label,$r['reason']);
