@@ -21,7 +21,10 @@ final class EconomicEventImpact
         if(!$d||$d->format('Y-m-d H:i:s')!==$s)throw new \RuntimeException('II_IMPACT_TIME');
         return $s;
     }
-    private function event(int $owner,string $source,string $subject,?string $accession,string $cutoff):?array{
+    /** Shared local event evidence resolver. No inference from titles. */
+    public function event(int $owner,string $source,string $subject,?string $accession,string $cutoff):?array{
+        $this->owner($owner);
+        if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())throw new \InvalidArgumentException('II_IMPACT_CUTOFF');
         if(isset(EconomicEventWarehouse::SOURCES[$source])){
             if($accession!==null)throw new \InvalidArgumentException('II_IMPACT_EVENT_SCOPE');
             $r=app(EconomicEventWarehouse::class)->event($owner,$source,$subject,$cutoff);
@@ -36,7 +39,7 @@ final class EconomicEventImpact
             if(!$r)return null;
             if(DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$subject])->where('acquired_at','<',$cutoff.' 00:00:00')->count()!==1)throw new \RuntimeException('II_IMPACT_RELEASE_CONFLICT');
             $v=$r['rows'][0];
-            return ['source'=>$source,'subject'=>$subject,'kind'=>'PUBLISHER_RELEASE','category'=>'inflation','title'=>'BLS CPI release','published_at'=>$this->utc($v['published_at']),'observed_at'=>$this->utc($r['acquired_at']),'sha256'=>$r['source_sha256'],'source_url'=>$r['source_url'],'actual'=>array_intersect_key($v,array_flip(['cpi_u_mom_sa_pct','cpi_u_yoy_nsa_pct'])),'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
+            return ['source'=>$source,'subject'=>$subject,'kind'=>'PUBLISHER_RELEASE','category'=>'inflation','title'=>'BLS CPI release','published_at'=>$this->utc($v['published_at']),'observed_at'=>$this->utc($r['acquired_at']),'sha256'=>$r['source_sha256'],'source_url'=>$r['source_url'],'reference_period'=>$v['date'],'actual'=>array_intersect_key($v,array_flip(['cpi_u_mom_sa_pct','cpi_u_yoy_nsa_pct'])),'consensus'=>null,'surprise'=>null,'issuer_id'=>null];
         }
         if(in_array($source,['SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)){
             if(!is_string($accession)||!preg_match('/^[0-9]{10}-[0-9]{2}-[0-9]{6}$/D',$accession))throw new \InvalidArgumentException('II_IMPACT_ACCESSION');

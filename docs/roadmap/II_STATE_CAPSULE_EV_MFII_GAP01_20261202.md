@@ -66,3 +66,5 @@ GAP07 9caee47 BYOK Laravel PASS: 309 passed, 7 skipped, 2865 assertions; synthet
 406b755 15/15 CI PASS, security lock patch accepted candidate. GAP08 active: local retrospective EconomicEventImpact V1 for RSS/BLS/SEC filing metadata, exchange-local day, exact comparable benchmark, raw change/volatility/pre-event beta, cutoff and provenance, no causal/predictive/surprise claim. Tests pending, production unchanged.
 
 GAP08 exact date alignment, mixed actual-price/synthetic-event acceptance, BLS/SEC evidence guard regressions added. No real event study claim, no deployment.
+
+6d56e4b 15/15 PASS. GAP09 local EvidenceIntelligence V1 dossier, shared event resolver, source-bound claims, exact proposal validation, revision/conflict review, PIT snapshot linkage, owner/cutoff, no FRED/BYOK/cloud LLM/training. No actual LLM runtime connected. CI pending, production untouched; GAP09 remains open.
