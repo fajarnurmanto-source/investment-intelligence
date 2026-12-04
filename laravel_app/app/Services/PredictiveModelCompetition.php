@@ -134,7 +134,8 @@ final class PredictiveModelCompetition
             'inference_status'=>'ILLUSTRATIVE_SYNTHETIC_CONDITIONAL_NULL_NOT_MARKET_EVIDENCE',
             'risk_selected_model'=>$selected,'risk_calibration_residuals_sha256'=>$this->hash($residuals),
             'risk_scenarios'=>$risk,'drift_diagnostics'=>app(PortfolioAndDriftDiagnostics::class)->drift(
-                array_map('abs',$residuals),array_map(fn($r)=>abs($r['y']-$this->predict($fit,$selected,$r['x'])),$test)),
+                array_values(array_map('abs',array_filter($residuals,fn($i)=>$i%(self::HORIZON+1)===0,ARRAY_FILTER_USE_KEY))),
+                array_map(fn($r)=>abs($r['y']-$this->predict($fit,$selected,$r['x'])),$test)),
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
