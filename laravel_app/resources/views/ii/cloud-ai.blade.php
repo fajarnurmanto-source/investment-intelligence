@@ -3,15 +3,27 @@
 @section('surface','ii-light-content')
 @section('content')
 <div style="max-width:850px;margin:auto;display:grid;gap:18px;min-width:0">
- <header><p class="eyebrow">Pengaturan</p><h1>AI untuk riset bukti</h1><p>Gemini 3.5 Flash-Lite dan Groq GPT-OSS · pemrosesan di server penyedia terpilih. II tetap berfungsi tanpa AI.</p></header>
+ <header><p class="eyebrow">Pengaturan</p><h1>AI untuk riset bukti</h1><p>Pilih konektor AI untuk riset bukti. II tetap berfungsi tanpa AI.</p></header>
  @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
  <article class="panel">
   <h2>Pilih penyedia AI</h2>
   <p>Gunakan provider alternatif saat provider utama mengalami gangguan. II tidak mengirim ulang atau memindahkan data otomatis tanpa pratinjau dan persetujuan baru.</p>
-  @foreach($providers as $id=>$p)
-   <p><a href="{{ route('ii.cloud-ai.index',['provider'=>$id]) }}" @if($id===$provider) aria-current="page" @endif>{{ $p['name'] }} · {{ $p['model'] }}</a>
-    — {{ !$enabled ? 'Dinonaktifkan' : ($p['review_expired'] ? 'Review kebijakan diperlukan' : ($p['cost_stop'] ? 'Dihentikan karena risiko biaya' : ($p['cooldown'] ? 'Jeda sementara' : (!$p['connected'] ? 'Belum terhubung' : ($p['qualified'] ? 'Kualifikasi berlaku' : 'Perlu kualifikasi'))))) }}</p>
-  @endforeach
+  <form method="get" action="{{ route('ii.cloud-ai.index') }}" id="ii-ai-provider-form">
+   <label for="ii-ai-provider">Konektor AI</label>
+   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+    <select name="provider" id="ii-ai-provider" style="flex:1 1 240px;min-width:0" aria-describedby="ii-ai-provider-help">
+     @foreach($providers as $id=>$p)
+      <option value="{{ $id }}" @selected($id===$provider)>{{ $p['name'] }}</option>
+     @endforeach
+    </select>
+    <button type="submit" id="ii-ai-provider-apply">Terapkan</button>
+   </div>
+   <p id="ii-ai-provider-help" class="hint">Mengubah pilihan hanya membuka pengaturan konektor; tidak mengirim data atau menjalankan AI.</p>
+  </form>
+  @php($selectedProvider=$providers[$provider])
+  <p><strong>Model:</strong> {{ $selectedProvider['model'] }}<br>
+   <strong>Status:</strong> {{ !$enabled ? 'Dinonaktifkan' : ($selectedProvider['review_expired'] ? 'Review kebijakan diperlukan' : ($selectedProvider['cost_stop'] ? 'Dihentikan karena risiko biaya' : ($selectedProvider['cooldown'] ? 'Jeda sementara' : (!$selectedProvider['connected'] ? 'Belum terhubung' : ($selectedProvider['qualified'] ? 'Kualifikasi berlaku' : 'Perlu kualifikasi'))))) }}</p>
+  <script src="{{ asset('ii/ai-provider-select.js') }}" defer></script>
   <p>Reservasi permintaan semua penyedia hari ini (UTC): {{ $daily_reserved }}/10. Tidak ada permintaan otomatis.</p>
  </article>
  <article class="panel">
