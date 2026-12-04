@@ -488,3 +488,58 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DOCUMENT_FAILED');return 1;}
 })->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');
+
+
+Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal}',function(){
+ try{
+  $s=app(\App\Services\ScientificValidationReadiness::class);
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $r=match($this->argument('action')){
+   'inspect'=>$owner?$s->inspect($owner):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
+   'synthetic'=>$s->synthetic((string)$this->option('scenario')),
+   default=>throw new \InvalidArgumentException('II_VALIDATION_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_VALIDATION_FAILED');return 1;}
+})->purpose('Read-only scientific cohort and synthetic decision/monitoring diagnostics; no admission');
+
+
+Artisan::command('ii:validation-protocol {action : register|read} {--user=} {--target=} {--benchmark=} {--from=} {--to=} {--id=}',function(){
+ try{
+  $positive=fn($v)=>filter_var($v,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $owner=$positive($this->option('user'));
+  if(!$owner)throw new \InvalidArgumentException('II_PROTOCOL_OWNER');
+  $s=app(\App\Services\ProspectiveValidationProtocol::class);
+  $r=match($this->argument('action')){
+   'register'=>($target=$positive($this->option('target')))&&($benchmark=$positive($this->option('benchmark')))?$s->register($owner,$target,$benchmark,(string)$this->option('from'),(string)$this->option('to')):throw new \InvalidArgumentException('II_PROTOCOL_SCOPE'),
+   'read'=>($id=$positive($this->option('id')))?$s->read($owner,$id):throw new \InvalidArgumentException('II_PROTOCOL_SCOPE'),
+   default=>throw new \InvalidArgumentException('II_PROTOCOL_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PROTOCOL_FAILED');return 1;}
+})->purpose('Register or read a prospective validation plan; no prediction or trading admission');
+
+
+Artisan::command('ii:shadow-ledger {action : issue|mature|report} {--user=} {--protocol=} {--snapshot=} {--outcome=} {--cutoff=} {--label=}',function(){
+ try{
+  $positive=fn($v)=>filter_var($v,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $owner=$positive($this->option('user'));$protocol=$positive($this->option('protocol'));
+  if(!$owner||!$protocol)throw new \InvalidArgumentException('II_SHADOW_SCOPE');
+  $s=app(\App\Services\ShadowOutcomeLedger::class);
+  $r=match($this->argument('action')){
+   'issue'=>($id=$positive($this->option('snapshot')))?$s->issue($owner,$protocol,$id,(string)$this->option('outcome')):throw new \InvalidArgumentException('II_SHADOW_SCOPE'),
+   'mature'=>($id=$positive($this->option('label')))?$s->mature($owner,$protocol,(string)$this->option('cutoff'),$id):throw new \InvalidArgumentException('II_SHADOW_SCOPE'),
+   'report'=>$s->report($owner,$protocol),
+   default=>throw new \InvalidArgumentException('II_SHADOW_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_FAILED');return 1;}
+})->purpose('Record and monitor prospective abstentions and actual stored raw-close outcomes; no trading');
+
+
+Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
+ try{
+  $r=app(\App\Services\PortfolioAndDriftDiagnostics::class)->portfolio((string)$this->option('scenario'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PORTFOLIO_FAILED');return 1;}
+})->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');

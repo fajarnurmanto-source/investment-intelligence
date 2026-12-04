@@ -283,7 +283,17 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
   self::assertSame(2,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
   self::assertTrue($s->execute($u->id,$b['preview_sha256'],true,true,null,null,$g)['cache_hit']);
   Http::assertSentCount(2);
-  $this->actingAs($u)->get('/ii/ai-settings?provider=groq_ai')->assertOk()->assertSee('Groq')->assertSee('Jeda sementara')->assertSee('Kualifikasi berlaku')->assertDontSee('groq-fixture')->assertDontSee('gemini-fixture');
+  $this->actingAs($u)->get('/ii/ai-settings?provider=groq_ai')->assertOk()
+   ->assertSee('id="ii-ai-provider"',false)->assertSee('name="provider"',false)
+   ->assertSee('value="groq_ai" selected',false)->assertSee('Kualifikasi berlaku')
+   ->assertSee('openai/gpt-oss-20b')->assertDontSee('Jeda sementara')
+   ->assertDontSee('groq-fixture')->assertDontSee('gemini-fixture');
+  $this->get('/ii/ai-settings?provider=gemini_ai')->assertOk()
+   ->assertSee('value="gemini_ai" selected',false)->assertSee('Jeda sementara')
+   ->assertSee('gemini-3.5-flash-lite')->assertDontSee('Kualifikasi berlaku')
+   ->assertDontSee('openai/gpt-oss-20b');
+  Http::assertSentCount(2);
+  self::assertSame(2,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
   $this->get('/ii/ai-settings?provider=unknown')->assertUnprocessable();
   $this->post('/ii/ai-settings/disconnect',['provider'=>$g,'password'=>'password'])->assertRedirect();
   self::assertTrue($vault->connected($u->id,'gemini_ai'));self::assertFalse($vault->connected($u->id,$g));

@@ -106,8 +106,41 @@ final class PredictiveModelCompetition
             'simulated_active_count'=>$active,'cost_stress_sum_pp'=>['zero'=>$net[0],'roundtrip_20bps'=>$net[1],'roundtrip_50bps'=>$net[2]],
             'predictions'=>$predictions,'sample_warning'=>'SMALL_DEPENDENT_SYNTHETIC_SAMPLE'];
     }
+
+    /** Fixed diagnostic family, not a new selection criterion. Final outcome
+     * cannot change any fitted model, residual scenario or chosen candidate. */
+    private function scientificDiagnostics(array $fit,string $selected,array $calibration,array $test):array{
+        $stats=app(ScientificDecisionStatistics::class);
+        $base=array_map(fn($r)=>abs($r['y']-$this->predict($fit,'ZERO',$r['x'])),$test);
+        $family=[];$pairs=[];
+        foreach(self::MODELS as $name){
+            if($name==='ZERO')continue;
+            if(!array_key_exists($name,$fit)){
+                $family[$name]=null;$pairs[$name]=['status'=>'UNAVAILABLE_RETAINED_IN_FAMILY'];continue;
+            }
+            $loss=array_map(fn($r)=>abs($r['y']-$this->predict($fit,$name,$r['x'])),$test);
+            $pairs[$name]=$stats->pairedSign($loss,$base);
+            $family[$name]=$pairs[$name]['raw_p'];
+        }
+        $residuals=array_map(fn($r)=>$r['y']-$this->predict($fit,$selected,$r['x']),$calibration);
+        $risk=[];
+        foreach($test as $r){
+            $p=$this->predict($fit,$selected,$r['x']);
+            $risk[]=['step'=>$r['step'],'prediction'=>$p,'risk'=>$stats->netRisk($p,$residuals)];
+        }
+        return ['contract'=>ScientificDecisionStatistics::CONTRACT,'scope'=>'INTERNAL_SYNTHETIC_FINAL_FOLD_ONLY',
+            'fixed_reference'=>'ZERO','family_policy'=>'ALL_FIVE_PREDECLARED_NONZERO_MODELS_NO_SELECTION_ON_HOLDOUT',
+            'paired_tests'=>$pairs,'holm'=>$stats->holm($family),
+            'inference_status'=>'ILLUSTRATIVE_SYNTHETIC_CONDITIONAL_NULL_NOT_MARKET_EVIDENCE',
+            'risk_selected_model'=>$selected,'risk_calibration_residuals_sha256'=>$this->hash($residuals),
+            'risk_scenarios'=>$risk,'drift_diagnostics'=>app(PortfolioAndDriftDiagnostics::class)->drift(
+                array_values(array_map('abs',array_filter($residuals,fn($i)=>$i%(self::HORIZON+1)===0,ARRAY_FILTER_USE_KEY))),
+                array_map(fn($r)=>abs($r['y']-$this->predict($fit,$selected,$r['x'])),$test)),
+            'decision'=>'ABSTAIN','predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+
     public function runSynthetic(string $scenario='signal'):array{
-        $rows=$this->fixture($scenario);$folds=[];
+        $rows=$this->fixture($scenario);$folds=[];$scientific=null;
         foreach(self::TEST_STARTS as $testStart){
             $validationStart=$testStart-80;$calibrationStart=$testStart-40;
             $train=$this->block($rows,0,$validationStart,$validationStart);
@@ -126,9 +159,10 @@ final class PredictiveModelCompetition
                 'calibration_start'=>$calibrationStart,'calibration_count'=>count($calibration),'calibration_last_mature'=>end($calibration)['mature'],
                 'frozen_before_test_sha256'=>$this->hash($frozen),'selection'=>$selection,'calibration'=>$cal,
                 'test'=>$result,'baseline_test'=>$base,'test_mae_skill'=>$base['mae']>1e-12?1-$result['mae']/$base['mae']:null];
+            if($testStart===280)$scientific=$this->scientificDiagnostics($fit,$name,$calibration,$test);
         }
         $final=end($folds);
-        $report=['contract'=>self::CONTRACT,'scenario'=>$scenario,'input_scope'=>'INTERNAL_SYNTHETIC_ONLY','fixture_sha256'=>$this->hash($rows),'folds'=>$folds,
+        $report=['contract'=>self::CONTRACT,'scenario'=>$scenario,'input_scope'=>'INTERNAL_SYNTHETIC_ONLY','fixture_sha256'=>$this->hash($rows),'folds'=>$folds,'scientific_diagnostics'=>$scientific,
             'final_holdout_status'=>$final['test_mae_skill']!==null&&$final['test_mae_skill']>0?'SYNTHETIC_ABOVE_BASELINE':'SYNTHETIC_NOT_ABOVE_BASELINE',
             'decision'=>'ABSTAIN','reason'=>'NO_ADMITTED_REAL_FEATURES_AND_TOTAL_RETURN_LABELS','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $report+['report_sha256'=>$this->hash($report)];
