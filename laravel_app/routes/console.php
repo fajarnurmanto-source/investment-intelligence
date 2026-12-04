@@ -535,3 +535,11 @@ Artisan::command('ii:shadow-ledger {action : issue|mature|report} {--user=} {--p
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_FAILED');return 1;}
 })->purpose('Record and monitor prospective abstentions and actual stored raw-close outcomes; no trading');
+
+
+Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
+ try{
+  $r=app(\App\Services\PortfolioAndDriftDiagnostics::class)->portfolio((string)$this->option('scenario'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PORTFOLIO_FAILED');return 1;}
+})->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');
