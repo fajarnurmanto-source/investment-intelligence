@@ -247,11 +247,64 @@ final class CloudEvidenceModelGatewayTest extends TestCase{
    self::assertSame('II_CLOUD_AI_TRANSPORT_'.$label,$r['reason']);
    self::assertSame(1,$r['requests']);
    self::assertStringNotContainsString('test-secret',json_encode($r));
+   self::assertSame('HOLD_PROVIDER_COOLDOWN',$s->execute($u->id,$p['preview_sha256'],true,true)['status']);
+   $this->travel(61)->seconds();
   }
   $this->fake([self::URL=>fn()=>Http::response('',404)]);
   $r=$s->execute($u->id,$p['preview_sha256'],true,true);
   self::assertSame('II_CLOUD_AI_HTTP_404',$r['reason']);
   Http::assertSentCount(1);
+ }
+
+ public function test_provider_switch_is_explicit_and_shared_budget_is_preserved():void{
+  $u=$this->owner();$s=app(CloudEvidenceModelGateway::class);$vault=app(LocalByokCredentialVault::class);
+  $g=\App\Services\CloudEvidenceProviders::GROQ;
+  $url=\App\Services\CloudEvidenceProviders::GROQ_URL;
+  $vault->save($u->id,'gemini_ai','gemini-fixture');$vault->save($u->id,$g,'groq-fixture');
+  $a=$s->preview($u->id);$b=$s->preview($u->id,null,null,$g);
+  self::assertNotSame($a['preview_sha256'],$b['preview_sha256']);
+  self::assertSame('openai/gpt-oss-20b',$b['body']['model']);
+  self::assertTrue($b['body']['response_format']['json_schema']['strict']);
+  $this->fake([self::URL=>fn()=>Http::response('',503),$url=>function($req)use($b){
+   self::assertTrue($req->hasHeader('Authorization','Bearer groq-fixture'));
+   self::assertFalse($req->hasHeader('x-goog-api-key'));
+   self::assertSame($b['body'],$req->data());
+   return Http::response(['model'=>'openai/gpt-oss-20b','choices'=>[['finish_reason'=>'stop','message'=>['role'=>'assistant','content'=>'{"selected":["S1","S2","S4"]}']]],'usage'=>['total_tokens'=>200]]);
+  }]);
+  self::assertSame('HOLD_EXACT_PREVIEW_OR_FREE_PROJECT_APPROVAL',$s->execute($u->id,$a['preview_sha256'],true,true,null,null,$g)['status']);
+  Http::assertNothingSent();
+  self::assertSame('II_CLOUD_AI_HTTP_503',$s->execute($u->id,$a['preview_sha256'],true,true)['reason']);
+  self::assertSame('HOLD_PROVIDER_COOLDOWN',$s->execute($u->id,$a['preview_sha256'],true,true)['status']);
+  Http::assertSentCount(1);
+  $r=$s->execute($u->id,$b['preview_sha256'],true,true,null,null,$g);
+  self::assertSame('SYNTHETIC_CLOUD_QUALIFICATION_PASS',$r['status'],json_encode($r));
+  self::assertEqualsWithDelta(1,$r['ai_metrics']['f1'],1e-9);
+  self::assertSame('groq_ai',$r['provider']);self::assertFalse($r['predictive_admitted']);
+  self::assertSame(2,Cache::store('database')->get('ii-cloud-ai-gemini-day:'.now('UTC')->toDateString()));
+  self::assertTrue($s->execute($u->id,$b['preview_sha256'],true,true,null,null,$g)['cache_hit']);
+  Http::assertSentCount(2);
+  $this->actingAs($u)->get('/ii/ai-settings?provider=groq_ai')->assertOk()->assertSee('Groq')->assertSee('Jeda sementara')->assertSee('Kualifikasi berlaku')->assertDontSee('groq-fixture')->assertDontSee('gemini-fixture');
+  $this->get('/ii/ai-settings?provider=unknown')->assertUnprocessable();
+  $this->post('/ii/ai-settings/disconnect',['provider'=>$g,'password'=>'password'])->assertRedirect();
+  self::assertTrue($vault->connected($u->id,'gemini_ai'));self::assertFalse($vault->connected($u->id,$g));
+ }
+ public function test_groq_requires_exact_permit_and_separate_document_rights():void{
+  $u=$this->owner();$this->fake();
+  $g=\App\Services\CloudEvidenceProviders::GROQ;$url=\App\Services\CloudEvidenceProviders::GROQ_URL;
+  $s=app(CloudEvidenceModelGateway::class);
+  try{Http::withToken('fixture')->post($url,['model'=>'openai/gpt-oss-20b']);self::fail('Unpermitted POST');}
+  catch(\RuntimeException $e){self::assertSame('II_CLOUD_AI_PERMIT_DENIED',$e->getMessage());}
+  $d=app(\App\Services\LocalEvidenceDocuments::class)->import($u->id,'Revenue reached 10 units.','https://example.test/report','Fixture','2025-01-01 00:00:00','local only',true);
+  $this->travel(1)->days();
+  $root=storage_path('app/private/ii-cloud-evidence-reviews');if(!is_dir($root))mkdir($root,0700,true);
+  $path=$root.DIRECTORY_SEPARATOR.$d['document_sha256'].'.json';
+  $receipt=json_encode(['document_sha256'=>$d['document_sha256'],'provider'=>'gemini_ai','model'=>CloudEvidenceModelGateway::MODEL,'scope'=>'CLOUD_EXCERPT_SELECTION_ONLY','public_or_licensed'=>true,'provider_improvement_use_allowed'=>true,'no_sensitive_information_reviewed'=>true],JSON_THROW_ON_ERROR);
+  try{
+   file_put_contents($path,$receipt);config(['ii.cloud_ai.document_review_sha256'=>hash('sha256',$receipt)]);
+   self::assertSame('PREVIEW_ONLY',$s->preview($u->id,$d['id'],'2026-12-04')['status']);
+   self::assertSame('HOLD_CLOUD_DOCUMENT_RIGHTS',$s->preview($u->id,$d['id'],'2026-12-04',$g)['status']);
+   Http::assertNothingSent();
+  }finally{if(is_file($path))unlink($path);}
  }
 
 }

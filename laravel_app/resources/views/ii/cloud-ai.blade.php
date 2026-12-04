@@ -3,40 +3,50 @@
 @section('surface','ii-light-content')
 @section('content')
 <div style="max-width:850px;margin:auto;display:grid;gap:18px;min-width:0">
- <header><p class="eyebrow">Pengaturan</p><h1>AI untuk riset bukti</h1><p>Gemini 3.5 Flash-Lite · pemrosesan di server penyedia. II tetap berfungsi tanpa AI.</p></header>
+ <header><p class="eyebrow">Pengaturan</p><h1>AI untuk riset bukti</h1><p>Gemini 3.5 Flash-Lite dan Groq GPT-OSS · pemrosesan di server penyedia terpilih. II tetap berfungsi tanpa AI.</p></header>
  @if($errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
  <article class="panel">
-  <h2>Akun penyedia</h2>
+  <h2>Pilih penyedia AI</h2>
+  <p>Gunakan provider alternatif saat provider utama mengalami gangguan. II tidak mengirim ulang atau memindahkan data otomatis tanpa pratinjau dan persetujuan baru.</p>
+  @foreach($providers as $id=>$p)
+   <p><a href="{{ route('ii.cloud-ai.index',['provider'=>$id]) }}" @if($id===$provider) aria-current="page" @endif>{{ $p['name'] }} · {{ $p['model'] }}</a>
+    — {{ !$enabled ? 'Dinonaktifkan' : ($p['review_expired'] ? 'Review kebijakan diperlukan' : ($p['cost_stop'] ? 'Dihentikan karena risiko biaya' : ($p['cooldown'] ? 'Jeda sementara' : (!$p['connected'] ? 'Belum terhubung' : ($p['qualified'] ? 'Kualifikasi berlaku' : 'Perlu kualifikasi'))))) }}</p>
+  @endforeach
+  <p>Reservasi permintaan semua penyedia hari ini (UTC): {{ $daily_reserved }}/10. Tidak ada permintaan otomatis.</p>
+ </article>
+ <article class="panel">
+  <h2>Akun penyedia: {{ $profile['name'] }}</h2>
   <p>{{ !$enabled ? 'AI dinonaktifkan oleh pengaturan keamanan' : ($connected ? 'AI siap digunakan setelah persetujuan' : 'AI belum aktif — hubungkan akun gratis Anda') }}</p>
-  <p>Gunakan proyek khusus Free Tier tanpa billing aktif. API key bukan bukti biaya nol. Google dapat menggunakan konten Free Tier untuk peningkatan produk. Jangan kirim data rahasia atau berlisensi terbatas.</p>
-  <p><a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer">Google AI Studio</a> · <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">Harga dan Free Tier</a></p>
-  <form method="post" action="{{ route('ii.cloud-ai.connect') }}" autocomplete="off">@csrf
-   <label for="ai-key">API key Gemini</label><input id="ai-key" type="password" name="api_key" required maxlength="512" autocomplete="off">
+  <p>Gunakan proyek khusus Free Tier tanpa billing aktif. API key bukan bukti biaya nol. Pahami kebijakan pemrosesan dan retensi masing-masing penyedia. @if($provider==='gemini_ai')Google dapat menggunakan konten Free Tier untuk peningkatan produk.@else Groq dapat menyimpan data dalam kondisi tertentu untuk keandalan dan pencegahan penyalahgunaan; periksa Data Controls.@endif Jangan kirim data rahasia atau berlisensi terbatas.</p>
+  <p><a href="{{ $profile['key_url'] }}" target="_blank" rel="noopener noreferrer">Buat API key {{ $profile['name'] }}</a> · <a href="{{ $profile['terms_url'] }}" target="_blank" rel="noopener noreferrer">Harga dan Free Tier</a> @if($provider==='groq_ai') · <a href="https://console.groq.com/docs/your-data" target="_blank" rel="noopener noreferrer">Kebijakan data Groq</a>@endif</p>
+  <form method="post" action="{{ route('ii.cloud-ai.connect') }}" autocomplete="off">@csrf<input type="hidden" name="provider" value="{{ $provider }}">
+   <label for="ai-key">API key {{ $profile['name'] }}</label><input id="ai-key" type="password" name="api_key" required maxlength="512" autocomplete="off">
    <label for="ai-password">Kata sandi akun II</label><input id="ai-password" type="password" name="password" required maxlength="512" autocomplete="current-password">
    <label><input type="checkbox" style="width:auto" name="free_project" value="1" required> Saya telah memeriksa proyek ini Free Tier dan billing tidak aktif.</label>
    <button type="submit" @disabled(!$enabled)>Hubungkan AI (simpan kunci terenkripsi)</button>
   </form>
-  @if($connected)<form method="post" action="{{ route('ii.cloud-ai.disconnect') }}">@csrf<label for="disconnect-password">Kata sandi akun II</label><input id="disconnect-password" type="password" name="password" required maxlength="512"><button type="submit">Hapus kunci AI</button></form>@endif
+  @if($connected)<form method="post" action="{{ route('ii.cloud-ai.disconnect') }}">@csrf<input type="hidden" name="provider" value="{{ $provider }}"><label for="disconnect-password">Kata sandi akun II</label><input id="disconnect-password" type="password" name="password" required maxlength="512"><button type="submit">Hapus kunci AI</button></form>@endif
  </article>
  <article class="panel">
   <h2>Uji AI dan bukti</h2>
   <p>Pratinjau tidak mengirim data. Kosongkan ID untuk menguji model dengan data fiktif. Dokumen nyata membutuhkan review hak transfer terpisah.</p>
-  <form method="post" action="{{ route('ii.cloud-ai.preview') }}">@csrf
+  <form method="post" action="{{ route('ii.cloud-ai.preview') }}">@csrf<input type="hidden" name="provider" value="{{ $provider }}">
    <label for="doc-id">ID dokumen (opsional)</label><input id="doc-id" type="number" min="1" name="document_id">
    <label for="cutoff">Cutoff UTC (untuk dokumen)</label><input id="cutoff" type="date" name="cutoff">
    <button type="submit">Pratinjau data yang akan dikirim</button>
   </form>
   @if($preview)
+   <p>Tujuan pengiriman: {{ $profile['name'] }} · {{ $profile['model'] }}</p>
    <p role="status">{{ $preview['status'] }}</p>
    @if($preview['status']==='PREVIEW_ONLY')
     <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">{{ json_encode($preview['body'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}</pre>
-    <form method="post" action="{{ route('ii.cloud-ai.run') }}">@csrf
+    <form method="post" action="{{ route('ii.cloud-ai.run') }}">@csrf<input type="hidden" name="provider" value="{{ $provider }}">
      <input type="hidden" name="preview_sha256" value="{{ $preview['preview_sha256'] }}">
      <input type="hidden" name="document_id" value="{{ $preview['document_id'] }}">
      <input type="hidden" name="cutoff" value="{{ $preview['cutoff'] }}">
      <label><input type="checkbox" style="width:auto" name="free_project" value="1" required> Saya baru saja memastikan billing proyek tidak aktif.</label>
-     <label><input type="checkbox" style="width:auto" name="approve_transfer" value="1" required> Saya menyetujui pengiriman persis data di atas, termasuk kemungkinan penggunaan oleh provider untuk peningkatan produk.</label>
-     <button type="submit" @disabled(!$enabled||!$connected)>Jalankan AI</button>
+     <label><input type="checkbox" style="width:auto" name="approve_transfer" value="1" required> Saya menyetujui pengiriman persis data di atas kepada {{ $profile['name'] }} sesuai kebijakan pemrosesan dan retensi penyedia ini.</label>
+     <button type="submit" @disabled(!$enabled||!$connected||$providers[$provider]['cost_stop']||$providers[$provider]['cooldown']||$providers[$provider]['review_expired'])>Jalankan AI</button>
     </form>
    @endif
   @endif
@@ -58,14 +68,14 @@
        'SYNTHETIC_CLOUD_QUALIFICATION_PASS'=>'Uji AI berhasil.',
        default=>'Hasil pemeriksaan AI tersedia di bawah.',
    } }}</p>
-   <p><small>{{ $result['status'] }}</small></p>
-   <p><a href="{{ route('ii.cloud-ai.index') }}">Kembali ke Pengaturan AI</a></p>
+   <p><small>{{ $result['status'] }} · {{ $profile['name'] }}</small></p>
+   <p><a href="{{ route('ii.cloud-ai.index',['provider'=>$provider]) }}">Kembali ke Pengaturan AI</a></p>
    <p>Permintaan jaringan: {{ $result['requests'] }}. Hasil tetap kandidat penelitian, bukan prediksi.</p>
    @if(isset($result['ai_metrics']))<p>F1 tanpa AI: {{ round($result['baseline_metrics']['f1'],3) }} · F1 AI: {{ round($result['ai_metrics']['f1'],3) }}</p>@endif
    @if(isset($result['baseline_excerpts']))<h3>Hasil tanpa AI</h3>@forelse($result['baseline_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
    @if(isset($result['ai_excerpts']))<h3>Kandidat pilihan AI</h3>@forelse($result['ai_excerpts'] as $item)<p style="overflow-wrap:anywhere">{{ $item['text'] }}</p>@empty<p>Tidak ada kandidat.</p>@endforelse @endif
    @if(isset($result['diagnostic_stage']))<p>Tahap diagnosis: {{ $result['diagnostic_stage'] }}</p>@endif
-   @if(isset($result['reason']))<p>{{ $result['reason'] }} — gunakan hasil lokal tanpa AI.</p>@endif
+   @if(isset($result['reason']))<p>{{ $result['reason'] }} — gunakan hasil lokal tanpa AI. Pilih penyedia lain di atas untuk membuat pratinjau baru jika diperlukan.</p>@endif
   @endif
  </article>
 </div>

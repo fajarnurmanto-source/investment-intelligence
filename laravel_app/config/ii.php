@@ -18,6 +18,7 @@ return [
     'cloud_ai' => [
         'enabled' => env('II_CLOUD_AI_ENABLED', true),
         'document_review_sha256' => env('II_CLOUD_AI_DOCUMENT_REVIEW_SHA256', ''),
+        'groq_document_review_sha256' => env('II_CLOUD_AI_GROQ_DOCUMENT_REVIEW_SHA256', ''),
     ],
     'official_connectors' => [
         'sec_companyfacts' => [
