@@ -16,7 +16,7 @@ class ZeroCostAcquisitionPolicy
         $host = strtolower($uri->getHost());
         $path = $uri->getPath();
         $query = $uri->getQuery();
-        if ((string)$uri === CloudEvidenceModelGateway::URL) {
+        if (CloudEvidenceProviders::isEndpoint((string)$uri)) {
             app(CloudEvidenceDispatchPermit::class)->consume($request);
             return;
         }
