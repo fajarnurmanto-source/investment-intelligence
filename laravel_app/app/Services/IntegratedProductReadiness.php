@@ -19,7 +19,7 @@ final class IntegratedProductReadiness
             $counts[$table]=$probe($table,fn()=>DB::table($table)->where('user_id',$owner)->count());
         }
         $queues=[];
-        foreach(['IDX','FRED','ECB_EXR','SEC_FACTS'] as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
+        foreach(array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS'],ExtendedHistoryQueue::REFERENCE_SOURCES) as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
         $contact=filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL)!==false;
         $news=$probe('news',function()use($owner){
             $r=app(NewsCandidateQualification::class)->inspect($owner);
