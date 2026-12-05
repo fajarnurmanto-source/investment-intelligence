@@ -715,3 +715,27 @@ Artisan::command('ii:decision-research {action : synthetic|readiness} {--scenari
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DECISION_FAILED');return 1;}
 })->purpose('Synthetic risk-constrained decisions and real-data admission readiness; no trade recommendations');
+
+
+Artisan::command('ii:shadow-continuity {action : enable|disable|status|tick|scheduled} {--user=} {--protocol=}',function(){
+ try{
+  $s=app(\App\Services\ShadowResearchContinuity::class);$action=$this->argument('action');
+  if($action==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_shadow_continuity_policies')->where('enabled',true)->get(['user_id','protocol_id']) as $p){
+    if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))continue;
+    $this->line(json_encode($s->tick((int)$p->user_id,(int)$p->protocol_id),JSON_THROW_ON_ERROR));
+   }
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $id=filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!$id)throw new \InvalidArgumentException('II_SHADOW_CONTINUITY_SCOPE');
+  $r=match($action){
+   'enable'=>$s->configure($owner,$id,true),'disable'=>$s->configure($owner,$id,false),
+   'status'=>$s->status($owner,$id),'tick'=>$s->tick($owner,$id),
+   default=>throw new \InvalidArgumentException('II_SHADOW_CONTINUITY_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_CONTINUITY_FAILED');return 1;}
+})->purpose('Opt-in prospective shadow abstention and exact local outcome monitoring');
+Schedule::command('ii:shadow-continuity scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_shadow_continuity_policies'));
