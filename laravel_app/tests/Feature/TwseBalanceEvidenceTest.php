@@ -1,0 +1,58 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\IssuerReferenceProfiles;
+use App\Services\OfficialMarketReferenceArchive;
+use App\Services\TwseBalanceEvidence;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class TwseBalanceEvidenceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_catalog_schema_strict_pilot_and_cutoff():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $p=['出表日期'=>'1141120','公司代號'=>'2330','公司名稱'=>'Fixture issuer','產業別'=>'24','外國企業註冊地國'=>'－','營利事業統一編號'=>'12345678','上市日期'=>'19940905'];
+        $r=['出表日期'=>'1141120','年度'=>'114','季別'=>'3','公司代號'=>'2330','公司名稱'=>'Fixture issuer','流動資產'=>'600.00','非流動資產'=>'400.00','資產總計'=>'1000.00','流動負債'=>'200.00','非流動負債'=>'100.00','負債總計'=>'300.00','歸屬於母公司業主之權益合計'=>'690.00','權益總計'=>'700.00','每股參考淨值'=>''];
+        $json=fn($v)=>json_encode([$v],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        Http::preventStrayRequests();Http::fake([IssuerReferenceProfiles::TWSE_URL=>fn()=>Http::response($json($p)),TwseBalanceEvidence::URL=>fn()=>Http::response($json($r))]);
+        $a=app(OfficialMarketReferenceArchive::class);$s=app(TwseBalanceEvidence::class);
+        try{$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL','different rights reference, not approved');self::fail('Expected rights rejection');}catch(\InvalidArgumentException $e){self::assertSame('II_TWSE_BALANCE_PILOT_SCOPE',$e->getMessage());}
+        Http::assertNothingSent();
+        self::assertSame('STORED',$a->acquire($u->id,'TWSE_ISSUER_PROFILES','ALL',IssuerReferenceProfiles::TWSE_RIGHTS)['status']);
+        self::assertSame('STORED',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
+        self::assertSame('MISSING',$s->inspect($u->id,'2330@XTAI','2025-11-20')['status']);
+        $this->travel(1)->days();
+        $v=$s->inspect($u->id,'2330@XTAI','2025-11-21');
+        self::assertSame('SOURCE_REPORTED_BALANCE_RESEARCH_ONLY',$v['status']);
+        self::assertSame('1000.00',$v['row']['values']['total_assets_reported']);
+        self::assertNull($v['row']['values']['book_value_per_share_reported']);
+        self::assertSame('SOURCE_REPORTED_UNITS_NOT_VERIFIED',$v['row']['amount_basis']);
+        self::assertSame(hash('sha256',$json($r)),$v['source_sha256']);
+        self::assertFalse($v['valuation_admitted']);self::assertFalse($v['model_training_admitted']);
+        self::assertSame('ALREADY_STORED',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
+        try{$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS,'',true);self::fail('Expected refresh rejection');}catch(\InvalidArgumentException $e){self::assertSame('II_TWSE_BALANCE_PILOT_SCOPE',$e->getMessage());}
+        $this->artisan('ii:twse-balance',['identity'=>'2330@XTAI','--user'=>$u->id])->assertSuccessful();
+        Http::assertSentCount(2);
+        $this->expectExceptionMessage('II_TWSE_INCOME_DUPLICATE');TwseBalanceEvidence::normalize([$r,$r]);
+    }
+
+    public function test_schema_failure_cannot_store_unverified_bytes():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        Http::preventStrayRequests();Http::fake([TwseBalanceEvidence::URL=>Http::response('[{"年度":"115"}]',200)]);
+        $a=app(OfficialMarketReferenceArchive::class);
+        self::assertSame('RETRY',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
+        self::assertNull($a->read($u->id,TwseBalanceEvidence::SOURCE,'ALL'));
+        self::assertSame('COOLDOWN',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
+        Http::assertSentCount(1);
+    }
+}

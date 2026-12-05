@@ -16,11 +16,15 @@ final class TwseIncomeEvidence
         return $v;
     }
     public static function normalize(array $rows):array{
+        return self::normalizeReported($rows,self::FIELDS,'SOURCE_REPORTED_PERIOD_NOT_VERIFIED_YTD_OR_SINGLE_QUARTER');
+    }
+    /** Shared reported-period validation for the two fixed general-industry schemas. */
+    public static function normalizeReported(array $rows,array $fields,string $periodBasis):array{
         if(!array_is_list($rows)||!$rows||count($rows)>10000)throw new \RuntimeException('II_TWSE_INCOME_SCHEMA');
         $out=[];
         foreach($rows as $r){
             if(!is_array($r))throw new \RuntimeException('II_TWSE_INCOME_SCHEMA');
-            foreach(array_merge(['出表日期','年度','季別','公司代號','公司名稱'],array_values(self::FIELDS)) as $k)if(!array_key_exists($k,$r))throw new \RuntimeException('II_TWSE_INCOME_SCHEMA');
+            foreach(array_merge(['出表日期','年度','季別','公司代號','公司名稱'],array_values($fields)) as $k)if(!array_key_exists($k,$r))throw new \RuntimeException('II_TWSE_INCOME_SCHEMA');
             $date=$r['出表日期'];$year=$r['年度'];$quarter=$r['季別'];$code=$r['公司代號'];$name=$r['公司名稱'];
             if(!is_string($date)||!preg_match('/^([0-9]{3})([0-9]{2})([0-9]{2})$/D',$date,$m)||!is_string($year)||!preg_match('/^[0-9]{3}$/D',$year)||!is_string($quarter)||!preg_match('/^[1-4]$/D',$quarter)||!is_string($code)||!preg_match('/^[A-Z0-9]{2,16}$/D',$code)||!is_string($name)||trim($name)===''||strlen($name)>500||!preg_match('//u',$name)||preg_match('/[\x00-\x1f\x7f]/',$name))throw new \RuntimeException('II_TWSE_INCOME_SCOPE');
             $reported=sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]);
@@ -28,9 +32,9 @@ final class TwseIncomeEvidence
             if(!UnifiedHistoricalMarketData::date($reported)||$reported>now('Asia/Taipei')->toDateString()||$fy<2000||$fy>(int)substr($reported,0,4))throw new \RuntimeException('II_TWSE_INCOME_DATE');
             $id=$code.'@XTAI';$key=$id.':'.$fy.':'.$quarter;
             if(isset($out[$key]))throw new \RuntimeException('II_TWSE_INCOME_DUPLICATE');
-            $v=[];foreach(self::FIELDS as $k=>$field)$v[$k]=self::decimal($r[$field]);
+            $v=[];foreach($fields as $k=>$field)$v[$k]=self::decimal($r[$field]);
             $out[$key]=['identity'=>$id,'company_name_reported'=>$name,'report_date'=>$reported,'fiscal_year_reported'=>$fy,'quarter_reported'=>(int)$quarter,
-                'amount_basis'=>'SOURCE_REPORTED_UNITS_NOT_VERIFIED','period_basis'=>'SOURCE_REPORTED_PERIOD_NOT_VERIFIED_YTD_OR_SINGLE_QUARTER','values'=>$v];
+                'amount_basis'=>'SOURCE_REPORTED_UNITS_NOT_VERIFIED','period_basis'=>$periodBasis,'values'=>$v];
         }
         return array_values($out);
     }

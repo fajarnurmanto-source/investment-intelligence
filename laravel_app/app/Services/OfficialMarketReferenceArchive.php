@@ -18,6 +18,7 @@ final class OfficialMarketReferenceArchive
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
+  if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
   if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
@@ -30,6 +31,8 @@ final class OfficialMarketReferenceArchive
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
   if($source===TwseIncomeEvidence::SOURCE){
    $rows=TwseIncomeEvidence::normalize($j);
+  }elseif($source===TwseBalanceEvidence::SOURCE){
+   $rows=TwseBalanceEvidence::normalize($j);
   }elseif($source==='TWSE_ISSUER_PROFILES'){
    $rows=IssuerReferenceProfiles::twse($j);
   }elseif(in_array($source,CorporateLifecycleSources::SOURCES,true)){
@@ -79,6 +82,7 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($source===TwseBalanceEvidence::SOURCE&&($rights!==TwseBalanceEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
    $parent=$this->read($owner,'SEC_SUBMISSIONS',substr($subject,0,10));
