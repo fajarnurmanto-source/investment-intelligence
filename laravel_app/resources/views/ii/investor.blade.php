@@ -83,6 +83,34 @@
 <a href="{{ route('ii.macro.index') }}">Telusuri ekonomi makro</a></article>
 <article><h3>Keputusan dan risiko</h3><p>Belum ada expected net return, probabilitas, atau alokasi yang tervalidasi. Jangan menyamakan data tersedia dengan peluang investasi.</p><a href="{{ route('ii.product-readiness') }}">Lihat kesiapan penelitian</a></article>
 </div>
+
+<section class="panel" id="reaction" aria-labelledby="reaction-title">
+<h3 id="reaction-title">Uji perubahan harga di sekitar peristiwa</h3>
+<p class="caption">Penelitian retrospektif, bukan pengaruh sebab-akibat. Pilih satu pengumuman resmi dan satu seri harga lokal. II membandingkan penutupan terakhir sebelum tanggal peristiwa dengan penutupan observasi ketiga sesudahnya; tanggal peristiwa dikeluarkan. Jumlah observasi bukan jumlah sesi bursa yang sudah diverifikasi.</p>
+@if($detail['reaction_events']&&$detail['reaction_sources'])
+<form method="GET" action="{{ route('ii.investor') }}#reaction">
+@foreach(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']] as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+<div class="field"><label for="reaction-event">Pengumuman resmi</label><select id="reaction-event" name="event" required>@foreach($detail['reaction_events'] as $key=>$event)<option value="{{ $key }}" @selected(($detail['reaction_selection']['event']??null)===$key)>{{ $event['published_at'] }} UTC · {{ $event['title'] }}</option>@endforeach</select></div>
+<div class="field"><label for="reaction-source">Seri harga lokal</label><select id="reaction-source" name="price_source" required>@foreach($detail['reaction_sources'] as $key=>$label)<option value="{{ $key }}" @selected(($detail['reaction_selection']['price_source']??null)===$key)>{{ $label }}</option>@endforeach</select></div>
+<button type="submit">Periksa perubahan harga</button>
+</form>
+@else<p>Belum ada kombinasi pengumuman resmi dan seri harga terverifikasi untuk pemeriksaan ini. Berita independen tetap ditampilkan sebagai konteks saja.</p>@endif
+@if($detail['reaction'])
+@php($r=$detail['reaction'])
+@if($r['status']==='RETROSPECTIVE_REACTION_ONLY'&&!empty($r['measurement']))
+@php($m=$r['measurement'])
+<p><strong>{{ $r['event']['title'] }}</strong> · {{ $r['event_local_date'] }} (tanggal setempat bursa)</p>
+<p><strong>{{ number_format($m['raw_close_change_pct'],2,',','.') }}%</strong> perubahan harga penutupan teramati, {{ $m['anchor']['date'] }} sampai {{ $m['outcome']['date'] }}.</p>
+<p class="caption">Harga awal {{ $m['anchor']['close'] }}; harga akhir {{ $m['outcome']['close'] }} {{ $m['evidence']['currency'] }}. Bukan total return atau abnormal return, belum dikoreksi untuk aksi korporasi, peristiwa lain atau sesi perdagangan.</p>
+@else
+@php($holds=['HOLD_SELECTED_NOTICE_AT_CUTOFF'=>'Versi publikasi belum tersedia pada batas informasi penelitian.','HOLD_NO_EVENT_AT_CUTOFF'=>'Publikasi belum tersedia pada batas informasi penelitian.','HOLD_EVENT_NOT_KNOWN'=>'Publikasi belum diketahui pada batas informasi.','HOLD_POST_WINDOW_NOT_MATURE'=>'Periode sesudah peristiwa belum cukup.','HOLD_NO_PRICE_SERIES'=>'Seri harga belum tersedia.','HOLD_INSUFFICIENT_WINDOW'=>'Observasi belum mencukupi: diperlukan setidaknya 21 harga sebelum dan 3 harga sesudah tanggal peristiwa.','HOLD_STALE_ENDPOINT'=>'Tanggal harga terlalu jauh dari tanggal peristiwa.','HOLD_REVIEW_REQUIRED'=>'Bukti perlu diperiksa sebelum perubahan harga dihitung.'])
+<p class="boundary">{{ $holds[$r['status']]??'Pengukuran ditahan karena bukti belum memenuhi syarat.' }}</p>
+@endif
+<p class="caption">ABSTAIN · Tidak ada kesimpulan bahwa pengumuman menyebabkan perubahan harga atau menjadi sinyal investasi.</p>
+@if(isset($r['report_sha256']))<details><summary>Jejak penelitian</summary><p class="caption">Cutoff UTC: {{ $r['analysis_cutoff'] }}</p><p class="caption hash">{{ $r['report_sha256'] }}</p></details>@endif
+@endif
+</section>
+
 </section>
 @endif
 <details class="panel"><summary>Research Mode — alat penelitian lanjutan</summary><p class="caption">Buka modul khusus untuk analisis mendalam. Modul simulasi bukan hasil prediksi investasi.</p><div class="steps"><a href="{{ route('ii.global-market.index') }}">Pasar global</a><a href="{{ route('ii.screener.index') }}">Screener fundamental</a><a href="{{ route('ii.fundamentals.index') }}">Laporan keuangan</a><a href="{{ route('ii.strategy.index') }}">Backtesting</a><a href="{{ route('ii.risk-budget.index') }}">Risiko</a><a href="{{ route('ii.portfolio.index') }}">Simulasi portofolio</a><a href="{{ route('ii.product-readiness') }}">Kesiapan</a></div></details>
