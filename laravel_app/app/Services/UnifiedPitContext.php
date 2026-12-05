@@ -77,6 +77,15 @@ final class UnifiedPitContext
                     $tw=app(TwseIncomeEvidence::class)->inspect($owner,$identity,$cutoff);
                     if($tw['status']==='SOURCE_REPORTED_PERIOD_RESEARCH_ONLY')$payload['twse_income_evidence']=$tw;
                 }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_INCOME_REVIEW';}
+                // Preserve reported amounts only; exact repository basis reviews
+                // are deliberately excluded from historical/PIT context.
+                try{
+                    $tw=app(TwseBalanceEvidence::class)->inspect($owner,$identity,$cutoff);
+                    if($tw['status']==='SOURCE_REPORTED_BALANCE_RESEARCH_ONLY'){
+                        if(!$this->known($tw['locally_observed_at'],$cutoff)||!preg_match('/^[a-f0-9]{64}$/D',(string)$tw['source_sha256'])||$tw['valuation_admitted']!==false||$tw['model_training_admitted']!==false)throw new \RuntimeException('II_PIT_CONTEXT_BALANCE_LINEAGE');
+                        $payload['twse_balance_evidence']=$tw;
+                    }
+                }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_BALANCE_REVIEW';}
             }
             $json=$this->json($payload);$hash=hash('sha256',$json);
             DB::table('ii_pit_context_packages')->insertOrIgnore(['user_id'=>$owner,'snapshot_id'=>$snapshotId,'context_sha256'=>$hash,'payload'=>$json,'created_at'=>now('UTC')]);
