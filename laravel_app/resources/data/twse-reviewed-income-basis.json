@@ -1,0 +1,35 @@
+{
+  "contract": "II_TWSE_REVIEWED_BASIS_V1",
+  "reviews": [
+    {
+      "identity": "2330@XTAI",
+      "source_sha256": "ab9574d7c422a2771bc37dafe834bedb89ba24af33911b9e7e0df1b1528483df",
+      "current_profile_sha256": "28354a6e723b85c69016376f1490d8aa4fa993304d9e40e9e38464e49d855d7f",
+      "report_date": "2026-12-05",
+      "fiscal_year_reported": 2026,
+      "quarter_reported": 3,
+      "values": {
+        "revenue_reported": "3898726974.00",
+        "cost_reported": "1294742208.00",
+        "gross_profit_reported": "2603984766.00",
+        "operating_profit_reported": "2302013957.00",
+        "net_income_reported": "2042923054.00",
+        "parent_net_income_reported": "2042106112.00",
+        "basic_eps_reported": "78.75"
+      },
+      "currency": "TWD",
+      "monetary_scale": 1000,
+      "eps_scale": 1,
+      "period_start": "2026-01-01",
+      "period_end": "2026-09-30",
+      "period_basis": "YEAR_TO_DATE",
+      "source_document_url": "https://investor.tsmc.com/sites/ir/financial-report/2026/TSMC%202026Q3%20Consolidated%20Financial%20Statements_C.pdf",
+      "source_document_pages": [
+        5,
+        6
+      ],
+      "review_date": "2026-12-05",
+      "review_receipt": "https://github.com/fajarnurmanto-source/investment-intelligence/pull/125#issuecomment-7434631011"
+    }
+  ]
+}
