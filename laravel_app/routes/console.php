@@ -594,7 +594,7 @@ Artisan::command('ii:economic-continuity {action : enable|disable|status|tick|sc
   if($a==='scheduled'){
    foreach(\Illuminate\Support\Facades\DB::table('ii_economic_continuity_policies')->where('enabled',true)->pluck('user_id') as $owner){
     if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))continue;
-    $this->line(json_encode($s->tick((int)$owner),JSON_THROW_ON_ERROR));
+    $this->line(json_encode($s->tick((int)$owner,'SCHEDULED_COMMAND'),JSON_THROW_ON_ERROR));
    }
    return 0;
   }

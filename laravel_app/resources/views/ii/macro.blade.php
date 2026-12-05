@@ -15,6 +15,12 @@
     <section class="panel"><h2>Kalender dan berita ekonomi</h2><p class="muted">Bandingkan jadwal rilis, aktual, konsensus dan nilai sebelumnya pada sumber eksternal. Belum ada impor kalender atau berita otomatis.</p><p><a href="https://www.investing.com/economic-calendar" target="_blank" rel="noopener noreferrer">Kalender ekonomi</a> · <a href="https://www.federalreserve.gov/newsevents.htm" target="_blank" rel="noopener noreferrer">Federal Reserve</a> · <a href="https://www.bi.go.id/" target="_blank" rel="noopener noreferrer">Bank Indonesia</a> · <a href="https://www.bps.go.id/" target="_blank" rel="noopener noreferrer">BPS</a></p></section>
     <section class="panel" style="margin-top:16px"><h2>Publikasi ekonomi tersimpan</h2>
     <p class="caption">Pemberitahuan resmi dan judul media independen · belum merupakan rilis angka aktual atau konsensus. Tidak ada prediksi dampak pasar.</p>
+    @if(($economicContinuity ?? null)!==null)
+    <p class="caption">Akuisisi berkala: {{ $economicContinuity['status']==='ENABLED' ? 'Aktif' : 'Nonaktif' }}. Bukti jalur perintah scheduler bukan attestasi proses sistem operasi.</p>
+    @foreach($economicContinuity['feeds'] as $feed)
+        <p class="caption">{{ $feed['provider'] }} · @if($feed['latest_scheduled_receipt']!==null) {{ $feed['latest_scheduled_receipt']['integrity'] }} · {{ $feed['latest_scheduled_receipt']['observed_at'] }} UTC · {{ $feed['latest_scheduled_receipt']['observations'] }} observasi @else Belum ada bukti akuisisi jalur scheduler sejak aktivasi @endif</p>
+    @endforeach
+    @endif
     @if($economicEvents===null)<p>Arsip belum dapat diperiksa.</p>@else
     @forelse($economicEvents['runs'] as $run)<p class="caption">{{ $run->provider }} · {{ $run->status }} · akses berikutnya {{ $run->next_at }} UTC</p>@empty<p>Belum ada akuisisi.</p>@endforelse
     @forelse($economicEvents['events'] as $event)<article style="border-top:1px solid var(--ii-border);padding:12px 0"><a href="{{ $event->source_url }}" target="_blank" rel="noopener noreferrer">{{ $event->title }}</a><p class="caption">{{ $event->provider }} @if($event->provider===\App\Services\EconomicEventWarehouse::INDEPENDENT) · {{ json_decode($event->payload,true)['author'] ?? 'Atribusi perlu diperiksa' }} · Global Voices · <a href="https://globalvoices.org/about/global-voices-attribution-policy/" rel="noopener noreferrer">Ketentuan atribusi</a> @endif · publikasi {{ $event->published_at }} UTC · diamati {{ $event->observed_at }} UTC</p></article>@empty<p>Belum ada publikasi tersimpan.</p>@endforelse

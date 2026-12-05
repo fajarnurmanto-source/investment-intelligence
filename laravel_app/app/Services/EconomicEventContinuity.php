@@ -30,13 +30,15 @@ final class EconomicEventContinuity
             $versions=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$provider]);
             $feeds[]=['provider'=>$provider,'category'=>$spec[1],'last_run'=>$run?->status,'cost_stop'=>$blocked,
                 'next_at'=>$run?->next_at,'eligible_for_schedule'=>$provider!==EconomicEventWarehouse::INDEPENDENT||(clone $versions)->exists(),'stored_versions'=>$versions->count(),'latest_publication'=>$versions->max('published_at'),
-                'latest_first_observation'=>$versions->max('observed_at')];
+                'latest_first_observation'=>$versions->max('observed_at'),
+                'latest_scheduled_receipt'=>app(EconomicAcquisitionReceipts::class)->latestScheduled($owner,$provider,$policy?->updated_at)];
         }
         return ['status'=>$policy&&$policy->enabled?'ENABLED':'DISABLED','feeds'=>$feeds,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
-    public function tick(int $owner):array{
+    public function tick(int $owner,string $entrypoint='CONTINUITY_MANUAL'):array{
         $this->owner($owner);
-        return $this->lock($owner)->block(2,function()use($owner){
+        if(!in_array($entrypoint,['CONTINUITY_MANUAL','SCHEDULED_COMMAND'],true))throw new \InvalidArgumentException('II_ECON_ENTRYPOINT');
+        return $this->lock($owner)->block(2,function()use($owner,$entrypoint){
             $state=$this->status($owner);
             $flags=['predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
             if($state['status']!=='ENABLED')return ['status'=>'DISABLED','requests'=>0]+$flags;
@@ -45,7 +47,7 @@ final class EconomicEventContinuity
             usort($due,fn($a,$b)=>strcmp($a['next_at']??'',$b['next_at']??'')?:strcmp($a['provider'],$b['provider']));
             if(!$due)return ['status'=>'NO_ELIGIBLE_FEED','requests'=>0]+$flags;
             // One eligible provider per tick; no retry/fallback bypass of warehouse policy.
-            return app(EconomicEventWarehouse::class)->acquire($owner,$due[0]['provider'])+$flags;
+            return app(EconomicEventWarehouse::class)->acquire($owner,$due[0]['provider'],$entrypoint)+$flags;
         });
     }
 }
