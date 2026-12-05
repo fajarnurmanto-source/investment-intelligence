@@ -43,7 +43,7 @@ final class ProspectivePairBootstrap
                 if($ids->count()===1){
                     $p=$s->read($owner,(int)$ids[0]);$m=$p['market']['evidence']??[];
                     $hash=hash('sha256',json_encode($series[$id]['rows'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION));
-                    if($p['from']!==$first||$p['to']!==$last||$p['selected_source']!==$source||$m['rows_sha256']!==$hash)return $base+['status'=>'HOLD_EXISTING_SNAPSHOT_CONFLICT','identity'=>$id]+$meta;
+                    if($p['from']!==$first||$p['to']!==$last||$p['selected_source']!==$source||($m['rows_sha256']??null)!==$hash)return $base+['status'=>'HOLD_EXISTING_SNAPSHOT_CONFLICT','identity'=>$id]+$meta;
                     $existing[$id]=$p;
                 }
             }
@@ -52,7 +52,7 @@ final class ProspectivePairBootstrap
             foreach([$target,$benchmark] as $id){
                 $p=$existing[$id]??$s->build($owner,$id,$source,$first,$last,$cutoff);
                 $m=$p['market']['evidence']??[];
-                if(($m['observations']??0)!==count($dates)||($p['market']['anchor']['date']??null)!==$last||($m['observation_dates_sha256']??null)!==hash('sha256',json_encode($dates,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)))throw new \RuntimeException('II_PAIR_BUILD_PARITY');
+                if(($m['rows_sha256']??null)!==hash('sha256',json_encode($series[$id]['rows'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION))||($m['observations']??0)!==count($dates)||($p['market']['anchor']['date']??null)!==$last||($m['observation_dates_sha256']??null)!==hash('sha256',json_encode($dates,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)))throw new \RuntimeException('II_PAIR_BUILD_PARITY');
                 $c=app(UnifiedPitContext::class)->build($owner,$p['id']);
                 $result[$id]=['snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'context_id'=>$c['id'],'context_sha256'=>$c['context_sha256']];
             }
