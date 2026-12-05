@@ -161,7 +161,7 @@ Artisan::command('ii:twse-monthly {code} {month} {--user=}', function () {
     } catch (\Throwable) { $this->error('II_TWSE_MONTH_FAILED'); return 1; }
 })->purpose('Acquire one completed TWSE month for individual research, zero-cost only');
 
-Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|scheduled} {--user=} {--from=2010-01} {--to=} {--limit=10}',function(){
+Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|scheduled} {--user=} {--from=2010-01} {--to=} {--limit=10} {--codes=}',function(){
  try{
   $s=app(\App\Services\TwseBulkBackfill::class);$a=$this->argument('action');
   if($a==='scheduled'){
@@ -170,7 +170,7 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
   }
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_OWNER');
-  if($a==='seed')$r=$s->seed($owner,(string)$this->option('from'),(string)($this->option('to')?:now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m')),(int)$this->option('limit'));
+  if($a==='seed')$r=$s->seed($owner,(string)$this->option('from'),(string)($this->option('to')?:now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m')),(int)$this->option('limit'),$this->option('codes')===null?null:explode(',',(string)$this->option('codes')));
   elseif(in_array($a,['enable','disable'],true)){$s->enable($owner,$a==='enable');$r=['status'=>'UPDATED'];}
   elseif($a==='tick')$r=$s->tick($owner);
   elseif($a==='status')$r=$s->status($owner);
