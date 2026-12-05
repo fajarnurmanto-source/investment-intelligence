@@ -15,7 +15,7 @@ final class SchedulerRecoveryPolicyTest extends TestCase
         Http::preventStrayRequests();Http::fake();
         $expected=[
             'ii:twse-bulk scheduled'=>'* * * * *',
-            'ii:twse-cycle scheduled'=>'0,30 * * * *',
+            'ii:twse-cycle scheduled'=>'*/30 * * * *',
             'ii:economic-continuity scheduled'=>'*/5 * * * *',
             'ii:news-discovery scheduled'=>'0 * * * *',
         ];
