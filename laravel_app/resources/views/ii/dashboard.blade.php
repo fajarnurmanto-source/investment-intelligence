@@ -15,6 +15,7 @@
     <a class="button" href="{{ route('ii.market-intelligence.index') }}">Analisis pasar</a>
     <a class="button" href="{{ route('ii.global-market.index') }}">Pasar global</a>
     @if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id()))
+    <a class="button" href="{{ route('ii.investor') }}">Temukan peluang · Investor Mode</a>
     <a class="button" href="{{ route('ii.product-readiness') }}">Kesiapan penelitian</a>
     @endif
 </header>
@@ -30,7 +31,7 @@
 <section aria-labelledby="dash-tasks">
     <div class="section-header"><h2 id="dash-tasks">Apa yang ingin Anda lakukan?</h2></div>
     <div class="dash-tasks">
-        <article class="panel dash-task"><h3>Temukan saham</h3><p>Saring perusahaan berdasarkan laba, pertumbuhan, valuasi dan arus kas yang tersedia.</p><a href="{{ route('ii.screener.index') }}">Cari saham →</a></article>
+        <article class="panel dash-task"><h3>Riset fundamental</h3><p>Saring perusahaan berdasarkan laba, pertumbuhan, valuasi dan arus kas yang tersedia.</p><a href="{{ route('ii.screener.index') }}">Cari saham →</a></article>
         <article class="panel dash-task"><h3>Uji strategi</h3><p>Pelajari bagaimana aturan investasi bekerja pada data historis yang tersedia.</p><a href="{{ route('ii.strategy.index') }}">Buka Backtesting →</a></article>
         <article class="panel dash-task"><h3>Kelola risiko</h3><p>Simulasikan portofolio dan pelajari potensi kerugian sebelum mengambil keputusan.</p><a href="{{ route('ii.portfolio.index') }}">Simulasi portofolio →</a><a href="{{ route('ii.risk-budget.index') }}">Hitung batas risiko →</a></article>
     </div>
