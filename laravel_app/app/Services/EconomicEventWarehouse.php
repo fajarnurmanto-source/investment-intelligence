@@ -85,8 +85,10 @@ final class EconomicEventWarehouse
                 return ['provider'=>$provider,'status'=>'BLOCKED_COST','requests'=>0,'inserted'=>0,'trading_authorized'=>false];
             $old=DB::table('ii_economic_feed_runs')->where($key)->first();
             if ($old && $old->next_at>now('UTC')->format('Y-m-d H:i:s')) return ['provider'=>$provider,'status'=>'COOLDOWN','requests'=>0,'next_at'=>$old->next_at];
-            DB::table('ii_economic_feed_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addHours(6),'inserted'=>0]);
-            $status='RETRY';$inserted=0;$sha=null;
+            // Reserve retry before network I/O; do not fabricate a count for legacy attempts.
+            $attempts=(int)($old?->consecutive_failures??0)+1;
+            DB::table('ii_economic_feed_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addHours(6),'inserted'=>0,'consecutive_failures'=>$attempts,'last_reason'=>'REQUEST_PENDING']);
+            $status='RETRY';$inserted=0;$sha=null;$reason='UNCLASSIFIED_FAILURE';
             try {
                 $raw=app(GlobalProviderTransport::class)->publicBytes($spec[0],1048576,[
                     'Accept'=>'application/rss+xml, application/xml, text/xml',
@@ -105,13 +107,21 @@ final class EconomicEventWarehouse
                     ]);
                     return $count;
                 });
-                $status='STORED';
+                $status='STORED';$reason=null;
             } catch (\Throwable $e) {
                 $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
+                // Emit only enumerated error classes, never raw payloads, contact or exception text.
+                $reason=match(true){
+                    $status!=='RETRY'=>$status,
+                    $e instanceof \Illuminate\Http\Client\ConnectionException=>'CONNECTION_FAILED',
+                    in_array($e->getMessage(),['II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_ECON_XML','II_ECON_ITEMS','II_ECON_ITEM','II_ECON_DATE','II_ECON_ATTRIBUTION_REQUIRED','II_ECON_INDEPENDENT_LINK'],true)=>$e->getMessage(),
+                    $e instanceof \Illuminate\Database\QueryException=>'LOCAL_STORAGE_FAILURE',
+                    default=>'UNCLASSIFIED_FAILURE'
+                };
             }
             $next=now('UTC')->addHours($status==='STORED'?6:24);
-            DB::table('ii_economic_feed_runs')->where($key)->update(['status'=>$status,'next_at'=>$next,'inserted'=>$inserted,'feed_sha256'=>$sha]);
-            return ['provider'=>$provider,'status'=>$status,'requests'=>1,'inserted'=>$inserted,'feed_sha256'=>$sha,'next_at'=>$next->toIso8601String(),'trading_authorized'=>false];
+            DB::table('ii_economic_feed_runs')->where($key)->update(['status'=>$status,'next_at'=>$next,'inserted'=>$inserted,'feed_sha256'=>$sha,'last_reason'=>$reason,'consecutive_failures'=>$status==='STORED'?0:$attempts]);
+            return ['provider'=>$provider,'status'=>$status,'reason'=>$reason,'requests'=>1,'inserted'=>$inserted,'feed_sha256'=>$sha,'next_at'=>$next->toIso8601String(),'trading_authorized'=>false];
         });
     }
 }

@@ -29,7 +29,10 @@ final class EconomicEventContinuity
             $blocked=DB::table('ii_economic_feed_runs')->where('provider',$provider)->where('status','BLOCKED_COST')->exists();
             $versions=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$provider]);
             $feeds[]=['provider'=>$provider,'category'=>$spec[1],'last_run'=>$run?->status,'cost_stop'=>$blocked,
-                'next_at'=>$run?->next_at,'eligible_for_schedule'=>!in_array($provider,EconomicEventWarehouse::PILOT_SOURCES,true)||(clone $versions)->exists(),'stored_versions'=>$versions->count(),'latest_publication'=>$versions->max('published_at'),
+                'next_at'=>$run?->next_at,'last_reason'=>$run?->last_reason,'consecutive_failures'=>(int)($run?->consecutive_failures??0),
+                // Only explicitly attempted BEA pilots may retry, after existing cooldown.
+                'pilot_retry_eligible'=>$provider===EconomicEventWarehouse::BEA&&$run!==null&&$run->status==='RETRY'&&(int)$run->consecutive_failures<3&&!(clone $versions)->exists(),
+                'eligible_for_schedule'=>!in_array($provider,EconomicEventWarehouse::PILOT_SOURCES,true)||(clone $versions)->exists(),'stored_versions'=>$versions->count(),'latest_publication'=>$versions->max('published_at'),
                 'latest_first_observation'=>$versions->max('observed_at'),
                 'latest_scheduled_receipt'=>app(EconomicAcquisitionReceipts::class)->latestScheduled($owner,$provider,$policy?->updated_at)];
         }
@@ -43,7 +46,7 @@ final class EconomicEventContinuity
             $flags=['predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
             if($state['status']!=='ENABLED')return ['status'=>'DISABLED','requests'=>0]+$flags;
             $now=now('UTC')->format('Y-m-d H:i:s');
-            $due=array_values(array_filter($state['feeds'],fn($f)=>$f['eligible_for_schedule']&&!$f['cost_stop']&&($f['next_at']===null||$f['next_at']<=$now)));
+            $due=array_values(array_filter($state['feeds'],fn($f)=>($f['eligible_for_schedule']||$f['pilot_retry_eligible'])&&!$f['cost_stop']&&($f['next_at']===null||$f['next_at']<=$now)));
             usort($due,fn($a,$b)=>strcmp($a['next_at']??'',$b['next_at']??'')?:strcmp($a['provider'],$b['provider']));
             if(!$due)return ['status'=>'NO_ELIGIBLE_FEED','requests'=>0]+$flags;
             // One eligible provider per tick; no retry/fallback bypass of warehouse policy.

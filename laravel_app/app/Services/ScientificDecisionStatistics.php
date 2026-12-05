@@ -58,6 +58,36 @@ final class ScientificDecisionStatistics
         return ['method'=>'HOLM','family_size'=>$m,'alpha'=>0.05,'tests'=>$adjusted,
             'validity'=>'CONDITIONAL_ON_VALID_INDIVIDUAL_P_VALUES'];
     }
+    /** Fixed probability bins, never fitted on evaluation outcomes.
+     * Descriptive reliability only; no independence or calibration guarantee. */
+    public function reliability(array $pairs):array {
+        if(!array_is_list($pairs)||count($pairs)>1024)throw new \InvalidArgumentException('II_STATS_CALIBRATION_SCOPE');
+        $bins=array_fill(0,5,['n'=>0,'prob_sum'=>0.0,'positive'=>0]);
+        $missing=0;$sum=0.0;
+        foreach($pairs as $r){
+            if(!is_array($r)||!array_key_exists('probability',$r)||!is_bool($r['positive']??null))throw new \InvalidArgumentException('II_STATS_CALIBRATION_VALUE');
+            $p=$r['probability'];
+            if($p===null){$missing++;continue;}
+            if(!$this->finite($p)||$p<0||$p>1)throw new \InvalidArgumentException('II_STATS_CALIBRATION_VALUE');
+            $k=min(4,(int)floor($p*5));
+            $bins[$k]['n']++;$bins[$k]['prob_sum']+=$p;$bins[$k]['positive']+=(int)$r['positive'];
+            $sum+=($p-(int)$r['positive'])**2;
+        }
+        $n=count($pairs)-$missing;$ece=0.0;$out=[];
+        foreach($bins as $k=>$v){
+            $count=$v['n'];$mean=$count?$v['prob_sum']/$count:null;$rate=$count?$v['positive']/$count:null;
+            $gap=$count?abs($mean-$rate):null;
+            if($count)$ece+=$count*$gap;
+            $out[]=['lower'=>$k/5,'upper'=>($k+1)/5,'upper_inclusive'=>$k===4,'observations'=>$count,
+                'mean_probability'=>$mean,'observed_positive_fraction'=>$rate,'absolute_gap'=>$gap,
+                'sample_status'=>$count>=20?'DESCRIPTIVE_ONLY':'INSUFFICIENT_BIN_SAMPLE'];
+        }
+        return ['status'=>$n===0?'NO_PROBABILITIES':($n<30?'INSUFFICIENT_CALIBRATION_SAMPLE':'DESCRIPTIVE_ONLY'),
+            'observations'=>$n,'missing_probabilities'=>$missing,'brier'=>$n?$sum/$n:null,
+            'weighted_absolute_bin_gap'=>$n?$ece/$n:null,'bins'=>$out,'calibration_verified'=>false,
+            'predictive_admitted'=>false];
+    }
+
     /** Equal-weight empirical residual scenarios, not a calibrated forecast.
      * All inputs and outputs in percentage points, cost in round-trip bps.
      * ES90 is the fractional-mass mean of the worst 10% loss distribution;
@@ -80,6 +110,9 @@ final class ScientificDecisionStatistics
             }
             $mean=array_sum($net)/$n;$es=$sum/$mass;
             $out[]=['roundtrip_bps'=>$bps,'mean_net_pp'=>$mean,'empirical_loss_fraction'=>count(array_filter($net,fn($v)=>$v<0))/$n,
+                'empirical_gain_fraction'=>count(array_filter($net,fn($v)=>$v>0))/$n,
+                'empirical_break_even_fraction'=>count(array_filter($net,fn($v)=>$v==0.0))/$n,
+                'var90_loss_pp'=>-$net[max(0,(int)ceil($mass)-1)],
                 'expected_shortfall_90_loss_pp'=>$es,'tail_effective_mass'=>$mass,
                 'illustrative_mean_minus_nonnegative_es_pp'=>$mean-max(0.0,$es)];
         }

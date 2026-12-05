@@ -14,6 +14,9 @@
     <p>Kenali kondisi pasar, temukan saham untuk diteliti, lalu uji strategi Anda.</p>
     <a class="button" href="{{ route('ii.market-intelligence.index') }}">Analisis pasar</a>
     <a class="button" href="{{ route('ii.global-market.index') }}">Pasar global</a>
+    @if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id()))
+    <a class="button" href="{{ route('ii.product-readiness') }}">Kesiapan penelitian</a>
+    @endif
 </header>
 <section aria-labelledby="dash-coverage">
     <div class="section-header"><h2 id="dash-coverage">Data penelitian Anda</h2><a href="{{ route('ii.market-data.index') }}">Kelola data</a></div>

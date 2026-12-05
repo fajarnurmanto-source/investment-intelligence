@@ -55,7 +55,7 @@ try:
     wait_js("return location.pathname.includes('/dashboard')")
     # Audit the main read-only workspaces using the existing browser.
     pages = [
-        "/ii/dashboard", "/ii/market-intelligence", "/ii/global-market",
+        "/ii/dashboard", "/ii/product-readiness", "/ii/market-intelligence", "/ii/global-market",
         "/ii/global-market?tab=country", "/ii/global-market?tab=screener",
         "/ii/global-market?tab=watchlist", "/ii/global-market?tab=history",
         "/ii/global-market?tab=chart", "/ii/global-market?tab=data",

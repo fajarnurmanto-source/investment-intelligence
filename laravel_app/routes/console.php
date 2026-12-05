@@ -410,7 +410,7 @@ Artisan::command('ii:pit-features {action : definitions|build|read|label|read-la
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FEATURE_FAILED');return 1;}
 })->purpose('Build immutable cutoff-scoped research features and separate matured outcome labels; no training export');
 
-Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange}',function(){
+Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange} {--contexts=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FACTOR_OWNER');
@@ -418,7 +418,7 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
   $s=app(\App\Services\UnifiedFactorResearch::class);
   $r=match($this->argument('action')){
    'definitions'=>$s->definitions(),
-   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis')),
+   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis'),$ids($this->option('contexts'))),
    'readiness'=>$s->evaluationReadiness($owner,$ids($this->option('snapshots')),$ids($this->option('labels'))),
    default=>throw new \InvalidArgumentException('II_FACTOR_ACTION')
   };
@@ -495,15 +495,28 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
 })->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');
 
 
-Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal}',function(){
+Artisan::command('ii:validation-readiness {action : inspect|synthetic|protocol} {--user=} {--scenario=signal} {--snapshots=} {--protocol=}',function(){
  try{
   $s=app(\App\Services\ScientificValidationReadiness::class);
-  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-  $r=match($this->argument('action')){
-   'inspect'=>$owner?$s->inspect($owner):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
-   'synthetic'=>$s->synthetic((string)$this->option('scenario')),
-   default=>throw new \InvalidArgumentException('II_VALIDATION_ACTION')
-  };
+  $action=$this->argument('action');
+  if($action==='inspect'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner)throw new \InvalidArgumentException('II_VALIDATION_OWNER');
+   $raw=$this->option('snapshots');
+   $ids=null;
+   if($raw!==null){
+    if(!preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',(string)$raw))throw new \InvalidArgumentException('II_VALIDATION_SELECTION');
+    $ids=array_map('intval',explode(',',(string)$raw));
+   }
+   $r=$s->inspect($owner,$ids);
+  }elseif($action==='protocol'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   $id=filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner||!$id)throw new \InvalidArgumentException('II_VALIDATION_PROTOCOL_SCOPE');
+   $r=$s->protocolAudit($owner,$id);
+  }elseif($action==='synthetic'){
+   $r=$s->synthetic((string)$this->option('scenario'));
+  }else throw new \InvalidArgumentException('II_VALIDATION_ACTION');
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_VALIDATION_FAILED');return 1;}
 })->purpose('Read-only scientific cohort and synthetic decision/monitoring diagnostics; no admission');
@@ -651,3 +664,88 @@ Artisan::command('ii:news-qualification {--user=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_NEWS_QUALIFICATION_FAILED');return 1;}
 })->purpose('Local-only candidate qualification against existing transport and evidence; no new permission');
+
+
+Artisan::command('ii:issuer-profile {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_ISSUER_PROFILE_OWNER');
+  $r=app(\App\Services\IssuerReferenceProfiles::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_ISSUER_PROFILE_FAILED');return 1;}
+})->purpose('Read source-specific issuer industry and registration evidence, not historical identity');
+
+
+Artisan::command('ii:integrated-event-research {--user=} {--cluster=} {--identity=} {--price-source=} {--as-of=} {--days=7} {--post=3} {--benchmark=} {--benchmark-source=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_INTEGRATED_EVENT_OWNER');
+  $r=app(\App\Services\IntegratedEventResearch::class)->report($owner,(string)$this->option('cluster'),(string)$this->option('identity'),(string)$this->option('price-source'),(string)$this->option('as-of'),(int)$this->option('days'),(int)$this->option('post'),$this->option('benchmark'),$this->option('benchmark-source'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_INTEGRATED_EVENT_RESEARCH_FAILED');return 1;}
+})->purpose('Join local cluster, evidence dossier and separate publication-window studies; no causal claim');
+
+
+Artisan::command('ii:pit-context {action : build|read} {--user=} {--snapshot=} {--refs=} {--id=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_PIT_CONTEXT_OWNER');
+  $s=app(\App\Services\UnifiedPitContext::class);
+  $r=match($this->argument('action')){
+   'build'=>$s->build($owner,(int)$this->option('snapshot'),$this->option('refs')===null?[]:json_decode((string)$this->option('refs'),true,16,JSON_THROW_ON_ERROR)),
+   'read'=>$s->read($owner,(int)$this->option('id')),
+   default=>throw new \InvalidArgumentException('II_PIT_CONTEXT_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+ }catch(\Throwable){$this->error('II_PIT_CONTEXT_FAILED');return 1;}
+})->purpose('Build immutable cutoff-bound research context linked to an existing PIT snapshot');
+
+
+Artisan::command('ii:decision-research {action : synthetic|readiness} {--scenario=signal} {--user=} {--protocol=}',function(){
+ try{
+  $s=app(\App\Services\PortfolioAndDriftDiagnostics::class);
+  $a=$this->argument('action');
+  if($a==='synthetic')$r=$s->decisionReview((string)$this->option('scenario'));
+  elseif($a==='readiness'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   $protocol=$this->option('protocol')===null?null:filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner||$protocol===false)throw new \InvalidArgumentException('II_DECISION_SCOPE');
+   $r=$s->decisionReadiness($owner,$protocol);
+  }else throw new \InvalidArgumentException('II_DECISION_ACTION');
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DECISION_FAILED');return 1;}
+})->purpose('Synthetic risk-constrained decisions and real-data admission readiness; no trade recommendations');
+
+
+Artisan::command('ii:shadow-continuity {action : enable|disable|status|tick|scheduled} {--user=} {--protocol=}',function(){
+ try{
+  $s=app(\App\Services\ShadowResearchContinuity::class);$action=$this->argument('action');
+  if($action==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_shadow_continuity_policies')->where('enabled',true)->get(['user_id','protocol_id']) as $p){
+    if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))continue;
+    $this->line(json_encode($s->tick((int)$p->user_id,(int)$p->protocol_id),JSON_THROW_ON_ERROR));
+   }
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $id=filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner||!$id)throw new \InvalidArgumentException('II_SHADOW_CONTINUITY_SCOPE');
+  $r=match($action){
+   'enable'=>$s->configure($owner,$id,true),'disable'=>$s->configure($owner,$id,false),
+   'status'=>$s->status($owner,$id),'tick'=>$s->tick($owner,$id),
+   default=>throw new \InvalidArgumentException('II_SHADOW_CONTINUITY_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_CONTINUITY_FAILED');return 1;}
+})->purpose('Opt-in prospective shadow abstention and exact local outcome monitoring');
+Schedule::command('ii:shadow-continuity scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_shadow_continuity_policies'));
+
+
+Artisan::command('ii:product-readiness {--user=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_FINAL_READINESS_OWNER');
+  $r=app(\App\Services\IntegratedProductReadiness::class)->inspect($owner);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error('II_FINAL_READINESS_FAILED');return 1;}
+})->purpose('Read-only integrated local acceptance inventory; never grants model admission');

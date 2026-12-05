@@ -9,8 +9,8 @@ use Illuminate\Support\Facades\DB;
 final class EvidenceIntelligence
 {
     public const CONTRACT='II_EVIDENCE_INTELLIGENCE_V1';
-    private const TOPICS=['monetary','inflation','employment','corporate'];
-    private const SOURCES=['FED_MONETARY','BLS_CPI','BLS_EMPLOYMENT','BLS_CPI_RELEASE','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS','LOCAL_TEXT_DOCUMENT'];
+    private const TOPICS=['monetary','inflation','employment','corporate','global_context','macro_activity'];
+    private const SOURCES=['FED_MONETARY','BLS_CPI','BLS_EMPLOYMENT','BLS_CPI_RELEASE','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS','LOCAL_TEXT_DOCUMENT','GLOBAL_VOICES','BEA_RELEASES'];
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_INTELLIGENCE_OWNER');
     }
@@ -48,12 +48,14 @@ final class EvidenceIntelligence
         }
         $profiles=app(IssuerCountryContext::class)->profiles($owner,$cutoff);
         $c=IssuerCountryContext::context($profiles,$identity);
+        if($event['source']===EconomicEventWarehouse::INDEPENDENT)return $base+['status'=>'HOLD_UNVERIFIED_ENTITY_LINK','country_context'=>$c,'historical_identity_verified'=>false];
         $match=!empty($c['sources'])&&!empty($c['observed_on'])&&$c['observed_on']<$cutoff&&in_array('US',[$c['domicile_country'],$c['headquarters_country']],true);
         return $base+['status'=>$match?'COUNTRY_CONTEXT_CANDIDATE':'CROSS_BORDER_EXPOSURE_UNKNOWN','country_context'=>$c,'historical_identity_verified'=>false];
     }
     private function claims(array $e,string $docId):array{
         $fields=['published_at'=>'SOURCE_REPORTED_PUBLICATION_TIME','kind'=>'SOURCE_DOCUMENT_KIND','category'=>'SOURCE_ROUTE_CATEGORY','title'=>'SOURCE_REPORTED_TITLE'];
         if($e['issuer_id']!==null)$fields['issuer_id']='FILING_ISSUER_IDENTIFIER';
+        foreach(['author','publisher','rights_reference','usage_scope'] as $field)if(isset($e[$field]))$fields[$field]='SOURCE_ATTRIBUTION_OR_USAGE_METADATA';
         if(isset($e['reference_period']))$fields['reference_period']='SOURCE_REPORTED_REFERENCE_PERIOD';
         if(isset($e['accession']))$fields['accession']='FILING_ACCESSION';
         $claims=[];
@@ -123,7 +125,7 @@ final class EvidenceIntelligence
                     if(!in_array($e['category'],self::TOPICS,true)||!preg_match('/^[a-f0-9]{64}$/D',$e['sha256']))throw new \RuntimeException('II_INTELLIGENCE_SOURCE_PARITY');
                     $id=$this->hash(['ref'=>$ref,'sha256'=>$e['sha256'],'observed_at'=>$e['observed_at']]);
                     $d=['document_id'=>$id,'event'=>$e,'relevance'=>$this->relevance($owner,$e,$identity,$cutoff),
-                        'source_class'=>'DIRECT_PUBLISHER_METADATA_OR_RELEASE','integrity_status'=>$e['kind']==='PUBLICATION_NOTICE'?'NORMALIZED_NOTICE_HASH_CHECKED':'RAW_ARCHIVE_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,
+                        'source_class'=>'DIRECT_PUBLISHER_METADATA_OR_RELEASE','integrity_status'=>in_array($e['kind'],['PUBLICATION_NOTICE','INDEPENDENT_HEADLINE_METADATA'],true)?'NORMALIZED_NOTICE_HASH_CHECKED':'RAW_ARCHIVE_HASH_CHECKED','claim_truth_verified'=>false,'independent_corroboration_count'=>null,
                         'rights_status'=>'LOCAL_RESEARCH_ONLY_NO_AI_EXPORT_APPROVAL','content_handling'=>'UNTRUSTED_DATA'];
                     $docs[$id]=$d;
                     foreach($this->claims($e,$id) as $claim){

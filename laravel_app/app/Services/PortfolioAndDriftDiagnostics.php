@@ -57,6 +57,85 @@ final class PortfolioAndDriftDiagnostics
             'limitations'=>'NO_REAL_UNIVERSE_TOTAL_RETURN_FX_LIQUIDITY_EXECUTION_OR_CAPACITY_EVIDENCE',
             'decision'=>'ABSTAIN','model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
+    /** Connect frozen synthetic model risk to a fixed, long-or-cash exposure grid.
+     * No external forecast or price inputs; the test actuals never select weights. */
+    public function decisionReview(string $scenario='signal'):array {
+        $r=app(PredictiveModelCompetition::class)->runSynthetic($scenario);
+        $d=$r['scientific_diagnostics'];$final=end($r['folds']);
+        if($final['kind']!=='FINAL_HOLDOUT'||$d['risk_selected_model']!==$final['selection']['selected'])throw new \RuntimeException('II_DECISION_SCOPE');
+        $policy=['exposure_candidates_pct'=>[0,25,50],'minimum_cash_pct'=>50,
+            'minimum_empirical_net_gain_fraction'=>0.60,'max_es90_loss_pp'=>1.5,'minimum_scenarios'=>30,
+            'roundtrip_stress_bps'=>[0,20,50],'objective'=>'MEAN_NET_MINUS_NONNEGATIVE_ES90',
+            'shorting'=>false,'leverage'=>false,'threshold_status'=>'FIXED_ILLUSTRATIVE_NOT_EMPIRICALLY_QUALIFIED'];
+        $decisions=[];$riskSteps=[];
+        foreach($d['risk_scenarios'] as $v){
+            $step=$v['step'];$risk=$v['risk'];
+            if(isset($riskSteps[$step]))throw new \RuntimeException('II_DECISION_SCOPE');
+            $riskSteps[$step]=$v;
+            $best=['exposure_pct'=>0,'stress_mean_net_pp'=>0.0,'stress_es90_loss_pp'=>0.0,
+                'objective_pp'=>0.0,'stress_empirical_gain_fraction'=>null];
+            $reason='INSUFFICIENT_CALIBRATION_SCENARIOS';
+            if($risk['observations']>=$policy['minimum_scenarios']&&$risk['status']==='SYNTHETIC_EMPIRICAL_SCENARIOS_ONLY'){
+                $stress=array_values(array_filter($risk['cost_scenarios'],fn($x)=>$x['roundtrip_bps']===50));
+                if(count($stress)!==1)throw new \RuntimeException('II_DECISION_RISK_SCOPE');
+                $s=$stress[0];$reason='NO_RISK_ADJUSTED_ADVANTAGE_OVER_CASH';
+                foreach([25,50] as $weight){
+                    $w=$weight/100.0;$mean=$w*$s['mean_net_pp'];$es=$w*$s['expected_shortfall_90_loss_pp'];
+                    $score=$mean-max(0.0,$es);
+                    if($s['empirical_gain_fraction']<$policy['minimum_empirical_net_gain_fraction']||
+                        $mean<=0||$es>$policy['max_es90_loss_pp']+1e-12||$score<=$best['objective_pp']+1e-12)continue;
+                    $best=['exposure_pct'=>$weight,'stress_mean_net_pp'=>$mean,'stress_es90_loss_pp'=>$es,
+                        'objective_pp'=>$score,'stress_empirical_gain_fraction'=>$s['empirical_gain_fraction']];
+                    $reason='ILLUSTRATIVE_RISK_GATE_PASS';
+                }
+            }
+            $decisions[$step]=['step'=>$step,'prediction_pp'=>$v['prediction'],'calibration_scenarios'=>$risk['observations'],
+                'reason'=>$reason,'cash_pct'=>100-$best['exposure_pct']]+$best;
+        }
+        // Seal every simulated choice before inspecting outcomes. This is deterministic
+        // replay, not prospective evidence or an independently registered live policy.
+        $frozen=['contract'=>'II_SYNTHETIC_DECISION_V1','policy'=>$policy,'model'=>$d['risk_selected_model'],
+            'model_fit_sha256'=>$final['frozen_before_test_sha256'],'calibration_residuals_sha256'=>$d['risk_calibration_residuals_sha256'],
+            'decisions'=>array_values($decisions)];
+        $out=[];$seen=[];$lastMature=null;
+        foreach($final['test']['predictions'] as $p){
+            $step=$p['step'];$choice=$decisions[$step]??null;
+            if(!$choice||isset($seen[$step])||$p['prediction']!==$choice['prediction_pp']||
+                ($lastMature!==null&&$step<=$lastMature)||$p['mature']<=$step)throw new \RuntimeException('II_DECISION_OUTCOME_SCOPE');
+            $lastMature=$p['mature'];$seen[$step]=true;$net=[];$w=$choice['exposure_pct']/100.0;
+            foreach($policy['roundtrip_stress_bps'] as $bps)$net[(string)$bps]=$w*($p['synthetic_actual']-$bps/100.0);
+            $out[]=['step'=>$step,'mature'=>$p['mature'],'synthetic_actual_pp'=>$p['synthetic_actual'],'exposure_pct'=>$choice['exposure_pct'],
+                'net_scenarios_pp'=>$net];
+        }
+        if(count($seen)!==count($decisions))throw new \RuntimeException('II_DECISION_OUTCOME_SCOPE');
+        $summary=[];
+        foreach($policy['roundtrip_stress_bps'] as $bps){
+            $values=array_map(fn($v)=>$v['net_scenarios_pp'][(string)$bps],$out);
+            $summary[]=['roundtrip_bps'=>$bps,'observations'=>count($values),
+                'mean_net_pp'=>$values?array_sum($values)/count($values):null,'sum_net_pp'=>array_sum($values),
+                'loss_observations'=>count(array_filter($values,fn($v)=>$v<0))];
+        }
+        return $frozen+['frozen_decision_sha256'=>$this->sha($frozen),'competition_report_sha256'=>$r['report_sha256'],
+            'outcome_sha256'=>$this->sha($out),'outcomes'=>$out,'cost_summaries'=>$summary,
+            'active_observations'=>count(array_filter($decisions,fn($v)=>$v['exposure_pct']>0)),
+            'status'=>'SYNTHETIC_RISK_CONSTRAINED_DECISION_ONLY','limitations'=>'DEPENDENT_CALIBRATION_RESIDUALS_SMALL_SYNTHETIC_HOLDOUT_NO_EXECUTION_OR_COMPOUNDING',
+            'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Owner-local readiness for decision use. Do not return a portfolio or
+     * expected profit from unadmitted data, even if a protocol window ended. */
+    public function decisionReadiness(int $owner,?int $protocol=null):array {
+        $s=app(ScientificValidationReadiness::class);
+        $r=$protocol===null?$s->inspect($owner):$s->protocolAudit($owner,$protocol);
+        return ['contract'=>'II_REAL_DECISION_READINESS_V1','status'=>'HOLD_REAL_DECISION_ADMISSION',
+            'validation_report_sha256'=>$r['report_sha256'],'validation_status'=>$r['status'],
+            'blockers'=>array_values(array_unique(array_merge($r['blockers'],[
+                'NO_VERIFIED_NET_EXPECTED_RETURN_DISTRIBUTION','NO_VERIFIED_EXECUTION_COST_LIQUIDITY_CAPACITY',
+                'NO_VERIFIED_PORTFOLIO_COVARIANCE_FX_AND_CONSTRAINT_EVIDENCE']))),
+            'expected_net_return'=>null,'probability_net_gain'=>null,'risk_distribution'=>null,'portfolio_weights'=>null,
+            'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
     /** Descriptive drift alarm only. Loss samples must originate from the
      * same frozen model and comparable non-overlapping chronological cohorts.
      * No hypothesis test or retraining authorization. */

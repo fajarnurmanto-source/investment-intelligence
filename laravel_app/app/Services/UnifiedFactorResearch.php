@@ -18,6 +18,10 @@ final class UnifiedFactorResearch
             'quality_margin'=>['pillar'=>'fundamental','field'=>'net_margin_pct','direction'=>1],
             'quality_roa'=>['pillar'=>'fundamental','field'=>'roa_end_pct','direction'=>1],
             'growth'=>['pillar'=>'fundamental','field'=>'revenue_growth_pct','direction'=>1],
+            'quality_roe'=>['pillar'=>'supplemental_fundamental','field'=>'roe_end_pct','direction'=>1],
+            'cashflow_margin'=>['pillar'=>'supplemental_fundamental','field'=>'ocf_margin_pct','direction'=>1],
+            'cash_assets'=>['pillar'=>'supplemental_fundamental','field'=>'cash_to_assets_pct','direction'=>1],
+            'equity_assets'=>['pillar'=>'supplemental_fundamental','field'=>'equity_to_assets_pct','direction'=>1],
             'value'=>['pillar'=>'fundamental','field'=>null,'direction'=>1,'hold'=>'PRICE_SHARE_CLASS_FX_ACTION_LINK_REQUIRED']
         ],'normalization'=>'MIDRANK_PERCENTILE_0_TO_100','minimum_group'=>self::MINIMUM,'model_training_admitted'=>false];
     }
@@ -37,13 +41,18 @@ final class UnifiedFactorResearch
         }
         ksort($rows,SORT_STRING);return $rows;
     }
-    private function group(array $p,string $basis):?string{
+    private function group(array $p,string $basis,?array $context=null):?string{
         $m=$p['market']['evidence']??null;
         if(!$m||($p['market']['anchor']['date']??null)!==$p['to']||!preg_match('/^[a-f0-9]{64}$/D',(string)($m['observation_dates_sha256']??'')))return null;
         // Same source, currency, price basis, exchange and exact date window.
         // Never normalize reported lots/shares across different exchanges.
         $parts=[$p['selected_source'],$m['currency'],$m['price_basis'],substr(strrchr($p['identity'],'@'),1),$p['from'],$p['to'],$m['observations'],$m['first_date'],$m['observation_dates_sha256']];
-        if($basis!=='exchange'){
+        if($basis==='reported_industry'){
+            $v=$context['issuer_profile']??null;$profile=$v['profile']??null;
+            $scheme=$profile['industry_scheme']??null;$code=$profile['industry_code']??null;
+            if(($v['status']??null)!=='CURRENT_REPORTED_PROFILE'||!in_array($scheme,['SEC_SIC','TWSE_INDUSTRY'],true)||!is_string($code)||!preg_match('/^[0-9]{2,4}$/D',$code)||!is_string($v['locally_observed_at']??null)||$v['locally_observed_at']>=$p['decision_cutoff'].' 00:00:00'||!preg_match('/^[a-f0-9]{64}$/D',(string)($v['source_sha256']??'')))return null;
+            $parts[]=$scheme;$parts[]=$code;
+        }elseif($basis!=='exchange'){
             $c=$p['country_context']??[];
             $code=$c[$basis.'_country']??null;
             if(!is_string($code)||!IssuerCountryContext::validCode($code)||empty($c['sources'])||empty($c['observed_on'])||$c['observed_on']>=$p['decision_cutoff']||in_array($c['source_status']??'UNKNOWN',['UNKNOWN','CONFLICT_REVIEW'],true))return null;
@@ -51,17 +60,25 @@ final class UnifiedFactorResearch
         }
         return implode('|',$parts);
     }
-    public function study(int $owner,array $ids,string $basis='exchange'):array{
-        if(!in_array($basis,['exchange','domicile','headquarters'],true))throw new \InvalidArgumentException('II_FACTOR_GROUP_BASIS');
-        return DB::transaction(function()use($owner,$ids,$basis){
+    public function study(int $owner,array $ids,string $basis='exchange',array $contextIds=[]):array{
+        if(!in_array($basis,['exchange','domicile','headquarters','reported_industry'],true))throw new \InvalidArgumentException('II_FACTOR_GROUP_BASIS');
+        return DB::transaction(function()use($owner,$ids,$basis,$contextIds){
             $snapshots=$this->snapshots($owner,$ids);$defs=$this->definitions()['factors'];$rows=[];$groups=[];
+            if(!array_is_list($contextIds)||count($contextIds)>count($ids)||count(array_unique($contextIds))!==count($contextIds))throw new \InvalidArgumentException('II_FACTOR_CONTEXT_IDS');
+            $contexts=[];$byId=array_column(array_values($snapshots),null,'id');
+            foreach($contextIds as $id){
+                if(!is_int($id)||$id<1)throw new \InvalidArgumentException('II_FACTOR_CONTEXT_IDS');
+                $v=app(UnifiedPitContext::class)->read($owner,$id);$sid=$v['snapshot_id'];
+                if(!isset($byId[$sid])||isset($contexts[$sid])||$v['snapshot_sha256']!==$byId[$sid]['snapshot_sha256'])throw new \InvalidArgumentException('II_FACTOR_CONTEXT_SCOPE');
+                $contexts[$sid]=$v;
+            }
             foreach($snapshots as $identity=>$p){
-                $g=$this->group($p,$basis);$raw=[];$scores=[];
+                $context=$contexts[$p['id']]??null;$g=$this->group($p,$basis,$context);$raw=[];$scores=[];
                 foreach($defs as $name=>$d){
-                    $v=$d['field']===null?null:($p[$d['pillar']]['values'][$d['field']]??null);
+                    $v=$d['field']===null?null:($d['pillar']==='supplemental_fundamental'?((($context['supplemental_fundamental']['status']??null)==='RESEARCH_ONLY_ATTESTED_ISSUER')?($context['supplemental_fundamental']['values'][$d['field']]??null):null):($p[$d['pillar']]['values'][$d['field']]??null));
                     $raw[$name]=(is_int($v)||is_float($v))&&is_finite((float)$v)?$v:null;$scores[$name]=null;
                 }
-                $rows[$identity]=['identity'=>$identity,'snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'group'=>$g,'raw'=>$raw,'percentiles'=>$scores,'country_context'=>$p['country_context']??null,'issues'=>$p['issues']];
+                $rows[$identity]=['identity'=>$identity,'snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'group'=>$g,'context_sha256'=>$context['context_sha256']??null,'raw'=>$raw,'percentiles'=>$scores,'country_context'=>$p['country_context']??null,'issues'=>$p['issues']];
                 if($g!==null)$groups[$g][]=$identity;
             }
             ksort($groups);$diagnostics=[];$stats=app(FactorStatistics::class);
@@ -84,7 +101,7 @@ final class UnifiedFactorResearch
                 }
                 $diagnostics[$g]=['members'=>count($members),'factors'=>$factors,'correlations'=>$pairs];
             }
-            $result=['contract'=>self::CONTRACT,'decision_cutoff'=>reset($snapshots)['decision_cutoff'],'basis'=>$basis,'rows'=>array_values($rows),'groups'=>$diagnostics,'unclassified'=>count(array_filter($rows,fn($r)=>$r['group']===null)),'issuer_independence_verified'=>false,'sector_status'=>'HOLD_NO_PIT_SECTOR_EVIDENCE','factor_selection'=>'NOT_PERFORMED','status'=>'RESEARCH_ONLY','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
+            $result=['contract'=>self::CONTRACT,'decision_cutoff'=>reset($snapshots)['decision_cutoff'],'basis'=>$basis,'rows'=>array_values($rows),'groups'=>$diagnostics,'unclassified'=>count(array_filter($rows,fn($r)=>$r['group']===null)),'issuer_independence_verified'=>false,'sector_status'=>$basis==='reported_industry'&&$groups?'SOURCE_REPORTED_INDUSTRY_GROUPS_ONLY':'HOLD_NO_PIT_SECTOR_EVIDENCE','factor_selection'=>'NOT_PERFORMED','status'=>'RESEARCH_ONLY','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
             return $result+['study_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)),'requests'=>0];
         });
     }

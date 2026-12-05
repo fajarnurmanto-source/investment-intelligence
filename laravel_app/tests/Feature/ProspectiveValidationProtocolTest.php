@@ -50,6 +50,26 @@ final class ProspectiveValidationProtocolTest extends TestCase
         self::assertSame('WINDOW_ENDED_NOT_EVALUATED',$s->read($u->id,$r['id'])['phase']);
         Http::assertNothingSent();
     }
+    public function test_protocol_audit_tracks_window_without_claiming_holdout_completion():void{
+        [$u,$a,$b]=$this->prepareProtocolFixtures();
+        $p=app(ProspectiveValidationProtocol::class)->register($u->id,$a,$b,'2025-02-04','2025-03-06');
+        $s=app(\App\Services\ScientificValidationReadiness::class);
+        $r=$s->protocolAudit($u->id,$p['id']);
+        self::assertSame('BEFORE_WINDOW',$r['phase']);self::assertSame(0,$r['completed_calendar_days']);
+        self::assertSame('MATCH_REGISTERED_CODE',$r['competition_code_status']);
+        self::assertSame('HASH_AND_SCOPE_VERIFIED',$r['snapshot_lineage']);
+        self::assertFalse($r['holdout_evaluated']);self::assertNull($r['real_metrics']);
+        self::assertContains('NO_SHADOW_DECISION_EVENTS',$r['blockers']);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-02-10','UTC'));
+        self::assertSame(6,$s->protocolAudit($u->id,$p['id'])['completed_calendar_days']);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-07','UTC'));
+        $r=$s->protocolAudit($u->id,$p['id']);
+        self::assertSame('WINDOW_ENDED_NOT_EVALUATED',$r['phase']);self::assertSame(31,$r['completed_calendar_days']);
+        self::assertSame('HOLD_PROSPECTIVE_SCIENTIFIC_ADMISSION',$r['status']);
+        self::assertFalse($r['model_training_admitted']);self::assertFalse($r['trading_authorized']);
+        self::assertNotContains('PROSPECTIVE_WINDOW_NOT_ENDED',$r['blockers']);
+        Http::assertNothingSent();
+    }
     public function test_past_window_same_identity_owner_and_tamper_fail_closed():void{
         [$u,$a,$b]=$this->prepareProtocolFixtures();$s=app(ProspectiveValidationProtocol::class);
         try{$s->register($u->id,$a,$b,'2025-02-02','2025-03-06');self::fail('Retrospective registration');}
