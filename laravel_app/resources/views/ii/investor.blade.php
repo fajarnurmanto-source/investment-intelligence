@@ -33,7 +33,7 @@
 @if(!$result['rows'])<p>Belum ada kandidat yang cocok pada halaman ini. Ubah negara atau kata pencarian.</p>@else
 <div class="tablewrap"><table><thead><tr><th>Identitas</th><th>Perusahaan</th><th>Negara sesuai dasar</th><th>Sumber kandidat</th><th>Bukti</th></tr></thead><tbody>
 @foreach($result['rows'] as $row)
-<tr><td>{{ $row['identity'] }}</td><td>{{ $row['name'] }}</td><td>{{ \App\Services\IssuerCountryContext::label($row['country_context'][$basis.'_country']??null) }}</td><td>{{ $row['catalog_source'] }}</td><td><a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$row['identity']]) }}#evidence">Periksa bukti</a></td></tr>
+<tr><td>{{ $row['identity'] }}</td><td>{{ $row['reference_name']??$row['name'] }} @if(!empty($row['reference_name'])&&$row['reference_name']!==$row['name'])<br><span class="caption">{{ $row['name'] }}</span>@endif</td><td>{{ \App\Services\IssuerCountryContext::label($row['country_context'][$basis.'_country']??null) }}</td><td>{{ $row['catalog_source'] }}</td><td><a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$row['identity']]) }}#evidence">Periksa bukti</a></td></tr>
 @endforeach
 </tbody></table></div>
 @endif
@@ -42,7 +42,8 @@
 </section>
 @if($detail)
 <section class="panel selected" id="evidence" aria-labelledby="investor-evidence">
-<p class="eyebrow">3. Periksa bukti kandidat</p><h2 id="investor-evidence">{{ $detail['candidate']['identity'] }} · {{ $detail['candidate']['name'] }}</h2>
+<p class="eyebrow">3. Periksa bukti kandidat</p><h2 id="investor-evidence">{{ $detail['candidate']['identity'] }} · {{ $detail['candidate']['reference_name']??$detail['candidate']['name'] }}</h2>
+@if(!empty($detail['candidate']['reference_name'])&&$detail['candidate']['reference_name']!==$detail['candidate']['name'])<p class="caption">Nama pada katalog sumber: {{ $detail['candidate']['name'] }}</p>@endif
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
 <div class="evidence">
