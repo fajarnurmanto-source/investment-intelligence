@@ -53,6 +53,11 @@ final class IntegratedProductReadiness
                 'provider_status'=>$run->status??'NOT_RUN','next_at'=>$run->next_at??null,
                 'automatic_acquisition_enabled'=>false,'model_training_admitted'=>false,'requests'=>0];
         });
+        $taiex=$probe('taiex_price_index',function()use($owner){
+            $r=app(OfficialMarketReferenceArchive::class)->read($owner,TwseIndexObservation::SOURCE,'ALL');
+            if($r&&$r['rights_reference']!==TwseIndexObservation::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_HISTORY_RIGHTS');
+            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'basis'=>'PRICE_INDEX_POINTS','benchmark_verified'=>false,'total_return_verified'=>false,'requests'=>0];
+        });
         $validation=$probe('validation',function()use($owner){
             $r=app(ScientificValidationReadiness::class)->inspect($owner);
             return ['status'=>$r['status'],'report_sha256'=>$r['report_sha256'],'blockers'=>$r['blockers'],'fold_candidates'=>count($r['folds']),'holdout_frozen'=>$r['holdout_frozen']];
@@ -82,7 +87,7 @@ final class IntegratedProductReadiness
         $r=['contract'=>'II_INTEGRATED_PRODUCT_READINESS_V1','status'=>'HOLD_FULL_PRODUCT_ACCEPTANCE',
             'inspection_scope'=>'LOCAL_READ_ONLY_COUNTS_AND_BOUNDED_PROBES_NOT_HOST_ATTESTATION','observed_at'=>now('UTC')->format('Y-m-d H:i:s'),
             'counts'=>$counts,'queues'=>$queues,'sec_contact_configured_in_process'=>$contact,'news'=>$news,'economic'=>$feeds,
-            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
+            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $r+['report_sha256'=>hash('sha256',json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION))];
     }
