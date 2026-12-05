@@ -105,11 +105,14 @@ final class OfficialMarketReferenceArchive
    if($local&&!$refresh)return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
    if($old&&$old->next_at&&$old->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
    DB::table('ii_official_market_reference_runs')->updateOrInsert(['source'=>$source],['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
+   $stage='TRANSPORT';
    try{
     $headers=['Accept'=>'application/json'];
     if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
     $raw=app(GlobalProviderTransport::class)->publicBytes($url,self::MAX_BYTES,$headers);
+    $stage='NORMALIZATION';
     $r=self::normalize($source,$subject,$raw);
+    $stage='PERSISTENCE';
     DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
      $observed=now('UTC')->format('Y-m-d H:i:s');
      DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>$observed]);
@@ -119,8 +122,18 @@ final class OfficialMarketReferenceArchive
     return ['status'=>'STORED','observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'requests'=>1,'predictive_admitted'=>false];
    }catch(\Throwable $e){
     $s=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
-    $q->update(['status'=>$s,'next_at'=>$s==='BLOCKED_COST'?null:now('UTC')->addDay()]);
-    return ['status'=>$s,'requests'=>1,'local_available'=>$local!==null,'predictive_admitted'=>false];
+    $next=$s==='BLOCKED_COST'?null:now('UTC')->addDay()->format('Y-m-d H:i:s');
+    $q->update(['status'=>$s,'next_at'=>$next]);
+    // Do not return/log arbitrary exception text, raw payloads, contact or credentials.
+    $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT'];
+    $reason=match(true){
+     $e instanceof \Illuminate\Http\Client\ConnectionException=>'II_CONNECTION_FAILED',
+     $e instanceof \JsonException=>'II_OFFICIAL_REFERENCE_JSON',
+     in_array($e->getMessage(),$known,true)=>$e->getMessage(),
+     default=>'II_OFFICIAL_REFERENCE_REVIEW_REQUIRED'
+    };
+    \Illuminate\Support\Facades\Log::warning('II_OFFICIAL_REFERENCE_ATTEMPT_FAILED',['source'=>$source,'stage'=>$stage,'reason'=>$reason,'status'=>$s,'next_at'=>$next]);
+    return ['status'=>$s,'failure_stage'=>$stage,'reason'=>$reason,'next_at'=>$next,'requests'=>1,'local_available'=>$local!==null,'predictive_admitted'=>false];
    }
   });
  }

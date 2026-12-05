@@ -28,8 +28,8 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
     private function fixture():array{
         return ['出表日期'=>'1141120','資料年月'=>'11410','公司代號'=>'2330','公司名稱'=>'台積電','產業別'=>'半導體業',
             '營業收入-當月營收'=>'100000','營業收入-上月營收'=>'90000','營業收入-去年當月營收'=>'80000',
-            '營業收入-上月比較增減(%)'=>'11.11','營業收入-去年同月增減(%)'=>'25.00',
-            '累計營業收入-當月累計營收'=>'900000','累計營業收入-去年累計營收'=>'800000','累計營業收入-前期比較增減(%)'=>'12.50','備註'=>''];
+            '營業收入-上月比較增減(%)'=>'14.658949962741477','營業收入-去年同月增減(%)'=>'59.709757600700904',
+            '累計營業收入-當月累計營收'=>'900000','累計營業收入-去年累計營收'=>'800000','累計營業收入-前期比較增減(%)'=>'43.29045540365918','備註'=>''];
     }
     public function test_exact_pilot_archive_profile_and_cutoff_no_extra_requests():void{
         $u=$this->owner();
@@ -54,7 +54,9 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('2025-10',$v['row']['month_reported']);
         self::assertSame('2025-11-20',$v['row']['report_date']);
         self::assertSame('100000',$v['row']['values']['monthly_revenue_reported']);
-        self::assertSame('25.00',$v['row']['values']['year_change_pct_reported']);
+        self::assertSame('14.658949962741477',$v['row']['values']['month_change_pct_reported']);
+        self::assertSame('59.709757600700904',$v['row']['values']['year_change_pct_reported']);
+        self::assertSame('43.29045540365918',$v['row']['values']['cumulative_change_pct_reported']);
         self::assertSame(hash('sha256',$raw),$v['source_sha256']);
         foreach(['historical_identity_verified','original_filing_vintage_verified','historical_coverage_verified','ttm_verified','valuation_admitted','model_training_admitted','predictive_admitted','trading_authorized'] as $flag)self::assertFalse($v[$flag]);
         self::assertTrue($a->read($u->id,$source,'ALL')['temporal_observation_recorded']);
@@ -67,7 +69,12 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
     public function test_malformed_response_is_not_archived_and_cooldown_is_respected():void{
         $u=$this->owner();$a=app(OfficialMarketReferenceArchive::class);
         Http::fake([TwseMonthlyRevenueEvidence::URL=>Http::response('[{"資料年月":"11410"}]')]);
-        self::assertSame('RETRY',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
+        $failure=$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS);
+        self::assertSame('RETRY',$failure['status']);
+        self::assertSame('NORMALIZATION',$failure['failure_stage']);
+        self::assertSame('II_TWSE_REVENUE_SCHEMA',$failure['reason']);
+        self::assertSame('2025-11-21 12:00:00',$failure['next_at']);
+        self::assertSame($failure['next_at'],DB::table('ii_official_market_reference_runs')->where('source',TwseMonthlyRevenueEvidence::SOURCE)->first()->next_at);
         self::assertNull($a->read($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL'));
         self::assertSame('COOLDOWN',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
         Http::assertSentCount(1);
@@ -83,7 +90,12 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
             self::assertStringStartsWith('II_ZERO_COST_',$rejection);
         }
         Http::fake([TwseMonthlyRevenueEvidence::URL=>Http::response('',402)]);
-        self::assertSame('BLOCKED_COST',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
+        $failure=$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS);
+        self::assertSame('BLOCKED_COST',$failure['status']);
+        self::assertSame('TRANSPORT',$failure['failure_stage']);
+        self::assertSame('BLOCKED_COST',$failure['reason']);
+        self::assertNull($failure['next_at']);
+        self::assertSame($failure['next_at'],DB::table('ii_official_market_reference_runs')->where('source',TwseMonthlyRevenueEvidence::SOURCE)->first()->next_at);
         $this->travel(2)->days();
         self::assertSame('BLOCKED_COST',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
         self::assertNull($a->read($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL'));
@@ -92,7 +104,7 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
     public function test_dates_duplicates_and_invalid_amounts_fail_closed():void{
         $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
         $r=$this->fixture();
-        foreach([['資料年月','11411','II_TWSE_REVENUE_DATE'],['出表日期','1141131','II_TWSE_REVENUE_DATE'],['營業收入-當月營收','1e6','II_TWSE_REVENUE_DECIMAL'],['營業收入-當月營收','','II_TWSE_REVENUE_MISSING_AMOUNT']] as [$key,$value,$reason]){
+        foreach([['資料年月','11411','II_TWSE_REVENUE_DATE'],['出表日期','1141131','II_TWSE_REVENUE_DATE'],['營業收入-當月營收','1e6','II_TWSE_REVENUE_DECIMAL'],['營業收入-當月營收','1.123456789','II_TWSE_REVENUE_DECIMAL'],['營業收入-上月比較增減(%)','1.'.str_repeat('2',33),'II_TWSE_REVENUE_DECIMAL'],['營業收入-上月比較增減(%)','1e-6','II_TWSE_REVENUE_DECIMAL'],['營業收入-當月營收','','II_TWSE_REVENUE_MISSING_AMOUNT']] as [$key,$value,$reason]){
             $v=$r;$v[$key]=$value;
             try{TwseMonthlyRevenueEvidence::normalize([$v]);self::fail('Invalid row');}catch(\RuntimeException $e){self::assertSame($reason,$e->getMessage());}
         }

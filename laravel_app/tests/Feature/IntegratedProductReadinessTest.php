@@ -17,6 +17,7 @@ final class IntegratedProductReadinessTest extends TestCase{
     self::assertSame(0,$r['counts']['ii_pit_feature_snapshots']);self::assertSame(0,$r['counts']['ii_pit_outcome_labels']);
     self::assertSame([],$r['probe_errors']);self::assertSame('NOT_STORED',$r['twse_profile']['status']);self::assertSame('NOT_STORED',$r['twse_income']['status']);
     self::assertFalse($r['twse_daily_cycle']['enabled']);self::assertSame('DISABLED',$r['twse_daily_cycle']['status']);self::assertSame('DISABLED',$r['twse_research_plan']['status']);
+    self::assertSame('NOT_STORED',$r['twse_revenue']['status']);self::assertSame('NOT_RUN',$r['twse_revenue']['provider_status']);self::assertFalse($r['twse_revenue']['automatic_acquisition_enabled']);self::assertSame(0,$r['twse_revenue']['requests']);
     self::assertFalse($r['queues']['TWSE_BALANCE_GENERAL']['enabled']);self::assertSame('NOT_STORED',$r['twse_balance']['status']);
     self::assertFalse($r['predictive_admitted']);self::assertFalse($r['model_training_admitted']);self::assertFalse($r['trading_authorized']);
     self::assertSame(11,count(array_filter($r['gaps'],fn($g)=>$g['status']==='OPEN')));
