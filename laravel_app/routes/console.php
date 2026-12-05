@@ -410,7 +410,7 @@ Artisan::command('ii:pit-features {action : definitions|build|read|label|read-la
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FEATURE_FAILED');return 1;}
 })->purpose('Build immutable cutoff-scoped research features and separate matured outcome labels; no training export');
 
-Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange}',function(){
+Artisan::command('ii:factor-research {action : definitions|study|readiness} {--user=} {--snapshots=} {--labels=} {--basis=exchange} {--contexts=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner||!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FACTOR_OWNER');
@@ -418,7 +418,7 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
   $s=app(\App\Services\UnifiedFactorResearch::class);
   $r=match($this->argument('action')){
    'definitions'=>$s->definitions(),
-   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis')),
+   'study'=>$s->study($owner,$ids($this->option('snapshots')),(string)$this->option('basis'),$ids($this->option('contexts'))),
    'readiness'=>$s->evaluationReadiness($owner,$ids($this->option('snapshots')),$ids($this->option('labels'))),
    default=>throw new \InvalidArgumentException('II_FACTOR_ACTION')
   };
@@ -495,12 +495,12 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
 })->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');
 
 
-Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal}',function(){
+Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal} {--snapshots=}',function(){
  try{
   $s=app(\App\Services\ScientificValidationReadiness::class);
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   $r=match($this->argument('action')){
-   'inspect'=>$owner?$s->inspect($owner):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
+   'inspect'=>$owner?$s->inspect($owner,$this->option('snapshots')===null?null:(preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',(string)$this->option('snapshots'))?array_map('intval',explode(',',(string)$this->option('snapshots')):throw new \InvalidArgumentException('II_VALIDATION_SELECTION'))):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
    'synthetic'=>$s->synthetic((string)$this->option('scenario')),
    default=>throw new \InvalidArgumentException('II_VALIDATION_ACTION')
   };

@@ -19,29 +19,44 @@ final class ScientificValidationReadiness
     {
         return $report + ['report_sha256' => hash('sha256', json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION))];
     }
-    public function inspect(int $owner): array
+    public function inspect(int $owner,?array $selectedIds=null): array
     {
         $this->owner($owner);
-        return DB::transaction(function () use ($owner) {
+        if($selectedIds!==null){
+            if(!array_is_list($selectedIds)||!$selectedIds||count($selectedIds)>self::LIMIT||count(array_unique($selectedIds))!==count($selectedIds))throw new \InvalidArgumentException('II_VALIDATION_SELECTION');
+            foreach($selectedIds as $id)if(!is_int($id)||$id<1)throw new \InvalidArgumentException('II_VALIDATION_SELECTION');
+            sort($selectedIds,SORT_NUMERIC);
+        }
+        return DB::transaction(function () use ($owner,$selectedIds) {
             $store = app(PointInTimeFeatureStore::class);
             $inventory = $store->inventory($owner);
             $report = ['contract'=>self::CONTRACT,'inventory'=>$inventory,'status'=>'HOLD_REAL_DATA_ADMISSION',
                 'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,
                 'trading_authorized'=>false,'requests'=>0,'holdout_frozen'=>false,'outcome_monitoring'=>'HOLD_NO_ADMITTED_PREDICTION_LEDGER',
                 'execution_cost_status'=>'HOLD_NO_VERIFIED_COST_LIQUIDITY_OR_EXECUTION_EVIDENCE'];
-            if ($inventory['snapshots'] > self::LIMIT || $inventory['labels'] > self::LIMIT) {
+            $snapshotQuery=DB::table('ii_pit_feature_snapshots')->where('user_id',$owner);
+            $labelQuery=DB::table('ii_pit_outcome_labels')->where('user_id',$owner);
+            if($selectedIds!==null){
+                $snapshotQuery->whereIn('id',$selectedIds);$labelQuery->whereIn('snapshot_id',$selectedIds);
+                if((clone $snapshotQuery)->count()!==count($selectedIds))throw new \InvalidArgumentException('II_VALIDATION_SELECTION_SCOPE');
+            }
+            $report['selection_scope']=$selectedIds===null?'ALL_LOCAL_BOUNDED':'EXPLICIT_NONREPRESENTATIVE_COHORT';
+            $report['selected_snapshot_ids']=$selectedIds;
+            $report['selected_snapshot_count']=(clone $snapshotQuery)->count();
+            $report['selected_label_count']=(clone $labelQuery)->count();
+            if ($report['selected_snapshot_count'] > self::LIMIT || $report['selected_label_count'] > self::LIMIT) {
                 return $this->seal($report + ['blockers'=>['COHORT_EXCEEDS_BOUNDED_AUDIT_REQUIRES_EXPLICIT_SELECTION'],'cohort'=>null,'folds'=>[]]);
             }
             $snapshots = []; $labels = []; $scope = []; $groups = [];
             $blocked = ['PIT_VINTAGES_AND_IDENTITY_NOT_ADMITTED','TOTAL_RETURN_AND_CORPORATE_ACTIONS_UNVERIFIED',
                 'MODEL_DATA_RIGHTS_UNVERIFIED','SURVIVORSHIP_AND_BENCHMARK_UNVERIFIED','MULTIPLE_TEST_CORRECTION_NOT_PERFORMED',
                 'FINAL_HOLDOUT_NOT_PREREGISTERED'];
-            foreach (DB::table('ii_pit_feature_snapshots')->where('user_id',$owner)->orderBy('id')->pluck('id') as $id) {
+            foreach ($snapshotQuery->orderBy('id')->pluck('id') as $id) {
                 $p = $store->read($owner,(int)$id);
                 $snapshots[$p['id']] = $p;
                 $scope[$p['identity'].'|'.$p['decision_cutoff']][] = $p['id'];
             }
-            foreach (DB::table('ii_pit_outcome_labels')->where('user_id',$owner)->orderBy('id')->get(['id','created_at']) as $record) {
+            foreach ($labelQuery->orderBy('id')->get(['id','created_at']) as $record) {
                 $l = $store->readLabel($owner,(int)$record->id);
                 $l['created_at'] = $record->created_at;
                 $labels[$l['snapshot_id']][] = $l;
@@ -49,7 +64,7 @@ final class ScientificValidationReadiness
             $exclusions = ['missing_anchor'=>0,'ambiguous_snapshot'=>0,'missing_label'=>0,'ambiguous_label'=>0,'timing_or_basis'=>0];
             foreach ($snapshots as $p) {
                 $key=$p['identity'].'|'.$p['decision_cutoff'];
-                if (count($scope[$key])!==1) { $exclusions['ambiguous_snapshot']++; continue; }
+                if (count($scope[$key])!==1 || ($selectedIds!==null && DB::table('ii_pit_feature_snapshots')->where(['user_id'=>$owner,'identity'=>$p['identity'],'decision_cutoff'=>$p['decision_cutoff']])->count()!==1)) { $exclusions['ambiguous_snapshot']++; continue; }
                 $m=$p['market']['evidence']??null; $a=$p['market']['anchor']??null;
                 if (!$m || !$a || $a['date']!==$p['to']) { $exclusions['missing_anchor']++; continue; }
                 $ls=$labels[$p['id']]??[];
