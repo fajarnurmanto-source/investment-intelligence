@@ -782,6 +782,15 @@ Artisan::command('ii:prospective-pair {target} {benchmark} {--user=} {--source=T
 })->purpose('Preview or explicitly store a current cutoff comparable research pair; no model admission');
 
 
+Artisan::command('ii:twse-revenue {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TWSE_REVENUE_OWNER');
+  $r=app(\App\Services\TwseMonthlyRevenueEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TWSE_REVENUE_FAILED');return 1;}
+})->purpose('Read local issuer monthly revenue pilot; no valuation or prediction admission');
+
 Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=} {--history} {--page=1} {--basis}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
