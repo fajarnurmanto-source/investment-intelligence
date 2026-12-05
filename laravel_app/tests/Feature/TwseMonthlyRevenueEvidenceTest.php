@@ -20,6 +20,9 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
         $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
         Http::preventStrayRequests();
+        // The shared fixture harness substitutes a permissive transport policy.
+        // This source qualification must exercise the real production allowlist.
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
         return $u;
     }
     private function fixture():array{
@@ -74,7 +77,10 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         $policy=app(ZeroCostAcquisitionPolicy::class);
         $policy->assertAllowed(new Request('GET',TwseMonthlyRevenueEvidence::URL));
         foreach([new Request('POST',TwseMonthlyRevenueEvidence::URL),new Request('GET',TwseMonthlyRevenueEvidence::URL.'?date=202511'),new Request('GET',TwseMonthlyRevenueEvidence::URL,['Authorization'=>'Bearer fixture'])] as $request){
-            try{$policy->assertAllowed($request);self::fail('Unexpected transport scope');}catch(\RuntimeException $e){self::assertStringStartsWith('II_ZERO_COST_',$e->getMessage());}
+            $rejection=null;
+            try{$policy->assertAllowed($request);}catch(\RuntimeException $e){$rejection=$e->getMessage();}
+            self::assertNotNull($rejection,'Unexpected transport scope: '.$request->getMethod().' '.$request->getUri());
+            self::assertStringStartsWith('II_ZERO_COST_',$rejection);
         }
         Http::fake([TwseMonthlyRevenueEvidence::URL=>Http::response('',402)]);
         self::assertSame('BLOCKED_COST',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
