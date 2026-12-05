@@ -9,11 +9,13 @@ use Illuminate\Support\Facades\DB;
  * fallback, no inference of official coverage from a stored file. */
 final class ExtendedHistoryQueue
 {
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE];
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS'];
+    public static function referenceIntervalDays(string $source):int{return $source==='TWSE_ACTION_NOTICES'?1:7;}
     private function isReference(string $source):bool{return in_array($source,self::REFERENCE_SOURCES,true);}
-    private function referencePilot(int $owner,string $source):array{
+    private function referencePilot(int $owner,string $source,bool $continuing=false):array{
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
-        if(!$r||$r['observations']<1||!($r['temporal_observation_recorded']??false))throw new \InvalidArgumentException('II_TWSE_REFERENCE_PILOT_REQUIRED');
+        if(!$r||($r['observations']<1&&!($continuing&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])))||!($r['temporal_observation_recorded']??false))throw new \InvalidArgumentException('II_TWSE_REFERENCE_PILOT_REQUIRED');
+        if(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$r['rights_reference']!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         return $r;
     }
     private function owner(int $owner):void{
@@ -88,9 +90,9 @@ final class ExtendedHistoryQueue
                     if(DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()){
                         $r=['status'=>'BLOCKED_COST','requests'=>0];
                     }else{
-                        $local=$this->referencePilot($owner,$source);
+                        $local=$this->referencePilot($owner,$source,true);
                         if($j->identity!=='ALL'||$local['rights_reference']!==$p->rights_reference)throw new \RuntimeException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
-                        if($local['acquired_at']>now('UTC')->subDays(7)->format('Y-m-d H:i:s')){
+                        if($local['acquired_at']>now('UTC')->subDays(self::referenceIntervalDays($source))->format('Y-m-d H:i:s')){
                             $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
                         }else{
                             $r=app(OfficialMarketReferenceArchive::class)->acquire($owner,$source,'ALL',$p->rights_reference,'',true);
@@ -111,7 +113,7 @@ final class ExtendedHistoryQueue
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;
                 if(in_array($status,['STORED','ALREADY_STORED'],true)){
-                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?0:$attempts,'next_at'=>$this->isReference($source)?now('UTC')->addDays(7):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),'SEC_FACTS'=>now('UTC')->addDays(7),default=>null}]);
+                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?0:$attempts,'next_at'=>$this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),'SEC_FACTS'=>now('UTC')->addDays(7),default=>null}]);
                     $pol->update(['status'=>'READY']);
                 }elseif($status==='BLOCKED_COST'){
                     $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);
