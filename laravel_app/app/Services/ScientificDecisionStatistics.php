@@ -110,6 +110,9 @@ final class ScientificDecisionStatistics
             }
             $mean=array_sum($net)/$n;$es=$sum/$mass;
             $out[]=['roundtrip_bps'=>$bps,'mean_net_pp'=>$mean,'empirical_loss_fraction'=>count(array_filter($net,fn($v)=>$v<0))/$n,
+                'empirical_gain_fraction'=>count(array_filter($net,fn($v)=>$v>0))/$n,
+                'empirical_break_even_fraction'=>count(array_filter($net,fn($v)=>$v==0.0))/$n,
+                'var90_loss_pp'=>-$net[max(0,(int)ceil($mass)-1)],
                 'expected_shortfall_90_loss_pp'=>$es,'tail_effective_mass'=>$mass,
                 'illustrative_mean_minus_nonnegative_es_pp'=>$mean-max(0.0,$es)];
         }

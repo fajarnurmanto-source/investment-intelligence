@@ -699,3 +699,19 @@ Artisan::command('ii:pit-context {action : build|read} {--user=} {--snapshot=} {
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
  }catch(\Throwable){$this->error('II_PIT_CONTEXT_FAILED');return 1;}
 })->purpose('Build immutable cutoff-bound research context linked to an existing PIT snapshot');
+
+
+Artisan::command('ii:decision-research {action : synthetic|readiness} {--scenario=signal} {--user=} {--protocol=}',function(){
+ try{
+  $s=app(\App\Services\PortfolioAndDriftDiagnostics::class);
+  $a=$this->argument('action');
+  if($a==='synthetic')$r=$s->decisionReview((string)$this->option('scenario'));
+  elseif($a==='readiness'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   $protocol=$this->option('protocol')===null?null:filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner||$protocol===false)throw new \InvalidArgumentException('II_DECISION_SCOPE');
+   $r=$s->decisionReadiness($owner,$protocol);
+  }else throw new \InvalidArgumentException('II_DECISION_ACTION');
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_DECISION_FAILED');return 1;}
+})->purpose('Synthetic risk-constrained decisions and real-data admission readiness; no trade recommendations');
