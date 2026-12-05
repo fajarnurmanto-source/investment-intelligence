@@ -25,7 +25,7 @@ final class InvestorEconomicContext
                 foreach($keys as $key){
                     $r=app(EconomicEventImpact::class)->notice($owner,$provider,$key);
                     if(!$r)continue;
-                    $events[]=array_intersect_key($r,array_flip(['title','published_at','observed_at','sha256','source_url','author','publisher','rights_reference','usage_scope']));
+                    $events[]=array_intersect_key($r,array_flip(['subject','title','published_at','observed_at','sha256','source_url','author','publisher','rights_reference','usage_scope']));
                 }
                 $jurisdiction=$provider===EconomicEventWarehouse::INDEPENDENT?null:'US';
                 $sources[]=['provider'=>$provider,'jurisdiction'=>$jurisdiction,
