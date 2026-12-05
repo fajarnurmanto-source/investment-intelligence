@@ -69,11 +69,12 @@ final class EconomicEventWarehouse
         if(!$row||!hash_equals($row->version_hash,hash('sha256',$row->payload)))throw new \RuntimeException('II_ECON_INTEGRITY');
         return ['event'=>(array)$row,'locally_observed_at'=>$obs['observed_at'],'observed_feed_sha256'=>$obs['context_sha256'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
     }
-    public function acquire(int $owner,string $provider): array
+    public function acquire(int $owner,string $provider,string $entrypoint='MANUAL'): array
     {
         $this->owner($owner);$spec=self::SOURCES[$provider]??null;
         if (!$spec) throw new \InvalidArgumentException('II_ECON_PROVIDER');
-        return Cache::lock('ii-econ-feed-'.$provider,90)->block(2,function()use($owner,$provider,$spec){
+        if(!in_array($entrypoint,['MANUAL','CONTINUITY_MANUAL','SCHEDULED_COMMAND'],true))throw new \InvalidArgumentException('II_ECON_ENTRYPOINT');
+        return Cache::lock('ii-econ-feed-'.$provider,90)->block(2,function()use($owner,$provider,$spec,$entrypoint){
             $this->owner($owner);
             $key=['user_id'=>$owner,'provider'=>$provider];
             // Provider cost stop is persistent across owners; no retry when payment is requested.
@@ -89,12 +90,16 @@ final class EconomicEventWarehouse
                     'User-Agent'=>'InvestmentIntelligence/1.0 personal RSS reader',
                 ]);
                 $rows=self::parse($provider,$raw);$sha=hash('sha256',$raw);
-                $inserted=DB::transaction(function()use($rows,$key,$sha){
+                $inserted=DB::transaction(function()use($rows,$key,$sha,$entrypoint){
                     $count=0;$observed=now('UTC')->format('Y-m-d H:i:s');
                     foreach($rows as $row){
                         $count+=DB::table('ii_economic_event_versions')->insertOrIgnore($key+$row+['feed_sha256'=>$sha,'observed_at'=>$observed]);
                         app(TemporalEvidence::class)->record($key['user_id'],'ECONOMIC',$key['provider'],$row['event_key'],$row['version_hash'],$observed,$sha);
                     }
+                    DB::table('ii_economic_acquisition_receipts')->insert($key+[
+                        'entrypoint'=>$entrypoint,'feed_sha256'=>$sha,'observed_at'=>$observed,
+                        'observations'=>count($rows),'inserted'=>$count
+                    ]);
                     return $count;
                 });
                 $status='STORED';
