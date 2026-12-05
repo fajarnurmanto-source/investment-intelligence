@@ -7,6 +7,7 @@
 </style>
 @endpush
 @section('content')
+@php($valueLabels = ['revenue_reported'=>'Pendapatan','cost_reported'=>'Beban pokok','gross_profit_reported'=>'Laba kotor','operating_profit_reported'=>'Laba operasi','net_income_reported'=>'Laba bersih','parent_net_income_reported'=>'Laba pemilik entitas induk','basic_eps_reported'=>'Laba per saham dasar','current_assets_reported'=>'Aset lancar','noncurrent_assets_reported'=>'Aset tidak lancar','total_assets_reported'=>'Total aset','current_liabilities_reported'=>'Liabilitas jangka pendek','noncurrent_liabilities_reported'=>'Liabilitas jangka panjang','total_liabilities_reported'=>'Total liabilitas','parent_equity_reported'=>'Ekuitas entitas induk','total_equity_reported'=>'Total ekuitas','book_value_per_share_reported'=>'Nilai buku per saham','monthly_revenue_reported'=>'Pendapatan bulan ini','previous_month_revenue_reported'=>'Pendapatan bulan sebelumnya','prior_year_month_revenue_reported'=>'Pendapatan bulan sama tahun lalu','month_change_pct_reported'=>'Perubahan bulanan (%)','year_change_pct_reported'=>'Perubahan tahunan (%)','cumulative_revenue_reported'=>'Pendapatan kumulatif','prior_year_cumulative_revenue_reported'=>'Pendapatan kumulatif tahun lalu','cumulative_change_pct_reported'=>'Perubahan kumulatif (%)'])
 <div class="investor">
 <header>
 <p class="eyebrow">Investor Mode · Pencarian berbasis bukti</p>
@@ -19,7 +20,7 @@
 <form method="GET" action="{{ route('ii.investor') }}" class="scope">
 <div class="field"><label for="investor-q">Nama perusahaan atau kode saham</label><input id="investor-q" name="q" value="{{ $q }}" maxlength="128" placeholder="Contoh: 2330 atau AAPL"></div>
 <div class="field"><label for="investor-basis">Dasar negara</label><select id="investor-basis" name="country_basis">@foreach($basisLabels as $key=>$label)<option value="{{ $key }}" @selected($basis===$key)>{{ $label }}</option>@endforeach</select></div>
-<div class="field"><label for="investor-country">Negara</label><select id="investor-country" name="country"><option value="ALL" @selected($country==='ALL')>Semua negara</option><option value="UNKNOWN" @selected($country==='UNKNOWN')>Belum diketahui</option>@foreach($countryLabels+array_fill_keys(array_filter(array_keys($result['counts']??[]),fn($c)=>$c!=='UNKNOWN'), '') as $code=>$label)<option value="{{ $code }}" @selected($country===$code)>{{ $label?:$code }}</option>@endforeach</select></div>
+<div class="field"><label for="investor-country">Negara</label><select id="investor-country" name="country"><option value="ALL" @selected($country==='ALL')>Semua negara</option><option value="UNKNOWN" @selected($country==='UNKNOWN')>Belum diketahui</option>@foreach($countryLabels+array_fill_keys(array_filter(array_unique(array_merge(array_keys($result['counts']??[]),[$country])),fn($c)=>!in_array($c,['UNKNOWN','ALL'],true)), '') as $code=>$label)<option value="{{ $code }}" @selected($country===$code)>{{ $label?:$code }}</option>@endforeach</select></div>
 <button type="submit">Cari kandidat</button>
 </form>
 <p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Negara yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
@@ -43,10 +44,10 @@
 </article>
 <article><h3>Fundamental emiten</h3>
 @forelse($detail['fundamentals'] as $label=>$f)
-<p><strong>{{ $label }}</strong> · {{ $f['row']??null?'Bukti dilaporkan sumber':'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
+<p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
 @if(!empty($f['row']))
 <details><summary>Nilai yang dilaporkan dan sumber</summary><p class="caption">Periode dan satuan sebagaimana dilaporkan, bukan otomatis TTM atau valuasi.</p>
-<dl>@foreach(($f['row']['values']??[]) as $key=>$value)<dt>{{ $key }}</dt><dd>{{ $value??'Belum tersedia' }}</dd>@endforeach</dl><p class="caption hash">{{ $f['source_sha256']??'' }}</p><p class="caption hash">{{ $f['source_url']??'' }}</p></details>
+<p class="caption">Tanggal laporan: {{ $f['row']['report_date']??'Belum tersedia' }} @if(isset($f['row']['fiscal_year_reported'])) · FY{{ $f['row']['fiscal_year_reported'] }} Q{{ $f['row']['quarter_reported'] }} @elseif(isset($f['row']['month_reported'])) · {{ $f['row']['month_reported'] }} @endif. Bukti fundamental terbaru, berbeda dari cutoff historis harga di sebelahnya.</p><dl>@foreach(($f['row']['values']??[]) as $key=>$value)<dt>{{ $valueLabels[$key]??$key }}</dt><dd>{{ $value??'Belum tersedia' }}</dd>@endforeach</dl><p class="caption hash">{{ $f['source_sha256']??'' }}</p><p class="caption hash">{{ $f['source_url']??'' }}</p></details>
 @endif
 @empty<p>Bukti fundamental terpadu untuk bursa ini belum tersedia.</p>@endforelse
 </article>
