@@ -178,7 +178,9 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
   $this->line(json_encode($r,JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_TWSE_BULK_FAILED');return 1;}
 })->purpose('Manage durable individual TWSE backfill queue');
-Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping();
+// Job lease is five minutes and the inner bulk lock is three minutes.
+// Bound crash recovery of the outer scheduler mutex; preserve existing cache.
+Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping(5);
 
 Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh} {--as-of=}',function(){
  try{
