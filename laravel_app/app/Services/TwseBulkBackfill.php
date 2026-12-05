@@ -35,11 +35,33 @@ final class TwseBulkBackfill
  public function status(int $owner):array{
   $this->owner($owner);return DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->selectRaw('status, count(*) as count')->groupBy('status')->pluck('count','status')->all();
  }
+ /** Bounded priority for an already opted-in research plan. No changes to
+  * completed jobs, existing receipt rights, retry leases or provider limits. */
+ private function researchScope(int $owner):?array {
+  $p=DB::table('ii_twse_research_plans')->where(['user_id'=>$owner,'enabled'=>true])->first();
+  if(!$p||$p->target===$p->proxy||!preg_match('/^([0-9]{4})@XTAI$/D',$p->target,$a)||!preg_match('/^([0-9]{4})@XTAI$/D',$p->proxy,$b))return null;
+  $to=now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m');
+  $from=now('Asia/Taipei')->startOfMonth()->subMonths(4)->format('Y-m');
+  $codes=[$a[1],$b[1]];
+  $existing=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('code',$codes)->whereBetween('month',[$from,$to])->count();
+  if($existing<8){
+   try{$this->seed($owner,$from,$to,2,$codes);}
+   catch(\InvalidArgumentException $e){
+    if($e->getMessage()!=='II_BULK_SELECTED_CODES')throw $e;
+    // Current discovery no longer establishes both codes; do not add jobs.
+    return null;
+   }
+  }
+  return ['codes'=>$codes,'from'=>$from,'to'=>$to];
+ }
  public function tick(int $owner):array {
   $this->owner($owner);
   return Cache::lock('ii-twse-bulk-'.$owner,180)->block(2,function()use($owner){
    if(!DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled'))return ['status'=>'DISABLED','requests'=>0];
-   $j=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))->orderByDesc('month')->orderBy('id')->first();
+   $priority=$this->researchScope($owner);
+   $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
+   if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
+   $j=$jobs->orderByDesc('month')->orderBy('id')->first();
    if(!$j)return ['status'=>'IDLE','requests'=>0];
    $t=DB::table('ii_twse_bulk_jobs')->where('id',$j->id);
    $t->update(['status'=>'RUNNING','attempts'=>$j->attempts+1,'next_attempt_at'=>now('UTC')->addMinutes(5),'updated_at'=>now('UTC')]);
