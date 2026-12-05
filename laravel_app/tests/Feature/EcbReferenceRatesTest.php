@@ -34,7 +34,8 @@ final class EcbReferenceRatesTest extends TestCase {
   self::assertSame('RECENT_REFERENCE',app(EcbSourceHealth::class)->inspect($u->id)['series'][0]['state']);
   Http::assertSentCount(1);
   $this->travel(2)->days();
-  Http::fake([$url=>Http::response('',402)]);
+  Http::swap(new \Illuminate\Http\Client\Factory());
+  Http::preventStrayRequests();Http::fake([$url=>Http::response('',402)]);
   self::assertSame('BLOCKED_COST',$s->acquire($u->id,'ECB_EXR','USD',true)['status']);
   self::assertSame(0,$s->acquire($u->id,'ECB_EXR','JPY')['requests']);
   self::assertSame(hash('sha256',$raw),$s->read($u->id,'ECB_EXR','USD')['source_sha256']);
