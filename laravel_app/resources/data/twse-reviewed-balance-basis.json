@@ -1,0 +1,36 @@
+{
+  "contract": "II_TWSE_REVIEWED_BALANCE_BASIS_V1",
+  "reviews": [
+    {
+      "identity": "2330@XTAI",
+      "source_sha256": "9a9cc87a29bd5d009f5f723de8cfc6dcadc0d62f583a4a6176fba6635c6e8de8",
+      "current_profile_sha256": "28354a6e723b85c69016376f1490d8aa4fa993304d9e40e9e38464e49d855d7f",
+      "report_date": "2026-12-05",
+      "fiscal_year_reported": 2026,
+      "quarter_reported": 3,
+      "verified_values": {
+        "current_assets_reported": "5084925495.00",
+        "noncurrent_assets_reported": "4967962019.00",
+        "total_assets_reported": "10052887514.00",
+        "current_liabilities_reported": "1967745043.00",
+        "noncurrent_liabilities_reported": "1041915041.00",
+        "total_liabilities_reported": "3009660084.00",
+        "parent_equity_reported": "6997901424.00",
+        "total_equity_reported": "7043227430.00"
+      },
+      "unverified_values": {
+        "book_value_per_share_reported": "269.85"
+      },
+      "currency": "TWD",
+      "monetary_scale": 1000,
+      "period_basis": "PERIOD_END",
+      "period_end": "2026-09-30",
+      "source_document_url": "https://investor.tsmc.com/sites/ir/financial-report/2026/TSMC%202026Q3%20Consolidated%20Financial%20Statements_C.pdf",
+      "source_document_pages": [
+        4
+      ],
+      "review_date": "2026-12-05",
+      "document_scope": "Consolidated interim financial statements; issuer report cross-check of eight monetary values; not independent economic corroboration or BVPS verification."
+    }
+  ]
+}
