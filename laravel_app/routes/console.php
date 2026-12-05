@@ -671,3 +671,18 @@ Artisan::command('ii:integrated-event-research {--user=} {--cluster=} {--identit
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_INTEGRATED_EVENT_RESEARCH_FAILED');return 1;}
 })->purpose('Join local cluster, evidence dossier and separate publication-window studies; no causal claim');
+
+
+Artisan::command('ii:pit-context {action : build|read} {--user=} {--snapshot=} {--refs=} {--id=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_PIT_CONTEXT_OWNER');
+  $s=app(\App\Services\UnifiedPitContext::class);
+  $r=match($this->argument('action')){
+   'build'=>$s->build($owner,(int)$this->option('snapshot'),$this->option('refs')===null?[]:json_decode((string)$this->option('refs'),true,16,JSON_THROW_ON_ERROR)),
+   'read'=>$s->read($owner,(int)$this->option('id')),
+   default=>throw new \InvalidArgumentException('II_PIT_CONTEXT_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+ }catch(\Throwable){$this->error('II_PIT_CONTEXT_FAILED');return 1;}
+})->purpose('Build immutable cutoff-bound research context linked to an existing PIT snapshot');
