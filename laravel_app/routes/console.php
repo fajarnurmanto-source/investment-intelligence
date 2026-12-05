@@ -586,3 +586,28 @@ Artisan::command('ii:event-clusters {--user=} {--as-of=} {--days=7}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_EVENT_CLUSTER_FAILED');return 1;}
 })->purpose('Bounded local event headline groups at exclusive UTC cutoff, no network or AI');
+
+
+Artisan::command('ii:economic-continuity {action : enable|disable|status|tick|scheduled} {--user=}',function(){
+ try{
+  $s=app(\App\Services\EconomicEventContinuity::class);$a=$this->argument('action');
+  if($a==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_economic_continuity_policies')->where('enabled',true)->pluck('user_id') as $owner){
+    if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))continue;
+    $this->line(json_encode($s->tick((int)$owner),JSON_THROW_ON_ERROR));
+   }
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_ECON_CONTINUITY_OWNER');
+  $r=match($a){
+   'enable'=>$s->configure($owner,true),
+   'disable'=>$s->configure($owner,false),
+   'status'=>$s->status($owner),
+   'tick'=>$s->tick($owner),
+   default=>throw new \InvalidArgumentException('II_ECON_CONTINUITY_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_ECON_CONTINUITY_FAILED');return 1;}
+})->purpose('Opt-in recurring reviewed economic notices; one eligible feed per tick');
+Schedule::command('ii:economic-continuity scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_economic_continuity_policies'));
