@@ -636,3 +636,13 @@ Artisan::command('ii:news-discovery {action : enable|disable|status|tick|schedul
  }catch(\Throwable){$this->error('II_DISCOVERY_FAILED');return 1;}
 })->purpose('Discover metadata from exact reviewed directory; never fetch or admit candidates');
 Schedule::command('ii:news-discovery scheduled')->hourly()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_news_discovery_policies'));
+
+
+Artisan::command('ii:news-qualification {--user=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_DISCOVERY_OWNER');
+  $r=app(\App\Services\NewsCandidateQualification::class)->inspect($owner);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_NEWS_QUALIFICATION_FAILED');return 1;}
+})->purpose('Local-only candidate qualification against existing transport and evidence; no new permission');
