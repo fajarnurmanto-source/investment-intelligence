@@ -52,6 +52,10 @@ final class LocalEventClusters
                     $host=parse_url($r['source_url'],PHP_URL_HOST);
                     if(!$host)throw new \RuntimeException('II_EVENT_CLUSTER_URL');
                     $row=['provider'=>$key->provider,'category'=>$r['category'],'event_key'=>$r['event_key'],'version_hash'=>$r['version_hash'],'title'=>$r['title'],'source_url'=>$r['source_url'],'host'=>strtolower($host),'published_at'=>$r['published_at'],'locally_observed_at'=>$v['locally_observed_at']];
+                    if($key->provider===EconomicEventWarehouse::INDEPENDENT){
+                        if(($p['publisher']??null)!=='Global Voices'||!is_string($p['author']??null)||$p['author']===''||($p['rights_reference']??null)!==EconomicEventWarehouse::INDEPENDENT_RIGHTS)throw new \RuntimeException('II_EVENT_CLUSTER_ATTRIBUTION');
+                        $row['author']=$p['author'];$row['publisher']=$p['publisher'];$row['rights_reference']=$p['rights_reference'];
+                    }
                     // Cross-feed duplicate URL is one publication, not independent corroboration.
                     if(isset($seen[$r['event_key']])){
                         if($seen[$r['event_key']]!==$r['version_hash'])throw new \RuntimeException('II_EVENT_CLUSTER_URL_CONFLICT');
