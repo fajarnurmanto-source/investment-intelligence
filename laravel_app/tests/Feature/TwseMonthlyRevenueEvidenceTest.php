@@ -74,6 +74,7 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('NORMALIZATION',$failure['failure_stage']);
         self::assertSame('II_TWSE_REVENUE_SCHEMA',$failure['reason']);
         self::assertSame('2025-11-21 12:00:00',$failure['next_at']);
+        self::assertSame($failure['next_at'],DB::table('ii_official_market_reference_runs')->where('source',TwseMonthlyRevenueEvidence::SOURCE)->first()->next_at);
         self::assertNull($a->read($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL'));
         self::assertSame('COOLDOWN',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
         Http::assertSentCount(1);
@@ -94,6 +95,7 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('TRANSPORT',$failure['failure_stage']);
         self::assertSame('BLOCKED_COST',$failure['reason']);
         self::assertNull($failure['next_at']);
+        self::assertSame($failure['next_at'],DB::table('ii_official_market_reference_runs')->where('source',TwseMonthlyRevenueEvidence::SOURCE)->first()->next_at);
         $this->travel(2)->days();
         self::assertSame('BLOCKED_COST',$a->acquire($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL',TwseMonthlyRevenueEvidence::RIGHTS)['status']);
         self::assertNull($a->read($u->id,TwseMonthlyRevenueEvidence::SOURCE,'ALL'));
