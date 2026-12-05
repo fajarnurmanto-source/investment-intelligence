@@ -1,0 +1,62 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\EcbReferenceRates;
+use App\Services\EcbSourceHealth;
+use App\Services\ExtendedMarketHistory;
+use App\Services\ExtendedHistoryQueue;
+use App\Services\ZeroCostAcquisitionPolicy;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class EcbReferenceRatesTest extends TestCase {
+ use RefreshDatabase;
+ private function owner():User{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  return $u;
+ }
+ private function csv(string $id='USD',string $v='1.2340'):string{
+  return "FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS\nD,$id,EUR,SP00,A,2025-01-02,$v,A\nD,$id,EUR,SP00,A,2025-01-03,,M\n";
+ }
+ public function test_original_archive_cutoff_health_and_cost_stop():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+  $url=EcbReferenceRates::url('USD');$raw=$this->csv();
+  Http::preventStrayRequests();Http::fake([$url=>Http::response($raw)]);
+  $s=app(ExtendedMarketHistory::class);
+  self::assertSame('STORED',$s->acquire($u->id,'ECB_EXR','USD')['status']);
+  self::assertNull($s->read($u->id,'ECB_EXR','USD','2025-01-05'));
+  $a=$s->read($u->id,'ECB_EXR','USD','2025-01-06');
+  self::assertSame('1.2340',$a['rows'][0]['value']);self::assertSame(hash('sha256',$raw),$a['source_sha256']);self::assertFalse($a['predictive_admitted']);
+  self::assertSame('RECENT_REFERENCE',app(EcbSourceHealth::class)->inspect($u->id)['series'][0]['state']);
+  Http::assertSentCount(1);
+  $this->travel(2)->days();
+  Http::fake([$url=>Http::response('',402)]);
+  self::assertSame('BLOCKED_COST',$s->acquire($u->id,'ECB_EXR','USD',true)['status']);
+  self::assertSame(0,$s->acquire($u->id,'ECB_EXR','JPY')['requests']);
+  self::assertSame(hash('sha256',$raw),$s->read($u->id,'ECB_EXR','USD')['source_sha256']);
+  Http::assertSentCount(1);
+ }
+ public function test_exact_dimensions_and_url_fail_closed():void{
+  try{EcbReferenceRates::normalize('USD',$this->csv('JPY'));self::fail('wrong series');}
+  catch(\RuntimeException $e){self::assertSame('II_ECB_DIMENSION',$e->getMessage());}
+  $policy=app(ZeroCostAcquisitionPolicy::class);
+  $policy->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR')));
+  $this->expectExceptionMessage('II_ZERO_COST_PROVIDER_UNVERIFIED');
+  $policy->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR').'&extra=1'));
+ }
+ public function test_queue_is_opt_in_recurring_and_read_only_health():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+  Http::preventStrayRequests();Http::fake([EcbReferenceRates::url('IDR')=>Http::response($this->csv('IDR'))]);
+  $q=app(ExtendedHistoryQueue::class);self::assertSame(3,$q->seed($u->id,'ECB_EXR')['inserted']);
+  self::assertSame('DISABLED',$q->tick($u->id,'ECB_EXR')['status']);
+  $q->configure($u->id,'ECB_EXR',true,EcbReferenceRates::RIGHTS);
+  self::assertSame('STORED',$q->tick($u->id,'ECB_EXR')['status']);
+  self::assertSame('COOLDOWN',$q->tick($u->id,'ECB_EXR')['status']);
+  self::assertNotNull(DB::table('ii_extended_history_jobs')->where('source','ECB_EXR')->where('identity','IDR')->value('next_at'));
+  app(EcbSourceHealth::class)->inspect($u->id);Http::assertSentCount(1);
+ }
+}

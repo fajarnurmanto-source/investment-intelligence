@@ -15,12 +15,14 @@ class MacroDashboardController extends Controller
         $dashboard = $analytics->dashboard();
         $rights = $gate->preflight($dashboard);
 
-        $economicEvents=null;
+        $economicEvents=null;$ecbHealth=null;
         if (app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int) auth()->id())) {
             try { $economicEvents=app(\App\Services\EconomicEventWarehouse::class)->read((int) auth()->id()); }
             catch (\Throwable) { $economicEvents=null; }
+            try { $ecbHealth=app(\App\Services\EcbSourceHealth::class)->inspect((int)auth()->id()); }
+            catch (\Throwable) { $ecbHealth=null; }
         }
-        return response()->view('ii.macro', compact('dashboard', 'rights', 'economicEvents'))
+        return response()->view('ii.macro', compact('dashboard', 'rights', 'economicEvents','ecbHealth'))
             ->header('Cache-Control', 'private, no-store');
     }
 

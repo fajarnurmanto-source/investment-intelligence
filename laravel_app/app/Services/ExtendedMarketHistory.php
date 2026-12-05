@@ -23,6 +23,7 @@ final class ExtendedMarketHistory
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_OWNER');
     }
     public static function spec(string $source,string $id):array{
+        if($source===EcbReferenceRates::SOURCE)return ['url'=>EcbReferenceRates::url($id),'max'=>EcbReferenceRates::MAX_BYTES];
         if($source==='BLS_CPI_RELEASE')return ['url'=>BlsCpiReleaseSource::url($id),'max'=>5000000];
         if($source==='IDX'){
             $r=app(IdxHistoricalCatalog::class)->resolve($id);
@@ -33,6 +34,7 @@ final class ExtendedMarketHistory
     }
     public static function normalize(string $source,string $id,string $raw):array{
         $spec=self::spec($source,$id);
+        if($source===EcbReferenceRates::SOURCE)return EcbReferenceRates::normalize($id,$raw);
         if($source==='BLS_CPI_RELEASE')return BlsCpiReleaseSource::normalize($id,$raw);
         if($raw===''||strlen($raw)>$spec['max']||!preg_match('//u',$raw)||isset($spec['blob'])&&!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_EXTENDED_ORIGINAL');
         $fp=fopen('php://temp','w+b');
@@ -92,7 +94,7 @@ final class ExtendedMarketHistory
     }
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
-        return Cache::lock('ii-extended-'.$source.($source==='BLS_CPI_RELEASE'?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
+        return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE',EcbReferenceRates::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
             if($local&&($source==='IDX'||!$refresh))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
@@ -100,6 +102,11 @@ final class ExtendedMarketHistory
                 $provider=DB::table('ii_market_history_runs')->where('source',$source);
                 if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
                 if((clone $provider)->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];
+            }
+            if($source===EcbReferenceRates::SOURCE){
+                $provider=DB::table('ii_market_history_runs')->where('source',$source);
+                if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
+                if((clone $provider)->whereIn('status',['WAIT_QUOTA','ACCESS_DENIED','PENDING'])->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];
             }
             $key=['user_id'=>$owner,'source'=>$source,'identity'=>$id];$q=DB::table('ii_market_history_runs')->where($key);$run=$q->first();
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
