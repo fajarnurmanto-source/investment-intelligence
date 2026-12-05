@@ -36,8 +36,9 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'economic'=>null,'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
+            try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
             // Exclusive local UTC cutoff; not a claim of original publication vintage.
             $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
