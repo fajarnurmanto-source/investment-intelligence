@@ -9,14 +9,15 @@ use Illuminate\Support\Facades\DB;
  * fallback, no inference of official coverage from a stored file. */
 final class ExtendedHistoryQueue
 {
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS',TwseIndexObservation::SOURCE];
-    public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE],true)?1:7;}
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE];
+    public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE],true)?1:7;}
     private function isReference(string $source):bool{return in_array($source,self::REFERENCE_SOURCES,true);}
     private function referencePilot(int $owner,string $source,bool $continuing=false):array{
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
         if(!$r||($r['observations']<1&&!($continuing&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])))||!($r['temporal_observation_recorded']??false))throw new \InvalidArgumentException('II_TWSE_REFERENCE_PILOT_REQUIRED');
         if(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$r['rights_reference']!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         if($source===TwseIndexObservation::SOURCE&&$r['rights_reference']!==TwseIndexObservation::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
+        if($source===TwseDailyIndexCloses::SOURCE&&($r['rights_reference']!==TwseDailyIndexCloses::RIGHTS||$r['observations']!==4))throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         return $r;
     }
     private function owner(int $owner):void{

@@ -62,7 +62,7 @@ final class IntegratedProductReadiness
             $r=app(OfficialMarketReferenceArchive::class)->read($owner,TwseDailyIndexCloses::SOURCE,'ALL');
             if($r&&$r['rights_reference']!==TwseDailyIndexCloses::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_CLOSE_RIGHTS');
             $run=DB::table('ii_official_market_reference_runs')->where('source',TwseDailyIndexCloses::SOURCE)->first();
-            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'source_date'=>$r['rows'][0]['date']??null,'provider_status'=>$run->status??'NOT_RUN','next_at'=>$run->next_at??null,'automatic_acquisition_enabled'=>false,'benchmark_verified'=>false,'security_total_return_verified'=>false,'requests'=>0];
+            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'source_date'=>$r['rows'][0]['date']??null,'provider_status'=>$run->status??'NOT_RUN','next_at'=>$run->next_at??null,'automatic_acquisition_enabled'=>(bool)DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>TwseDailyIndexCloses::SOURCE])->value('enabled'),'benchmark_verified'=>false,'security_total_return_verified'=>false,'requests'=>0];
         });
         $validation=$probe('validation',function()use($owner){
             $r=app(ScientificValidationReadiness::class)->inspect($owner);
