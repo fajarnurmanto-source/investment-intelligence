@@ -6,7 +6,10 @@ use Illuminate\Support\Facades\Cache;
 
 final class EconomicEventWarehouse
 {
+    public const INDEPENDENT='GLOBAL_VOICES';
+    public const INDEPENDENT_RIGHTS='https://globalvoices.org/about/global-voices-attribution-policy/';
     public const SOURCES=[
+        self::INDEPENDENT=>['https://globalvoices.org/feed/','global_context','globalvoices.org'],
         'FED_MONETARY'=>['https://www.federalreserve.gov/feeds/press_monetary.xml','monetary','www.federalreserve.gov'],
         'BLS_CPI'=>['https://blsmon1.bls.gov/feed/cpi.rss','inflation','www.bls.gov'],
         'BLS_EMPLOYMENT'=>['https://blsmon1.bls.gov/feed/empsit.rss','employment','www.bls.gov'],
@@ -29,11 +32,21 @@ final class EconomicEventWarehouse
             $link=trim($xp->evaluate('string(link)',$item));
             $date=trim($xp->evaluate('string(pubDate)',$item));
             $u=parse_url($link);
-            if (!$u || ($u['scheme']??null)!=='https' || !in_array(strtolower($u['host']??''),[$spec[2],'blsmon1.bls.gov'],true) || isset($u['user'],$u['pass']) || isset($u['user']) || isset($u['port']) || $title==='' || mb_strlen($title)>500 || strlen($link)>1000) throw new \InvalidArgumentException('II_ECON_ITEM');
+            if (!$u || ($u['scheme']??null)!=='https' || !in_array(strtolower($u['host']??''),(str_starts_with($provider,'BLS_')?[$spec[2],'blsmon1.bls.gov']:[$spec[2]]),true) || isset($u['user'],$u['pass']) || isset($u['user']) || isset($u['port']) || $title==='' || mb_strlen($title)>500 || strlen($link)>1000) throw new \InvalidArgumentException('II_ECON_ITEM');
             if (!preg_match('/^(?:[A-Za-z]{3},\s*)?\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+(?:[+-]\d{4}|GMT|UTC)$/D',$date)) throw new \InvalidArgumentException('II_ECON_DATE');
             $published=new \DateTimeImmutable($date);
             if ($published->getTimestamp()>time()+300) throw new \InvalidArgumentException('II_ECON_DATE');
-            $payload=json_encode(['title'=>$title,'source_url'=>$link,'published_at'=>$published->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'actual'=>null,'consensus'=>null,'previous'=>null,'reference_period'=>null,'kind'=>'PUBLICATION_NOTICE'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
+            $data=['title'=>$title,'source_url'=>$link,'published_at'=>$published->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'actual'=>null,'consensus'=>null,'previous'=>null,'reference_period'=>null,'kind'=>'PUBLICATION_NOTICE'];
+            if($provider===self::INDEPENDENT){
+                $xp->registerNamespace('dc','http://purl.org/dc/elements/1.1/');
+                $author=trim($xp->evaluate('string(dc:creator)',$item));
+                if($author===''||mb_strlen($author)>300||preg_match('/[\x00-\x1f\x7f]/',$author))throw new \InvalidArgumentException('II_ECON_ATTRIBUTION_REQUIRED');
+                if(isset($u['query'])||isset($u['fragment'])||!preg_match('#^/[0-9]{4}/[0-9]{2}/[0-9]{2}/[^/]+/$#D',$u['path']??''))throw new \InvalidArgumentException('II_ECON_INDEPENDENT_LINK');
+                $data['kind']='INDEPENDENT_HEADLINE_METADATA';
+                $data['author']=$author;$data['publisher']='Global Voices';$data['rights_reference']=self::INDEPENDENT_RIGHTS;
+                $data['usage_scope']='LOCAL_HEADLINE_METADATA_ONLY_NO_TRAINING';
+            }
+            $payload=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
             $key=hash('sha256',$link);$hash=hash('sha256',$payload);
             $rows[$key.$hash]=['event_key'=>$key,'version_hash'=>$hash,'category'=>$spec[1],'title'=>$title,'source_url'=>$link,'published_at'=>$published->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'),'payload'=>$payload];
         }
