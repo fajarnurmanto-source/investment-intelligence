@@ -36,6 +36,7 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
     Route::middleware(['auth', EnsureResearchRole::class])->group(function (): void {
 
         Route::get('/dashboard', [ProductDashboardController::class, 'index'])->name('dashboard');
+        Route::get('/product-readiness', [\App\Http\Controllers\ProductReadinessController::class,'index'])->name('product-readiness');
         // Local-user BYOK; no provider key or market payload leaves this device.
         Route::get('/data-sources', [LocalByokController::class, 'index'])->name('byok.index');
         Route::get('/ai-settings', [\App\Http\Controllers\CloudAiSettingsController::class,'index'])->name('cloud-ai.index');

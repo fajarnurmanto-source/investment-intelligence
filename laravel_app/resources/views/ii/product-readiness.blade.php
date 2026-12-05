@@ -1,0 +1,47 @@
+@extends('ii.layout')
+@section('title','Kesiapan penelitian')
+@section('surface','ii-light-content')
+@section('content')
+<div style="max-width:1180px;margin:auto;display:grid;gap:18px;min-width:0">
+<header class="panel">
+<h1>Kesiapan penelitian</h1>
+<p>Belum siap untuk prediksi investasi terverifikasi. Data tersimpan, hasil simulasi dan penerimaan ilmiah adalah tiga hal berbeda.</p>
+<p class="caption">Pemeriksaan lokal {{ $r['observed_at'] }} UTC. Tidak mengirim permintaan sumber atau mengubah konfigurasi.</p>
+<a href="{{ route('ii.dashboard') }}">Kembali ke Dashboard</a>
+</header>
+<section class="panel">
+<h2>Bukti tersimpan</h2><p class="caption">Jumlah baris per penyimpanan, bukan jumlah saham unik atau bukti kelengkapan data.</p>
+@php($names=['ii_global_history_prices'=>'Harga global','ii_twse_history'=>'Harga Taiwan','ii_idx_evidence_batches'=>'Arsip IDX','ii_official_market_reference_archives'=>'Arsip referensi','ii_sec_fundamental_archives'=>'Arsip SEC resmi','ii_sec_uploaded_archives'=>'Arsip SEC unggahan','ii_economic_event_versions'=>'Versi publikasi','ii_temporal_observations'=>'Observasi temporal','ii_pit_feature_snapshots'=>'Snapshot riset','ii_pit_context_packages'=>'Konteks riset','ii_pit_outcome_labels'=>'Label hasil','ii_validation_protocols'=>'Protokol prospektif','ii_shadow_decision_events'=>'Catatan shadow'])
+<div class="tablewrap"><table><thead><tr><th>Jenis bukti</th><th>Jumlah</th></tr></thead><tbody>
+@foreach($r['counts'] as $key=>$count)<tr><td>{{ $names[$key] ?? $key }}</td><td>{{ $count ?? 'Perlu ditinjau' }}</td></tr>@endforeach
+</tbody></table></div>
+</section>
+<section class="panel"><h2>Kontinuitas sumber</h2>
+<p>Kontak SEC: {{ $r['sec_contact_configured_in_process'] ? 'Tersedia pada proses ini' : 'Belum tersedia pada proses ini' }}. Status kontak bukan bukti hak akses.</p>
+<p>Kandidat berita: {{ $r['news']['candidate_count'] ?? 'Belum terverifikasi' }}. Kandidat bukan sumber yang telah disetujui.</p>
+<p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
+<div class="tablewrap"><table><thead><tr><th>Sumber</th><th>Status terakhir</th><th>Versi tersimpan</th><th>Bukti batch terjadwal</th></tr></thead><tbody>
+@foreach(($r['economic']['feeds'] ?? []) as $f)
+<tr><td>{{ $f['provider'] }}</td><td>{{ $f['last_run'] ?? 'Belum berjalan' }} @if($f['cost_stop']) · Biaya dihentikan @endif @if($f['last_reason']) · {{ $f['last_reason'] }} @endif</td><td>{{ $f['stored_versions'] }}</td><td>{{ $f['latest_scheduled_receipt']['integrity'] ?? 'Belum ada' }}</td></tr>
+@endforeach
+</tbody></table></div>
+<p class="caption">Bukti batch mencatat jalur perintah, bukan pengesahan scheduler sistem operasi.</p>
+<div class="tablewrap"><table><thead><tr><th>Antrean historis</th><th>Kebijakan</th><th>Pekerjaan tersimpan</th></tr></thead><tbody>
+@foreach($r['queues'] as $source=>$q)<tr><td>{{ $source }}</td><td>{{ $q===null?'Perlu ditinjau':($q['enabled']?'Aktif':'Nonaktif') }}</td><td>@foreach(($q['jobs'] ?? []) as $state=>$count){{ $state }}: {{ $count }} · @endforeach</td></tr>@endforeach
+</tbody></table></div>
+</section>
+<section class="panel"><h2>Penelitian prospektif</h2>
+<p>Kandidat fold: {{ $r['validation']['fold_candidates'] ?? 'Belum terverifikasi' }}. Bukan hasil pengujian model nyata.</p>
+@forelse($r['recent_protocols_max5'] as $p)
+@if($p)<p>Protokol #{{ $p['protocol_id'] }} · {{ $p['status'] }} · {{ $p['audit']['phase'] }} · {{ $p['audit']['shadow_matured'] }}/{{ $p['audit']['shadow_issued'] }} outcome.</p>@else<p>Protokol perlu ditinjau.</p>@endif
+@empty<p>Belum ada protokol penelitian tersimpan.</p>@endforelse
+<p>Keputusan: ABSTAIN. Tidak ada izin prediksi, pelatihan atau transaksi otomatis.</p>
+</section>
+<section class="panel"><h2>Persyaratan penyelesaian master roadmap</h2>
+<div class="tablewrap"><table><thead><tr><th>Kapabilitas</th><th>Status</th><th>Bukti yang masih diperlukan</th></tr></thead><tbody>
+@foreach($r['gaps'] as $g)<tr><td>{{ $g['id'] }} — {{ $g['name'] }}</td><td>{{ $g['status']==='OPEN'?'Terbuka':'Diterima dalam lingkup terdokumentasi' }}</td><td>{{ $g['remaining'] }}</td></tr>@endforeach
+</tbody></table></div>
+@if($r['probe_errors'])<p>Beberapa pemeriksaan memerlukan tinjauan: {{ implode(', ',array_keys($r['probe_errors'])) }}.</p>@endif
+<p class="caption" style="overflow-wrap:anywhere">Hash laporan: {{ $r['report_sha256'] }}</p></section>
+</div>
+@endsection

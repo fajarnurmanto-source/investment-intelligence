@@ -739,3 +739,13 @@ Artisan::command('ii:shadow-continuity {action : enable|disable|status|tick|sche
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_SHADOW_CONTINUITY_FAILED');return 1;}
 })->purpose('Opt-in prospective shadow abstention and exact local outcome monitoring');
 Schedule::command('ii:shadow-continuity scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_shadow_continuity_policies'));
+
+
+Artisan::command('ii:product-readiness {--user=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_FINAL_READINESS_OWNER');
+  $r=app(\App\Services\IntegratedProductReadiness::class)->inspect($owner);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error('II_FINAL_READINESS_FAILED');return 1;}
+})->purpose('Read-only integrated local acceptance inventory; never grants model admission');

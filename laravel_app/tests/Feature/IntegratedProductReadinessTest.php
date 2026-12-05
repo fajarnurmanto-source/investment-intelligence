@@ -1,0 +1,29 @@
+<?php
+namespace Tests\Feature;
+use App\Models\User;
+use App\Services\IntegratedProductReadiness;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+final class IntegratedProductReadinessTest extends TestCase{
+ use RefreshDatabase;
+ public function test_owner_checkpoint_is_read_only_and_keeps_admission_closed():void{
+    $u=User::factory()->create(['ii_research_role'=>'analyst']);
+    DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+    Http::preventStrayRequests();Http::fake();
+    $s=app(IntegratedProductReadiness::class);$r=$s->inspect($u->id);
+    self::assertCount(12,$r['gaps']);self::assertSame('HOLD_FULL_PRODUCT_ACCEPTANCE',$r['status']);
+    self::assertSame(0,$r['counts']['ii_pit_feature_snapshots']);self::assertSame(0,$r['counts']['ii_pit_outcome_labels']);
+    self::assertSame([],$r['probe_errors']);self::assertSame('NOT_STORED',$r['twse_profile']['status']);
+    self::assertFalse($r['predictive_admitted']);self::assertFalse($r['model_training_admitted']);self::assertFalse($r['trading_authorized']);
+    self::assertSame(11,count(array_filter($r['gaps'],fn($g)=>$g['status']==='OPEN')));
+    $this->actingAs($u)->get(route('ii.product-readiness'))->assertOk()->assertSee('Kesiapan penelitian')->assertSee('ABSTAIN')->assertSee('GAP-12')->assertHeader('Cache-Control','no-store, private');
+    $this->artisan('ii:product-readiness',['--user'=>$u->id])->assertSuccessful();
+    self::assertDatabaseCount('ii_pit_feature_snapshots',0);self::assertDatabaseCount('ii_shadow_decision_events',0);
+    Http::assertNothingSent();
+    $other=User::factory()->create(['ii_research_role'=>'analyst']);
+    $this->actingAs($other)->get(route('ii.product-readiness'))->assertForbidden();
+    $this->expectExceptionMessage('II_FINAL_READINESS_OWNER');$s->inspect($other->id);
+ }
+}
