@@ -19,7 +19,7 @@ final class EconomicEventContinuityTest extends TestCase{
   Http::fake([
    EconomicEventWarehouse::SOURCES['BLS_CPI'][0]=>Http::response('',402),
    EconomicEventWarehouse::SOURCES['BLS_EMPLOYMENT'][0]=>Http::response('',429),
-   EconomicEventWarehouse::SOURCES['FED_MONETARY'][0]=>Http::response($xml,200)
+   EconomicEventWarehouse::SOURCES['FED_MONETARY'][0]=>fn()=>Http::response($xml,200)
   ]);
   $s=app(EconomicEventContinuity::class);
   self::assertSame('DISABLED',$s->tick($u->id)['status']);Http::assertNothingSent();
@@ -33,7 +33,10 @@ final class EconomicEventContinuityTest extends TestCase{
   $s->configure($u->id,false);$this->travel(2)->days();
   self::assertSame('DISABLED',$s->tick($u->id)['status']);
   $s->configure($u->id,true);
-  self::assertSame('STORED',$s->tick($u->id)['status']);
+  $second=$s->tick($u->id);
+  self::assertSame('FED_MONETARY',$second['provider']);
+  self::assertSame('STORED',$second['status']);
+  self::assertSame(0,$second['inserted']);
   self::assertSame('BLOCKED_COST',DB::table('ii_economic_feed_runs')->where('provider','BLS_CPI')->value('status'));
   self::assertSame(1,DB::table('ii_economic_event_versions')->count());
   Http::assertSentCount(4);
