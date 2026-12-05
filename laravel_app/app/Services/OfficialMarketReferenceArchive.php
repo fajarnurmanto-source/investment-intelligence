@@ -20,6 +20,7 @@ final class OfficialMarketReferenceArchive
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&$subject==='ALL')return TwseMonthlyRevenueEvidence::URL;
+  if($source===TwseIndexObservation::SOURCE&&$subject==='ALL')return TwseIndexObservation::URL;
   if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
@@ -36,6 +37,8 @@ final class OfficialMarketReferenceArchive
    $rows=TwseBalanceEvidence::normalize($j);
   }elseif($source===TwseMonthlyRevenueEvidence::SOURCE){
    $rows=TwseMonthlyRevenueEvidence::normalize($j);
+  }elseif($source===TwseIndexObservation::SOURCE){
+   $rows=TwseIndexObservation::normalize($j);
   }elseif($source==='TWSE_ISSUER_PROFILES'){
    $rows=IssuerReferenceProfiles::twse($j);
   }elseif(in_array($source,CorporateLifecycleSources::SOURCES,true)){
@@ -87,6 +90,7 @@ final class OfficialMarketReferenceArchive
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
   if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
+  if($source===TwseIndexObservation::SOURCE&&($rights!==TwseIndexObservation::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_INDEX_OPEN_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
@@ -127,7 +131,7 @@ final class OfficialMarketReferenceArchive
     $next=$s==='BLOCKED_COST'?null:now('UTC')->addDay()->format('Y-m-d H:i:s');
     $q->update(['status'=>$s,'next_at'=>$next]);
     // Do not return/log arbitrary exception text, raw payloads, contact or credentials.
-    $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT'];
+    $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT','II_TWSE_INDEX_OPEN_SCHEMA','II_TWSE_INDEX_OPEN_DATE','II_TWSE_INDEX_OPEN_VALUE','II_TWSE_INDEX_OPEN_OHLC'];
     $reason=match(true){
      $e instanceof \Illuminate\Http\Client\ConnectionException=>'II_CONNECTION_FAILED',
      $e instanceof \JsonException=>'II_OFFICIAL_REFERENCE_JSON',
