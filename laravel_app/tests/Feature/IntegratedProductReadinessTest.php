@@ -16,6 +16,8 @@ final class IntegratedProductReadinessTest extends TestCase{
     self::assertCount(12,$r['gaps']);self::assertSame('HOLD_FULL_PRODUCT_ACCEPTANCE',$r['status']);
     self::assertSame(0,$r['counts']['ii_pit_feature_snapshots']);self::assertSame(0,$r['counts']['ii_pit_outcome_labels']);
     self::assertSame([],$r['probe_errors']);self::assertSame('NOT_STORED',$r['twse_profile']['status']);self::assertSame('NOT_STORED',$r['twse_income']['status']);
+    self::assertFalse($r['twse_daily_cycle']['enabled']);self::assertSame('DISABLED',$r['twse_daily_cycle']['status']);self::assertSame('DISABLED',$r['twse_research_plan']['status']);
+    self::assertFalse($r['queues']['TWSE_BALANCE_GENERAL']['enabled']);self::assertSame('NOT_STORED',$r['twse_balance']['status']);
     self::assertFalse($r['predictive_admitted']);self::assertFalse($r['model_training_admitted']);self::assertFalse($r['trading_authorized']);
     self::assertSame(11,count(array_filter($r['gaps'],fn($g)=>$g['status']==='OPEN')));
     $this->actingAs($u)->get(route('ii.product-readiness'))->assertOk()->assertSee('Kesiapan penelitian')->assertSee('ABSTAIN')->assertSee('GAP-12')->assertSee('Laporan laba rugi TWSE')->assertHeader('Cache-Control','no-store, private');
