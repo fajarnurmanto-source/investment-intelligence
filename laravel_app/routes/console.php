@@ -775,3 +775,13 @@ Artisan::command('ii:prospective-pair {target} {benchmark} {--user=} {--source=T
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PAIR_FAILED');return 1;}
 })->purpose('Preview or explicitly store a current cutoff comparable research pair; no model admission');
+
+
+Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TWSE_BALANCE_OWNER');
+  $r=app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+ }catch(\Throwable){$this->error('II_TWSE_BALANCE_FAILED');return 1;}
+})->purpose('Read verified local reported balance sheet observation; no valuation admission');
