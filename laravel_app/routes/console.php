@@ -661,3 +661,13 @@ Artisan::command('ii:issuer-profile {identity} {--user=} {--as-of=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_ISSUER_PROFILE_FAILED');return 1;}
 })->purpose('Read source-specific issuer industry and registration evidence, not historical identity');
+
+
+Artisan::command('ii:integrated-event-research {--user=} {--cluster=} {--identity=} {--price-source=} {--as-of=} {--days=7} {--post=3} {--benchmark=} {--benchmark-source=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_INTEGRATED_EVENT_OWNER');
+  $r=app(\App\Services\IntegratedEventResearch::class)->report($owner,(string)$this->option('cluster'),(string)$this->option('identity'),(string)$this->option('price-source'),(string)$this->option('as-of'),(int)$this->option('days'),(int)$this->option('post'),$this->option('benchmark'),$this->option('benchmark-source'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_INTEGRATED_EVENT_RESEARCH_FAILED');return 1;}
+})->purpose('Join local cluster, evidence dossier and separate publication-window studies; no causal claim');
