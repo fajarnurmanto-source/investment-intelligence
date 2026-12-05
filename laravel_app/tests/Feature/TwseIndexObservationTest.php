@@ -50,4 +50,53 @@ final class TwseIndexObservationTest extends TestCase
             try{TwseIndexObservation::normalize($invalid);self::fail('Invalid price-index rows accepted');}catch(\RuntimeException $e){self::assertStringStartsWith('II_TWSE_INDEX_OPEN_',$e->getMessage());}
         }
     }
+
+    public function test_daily_continuity_retains_previous_month_and_cutoff_and_stops_cost():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-31 12:00:00','UTC'));
+        $rows=[['Date'=>'1151231','OpeningIndex'=>'41000.00','HighestIndex'=>'42000.00','LowestIndex'=>'40900.00','ClosingIndex'=>'41500.00']];
+        $status=200;
+        Http::preventStrayRequests();
+        Http::fake([TwseIndexObservation::URL=>function()use(&$rows,&$status){return Http::response(json_encode($rows,JSON_THROW_ON_ERROR),$status);}]);
+        $a=app(OfficialMarketReferenceArchive::class);
+        $q=app(\App\Services\ExtendedHistoryQueue::class);
+        $s=TwseIndexObservation::SOURCE;$rights=TwseIndexObservation::RIGHTS;
+        $first=$a->acquire($u->id,$s,'ALL',$rights);
+        self::assertSame('STORED',$first['status']);
+        self::assertSame(1,$q->seed($u->id,$s)['inserted']);
+        self::assertTrue($q->configure($u->id,$s,true,$rights)['enabled']);
+        self::assertSame('ALREADY_STORED',$q->tick($u->id,$s)['status']);
+        self::assertSame(1,\App\Services\ExtendedHistoryQueue::referenceIntervalDays($s));
+        Http::assertSentCount(1);
+        $this->travel(4)->days();
+        $rows[0]['Date']='1160104';
+        $next=$q->tick($u->id,$s);
+        self::assertSame('STORED',$next['status']);
+        self::assertNotSame($first['source_sha256'],$next['source_sha256']);
+        $h=$a->indexHistory($u->id);
+        self::assertSame(2,$h['total_observations']);
+        self::assertSame('2027-01-04',$h['versions'][0]['rows'][0]['date']);
+        self::assertSame('2026-12-31',$h['versions'][1]['rows'][0]['date']);
+        self::assertSame($first['source_sha256'],$h['versions'][1]['source_sha256']);
+        self::assertFalse($h['calendar_complete_verified']);
+        self::assertFalse($h['benchmark_verified']);
+        self::assertFalse($h['total_return_verified']);
+        self::assertFalse($h['model_training_admitted']);
+        self::assertSame(0,$h['requests']);
+        $prior=$a->indexHistory($u->id,'2027-01-04');
+        self::assertSame(1,$prior['total_observations']);
+        self::assertSame($first['source_sha256'],$prior['versions'][0]['source_sha256']);
+        $this->artisan('ii:taiex-history',['--user'=>$u->id,'--as-of'=>'2027-01-04'])->assertSuccessful();
+        Http::assertSentCount(2);
+        $this->travel(1)->days();$status=402;
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,$s)['status']);
+        self::assertSame('BLOCKED_COST',$q->status($u->id,$s)['provider_status']);
+        $this->travel(2)->days();
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,$s)['status']);
+        self::assertSame(2,$a->indexHistory($u->id)['total_observations']);
+        Http::assertSentCount(3);
+    }
 }

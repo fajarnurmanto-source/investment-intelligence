@@ -372,6 +372,16 @@ Artisan::command('ii:official-market-reference {action : acquire|read|issuer|com
  }catch(\Throwable){$this->error('II_OFFICIAL_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Archive official SEC mappings and TWSE observed index sessions; no historical certification');
 
+Artisan::command('ii:taiex-history {--user=} {--as-of=} {--page=1}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $page=filter_var($this->option('page'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
+  if(!$owner||!$page)throw new \InvalidArgumentException('II_TWSE_INDEX_HISTORY_SCOPE');
+  $r=app(\App\Services\OfficialMarketReferenceArchive::class)->indexHistory($owner,$this->option('as-of'),$page);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TWSE_INDEX_HISTORY_FAILED');return 1;}
+})->purpose('Read local official TAIEX price-index snapshots; no benchmark or total-return admission');
+
 Artisan::command('ii:temporal-evidence {--user=} {--domain=} {--source=} {--subject=} {--as-of=} {--page=1}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
