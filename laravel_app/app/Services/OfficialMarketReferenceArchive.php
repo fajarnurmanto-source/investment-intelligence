@@ -122,7 +122,8 @@ final class OfficialMarketReferenceArchive
     return ['status'=>'STORED','observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'requests'=>1,'predictive_admitted'=>false];
    }catch(\Throwable $e){
     $s=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
-    $q->update(['status'=>$s,'next_at'=>$s==='BLOCKED_COST'?null:now('UTC')->addDay()]);
+    $next=$s==='BLOCKED_COST'?null:now('UTC')->addDay()->format('Y-m-d H:i:s');
+    $q->update(['status'=>$s,'next_at'=>$next]);
     // Do not return/log arbitrary exception text, raw payloads, contact or credentials.
     $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT'];
     $reason=match(true){
@@ -131,7 +132,6 @@ final class OfficialMarketReferenceArchive
      in_array($e->getMessage(),$known,true)=>$e->getMessage(),
      default=>'II_OFFICIAL_REFERENCE_REVIEW_REQUIRED'
     };
-    $next=$q->value('next_at');
     \Illuminate\Support\Facades\Log::warning('II_OFFICIAL_REFERENCE_ATTEMPT_FAILED',['source'=>$source,'stage'=>$stage,'reason'=>$reason,'status'=>$s,'next_at'=>$next]);
     return ['status'=>$s,'failure_stage'=>$stage,'reason'=>$reason,'next_at'=>$next,'requests'=>1,'local_available'=>$local!==null,'predictive_admitted'=>false];
    }
