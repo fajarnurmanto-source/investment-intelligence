@@ -62,6 +62,7 @@ class ZeroCostAcquisitionPolicy
         if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
         if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
         if ((string)$uri===IssuerReferenceProfiles::TWSE_URL) return;
+        if ((string)$uri===TwseIncomeEvidence::URL) return;
         if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;

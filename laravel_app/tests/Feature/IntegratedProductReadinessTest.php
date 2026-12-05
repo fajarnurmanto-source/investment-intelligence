@@ -15,10 +15,10 @@ final class IntegratedProductReadinessTest extends TestCase{
     $s=app(IntegratedProductReadiness::class);$r=$s->inspect($u->id);
     self::assertCount(12,$r['gaps']);self::assertSame('HOLD_FULL_PRODUCT_ACCEPTANCE',$r['status']);
     self::assertSame(0,$r['counts']['ii_pit_feature_snapshots']);self::assertSame(0,$r['counts']['ii_pit_outcome_labels']);
-    self::assertSame([],$r['probe_errors']);self::assertSame('NOT_STORED',$r['twse_profile']['status']);
+    self::assertSame([],$r['probe_errors']);self::assertSame('NOT_STORED',$r['twse_profile']['status']);self::assertSame('NOT_STORED',$r['twse_income']['status']);
     self::assertFalse($r['predictive_admitted']);self::assertFalse($r['model_training_admitted']);self::assertFalse($r['trading_authorized']);
     self::assertSame(11,count(array_filter($r['gaps'],fn($g)=>$g['status']==='OPEN')));
-    $this->actingAs($u)->get(route('ii.product-readiness'))->assertOk()->assertSee('Kesiapan penelitian')->assertSee('ABSTAIN')->assertSee('GAP-12')->assertHeader('Cache-Control','no-store, private');
+    $this->actingAs($u)->get(route('ii.product-readiness'))->assertOk()->assertSee('Kesiapan penelitian')->assertSee('ABSTAIN')->assertSee('GAP-12')->assertSee('Laporan laba rugi TWSE')->assertHeader('Cache-Control','no-store, private');
     $this->artisan('ii:product-readiness',['--user'=>$u->id])->assertSuccessful();
     self::assertDatabaseCount('ii_pit_feature_snapshots',0);self::assertDatabaseCount('ii_shadow_decision_events',0);
     Http::assertNothingSent();

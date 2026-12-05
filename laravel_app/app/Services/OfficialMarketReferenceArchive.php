@@ -17,6 +17,7 @@ final class OfficialMarketReferenceArchive
  public static function spec(string $source,string $subject):string{
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
+  if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
@@ -27,7 +28,9 @@ final class OfficialMarketReferenceArchive
   if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
-  if($source==='TWSE_ISSUER_PROFILES'){
+  if($source===TwseIncomeEvidence::SOURCE){
+   $rows=TwseIncomeEvidence::normalize($j);
+  }elseif($source==='TWSE_ISSUER_PROFILES'){
    $rows=IssuerReferenceProfiles::twse($j);
   }elseif(in_array($source,CorporateLifecycleSources::SOURCES,true)){
    $rows=CorporateLifecycleSources::normalize($source,$subject,$j);
@@ -112,6 +115,17 @@ final class OfficialMarketReferenceArchive
  public function lifecycleHistory(int $owner,string $source,string $subject,?string $identity=null,?string $asOf=null,int $page=1):array{
   $this->owner($owner);$url=self::spec($source,$subject);
   if(!in_array($source,CorporateLifecycleSources::SOURCES,true)||$page<1||$page>10000||($identity!==null&&(in_array($source,['SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)))||($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
+  return $this->referenceHistory($owner,$source,$subject,$identity,$asOf,$page);
+ }
+ /** Bounded, source-reported income versions; not original filing vintages. */
+ public function incomeHistory(int $owner,string $identity,?string $asOf=null,int $page=1):array{
+  $this->owner($owner);
+  if(!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)||$page<1||$page>10000||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_INCOME_HISTORY_SCOPE');
+  $r=$this->referenceHistory($owner,TwseIncomeEvidence::SOURCE,'ALL',$identity,$asOf,$page);
+  return $r+['identity'=>$identity,'as_of'=>$asOf,'original_filing_vintage_verified'=>false,'ttm_verified'=>false,'model_training_admitted'=>false];
+ }
+ private function referenceHistory(int $owner,string $source,string $subject,?string $identity,?string $asOf,int $page):array{
+  $url=self::spec($source,$subject);
   $history=app(TemporalEvidence::class)->history($owner,'REFERENCE',$source,$subject,$asOf,$page,5);
   $total=$history['total_observations'];$versions=[];
   foreach($history['observations'] as $obs){
@@ -120,8 +134,8 @@ final class OfficialMarketReferenceArchive
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
    $r=self::normalize($source,$subject,$raw);
-   $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>($v['candidate_identity']??null)===$identity));
-   $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rows'=>$rows,'observations'=>count($rows)];
+   $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>($source===TwseIncomeEvidence::SOURCE?($v['identity']??null):($v['candidate_identity']??null))===$identity));
+   $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'rows'=>$rows,'observations'=>count($rows)];
   }
   return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'total_observations'=>$total,'historical_recurrence_complete'=>false,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
  }

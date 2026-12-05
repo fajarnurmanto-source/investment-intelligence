@@ -70,6 +70,14 @@ final class UnifiedPitContext
                 'macro'=>$p['macro'],'country_context'=>$p['country_context'],'issuer_profile'=>$profile,'notice_dossier'=>$dossier,
                 'notice_selection'=>'EXPLICIT_LOCAL_METADATA_NOT_COMPLETE_CORPUS','issues'=>$issues,'status'=>'RESEARCH_ONLY',
                 'point_in_time_verified'=>false,'historical_identity_verified'=>false,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+            // Optional source-specific reported-period evidence. Never replace SEC ratios,
+            // reinterpret cumulative reporting as single quarter, or mutate existing packages.
+            if(str_ends_with($identity,'@XTAI')){
+                try{
+                    $tw=app(TwseIncomeEvidence::class)->inspect($owner,$identity,$cutoff);
+                    if($tw['status']==='SOURCE_REPORTED_PERIOD_RESEARCH_ONLY')$payload['twse_income_evidence']=$tw;
+                }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_INCOME_REVIEW';}
+            }
             $json=$this->json($payload);$hash=hash('sha256',$json);
             DB::table('ii_pit_context_packages')->insertOrIgnore(['user_id'=>$owner,'snapshot_id'=>$snapshotId,'context_sha256'=>$hash,'payload'=>$json,'created_at'=>now('UTC')]);
             return $this->read($owner,(int)DB::table('ii_pit_context_packages')->where(['user_id'=>$owner,'context_sha256'=>$hash])->value('id'));
