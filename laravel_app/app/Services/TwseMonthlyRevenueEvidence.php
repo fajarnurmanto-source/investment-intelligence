@@ -36,7 +36,13 @@ final class TwseMonthlyRevenueEvidence
             foreach(self::FIELDS as $k=>$field){
                 $v=$r[$field];
                 if($v===null||$v===''){$values[$k]=null;continue;}
-                if(!is_string($v)||!preg_match('/^-?[0-9]{1,20}(?:\.[0-9]{1,8})?$/D',$v))throw new \RuntimeException('II_TWSE_REVENUE_DECIMAL');
+                // Published percentage strings can have full floating-point
+                // precision. Preserve them exactly, without converting to float.
+                // Monetary fields retain the stricter existing decimal bound.
+                $pattern=str_ends_with($k,'_pct_reported')
+                    ?'/^-?[0-9]{1,20}(?:\.[0-9]{1,32})?$/D'
+                    :'/^-?[0-9]{1,20}(?:\.[0-9]{1,8})?$/D';
+                if(!is_string($v)||!preg_match($pattern,$v))throw new \RuntimeException('II_TWSE_REVENUE_DECIMAL');
                 $values[$k]=$v;
             }
             if($values['monthly_revenue_reported']===null)throw new \RuntimeException('II_TWSE_REVENUE_MISSING_AMOUNT');
