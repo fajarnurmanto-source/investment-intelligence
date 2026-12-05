@@ -85,7 +85,7 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
-  if(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
+  if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
@@ -168,7 +168,6 @@ final class OfficialMarketReferenceArchive
    if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
-   if(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$a->rights_reference!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \RuntimeException('II_TWSE_LIFECYCLE_RIGHTS');
    if($source===TwseBalanceEvidence::SOURCE&&$a->rights_reference!==TwseBalanceEvidence::RIGHTS)throw new \RuntimeException('II_TWSE_BALANCE_HISTORY_RIGHTS');
    $r=self::normalize($source,$subject,$raw);
    $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>(in_array($source,[TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE],true)?($v['identity']??null):($v['candidate_identity']??null))===$identity));
