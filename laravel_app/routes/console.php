@@ -133,7 +133,8 @@ Artisan::command('ii:twse-cycle {action : enable|disable|run|scheduled} {--user=
     } catch (\Throwable) { $this->error('II_TWSE_CYCLE_FAILED'); return 1; }
 })->purpose('Manage official TWSE open-data acquisition');
 
-Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping();
+// Single owner, one bounded request, inner 120s lock and durable retry lease.
+Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping(5);
 
 Artisan::command('ii:free-source-registry', function () {
     $this->line(json_encode(app(\App\Services\FreeResearchSourceRegistry::class)->sources(),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
@@ -630,7 +631,8 @@ Artisan::command('ii:economic-continuity {action : enable|disable|status|tick|sc
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_ECON_CONTINUITY_FAILED');return 1;}
 })->purpose('Opt-in recurring reviewed economic notices; one eligible feed per tick');
-Schedule::command('ii:economic-continuity scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_economic_continuity_policies'));
+// Single owner, one eligible feed, inner 180s lock and durable provider lease.
+Schedule::command('ii:economic-continuity scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_economic_continuity_policies'));
 
 
 Artisan::command('ii:news-discovery {action : enable|disable|status|tick|scheduled} {--user=}',function(){
@@ -655,7 +657,8 @@ Artisan::command('ii:news-discovery {action : enable|disable|status|tick|schedul
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_DISCOVERY_FAILED');return 1;}
 })->purpose('Discover metadata from exact reviewed directory; never fetch or admit candidates');
-Schedule::command('ii:news-discovery scheduled')->hourly()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_news_discovery_policies'));
+// Single owner, one bounded directory read, inner 120s lock and durable provider lease.
+Schedule::command('ii:news-discovery scheduled')->hourly()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_news_discovery_policies'));
 
 
 Artisan::command('ii:news-qualification {--user=}',function(){
