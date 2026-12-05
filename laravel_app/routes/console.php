@@ -326,7 +326,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED','ECB_EXR'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }
@@ -566,3 +566,23 @@ Artisan::command('ii:twse-research {action : enable|disable|status|collect|sched
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TWSE_RESEARCH_FAILED');return 1;}
 })->purpose('Owner-opted local prospective research collection without external requests');
 Schedule::command('ii:twse-research scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_twse_research_plans'));
+
+
+Artisan::command('ii:ecb-source-health {--user=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_ECB_HEALTH_OWNER');
+  $this->line(json_encode(app(\App\Services\EcbSourceHealth::class)->inspect($owner),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_ECB_HEALTH_FAILED');return 1;}
+})->purpose('Read local ECB source freshness, integrity and queue status; no requests');
+
+
+Artisan::command('ii:event-clusters {--user=} {--as-of=} {--days=7}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $days=filter_var($this->option('days'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>30]]);
+  if(!$owner||!$days)throw new \InvalidArgumentException('II_EVENT_CLUSTER_SCOPE');
+  $r=app(\App\Services\LocalEventClusters::class)->report($owner,(string)($this->option('as-of')?:now('UTC')->toDateString()),$days);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_EVENT_CLUSTER_FAILED');return 1;}
+})->purpose('Bounded local event headline groups at exclusive UTC cutoff, no network or AI');

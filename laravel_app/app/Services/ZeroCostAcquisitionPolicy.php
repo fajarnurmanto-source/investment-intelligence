@@ -49,6 +49,10 @@ class ZeroCostAcquisitionPolicy
             && UnifiedHistoricalMarketData::date($m[3].'-'.$m[1].'-'.$m[2]) && $m[3].'-'.$m[1].'-'.$m[2]>='2015-01-01' && $m[3].'-'.$m[1].'-'.$m[2]<gmdate('Y-m-d'))return;
         if ((string)$uri===MarketHistoryRawPilot::URL) return;
         if ((string)$uri===TwseDailySource::URL) return;
+        if ($host==='data-api.ecb.europa.eu') {
+            if (EcbReferenceRates::allowed((string)$uri)) return;
+            throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
+        }
         if ($host==='api.finmindtrade.com' && $path==='/api/v4/data' && preg_match('/^dataset=TaiwanStockPrice&data_id=[0-9]{4}&start_date=([0-9]{4}-[0-9]{2})-01&end_date=([0-9]{4}-[0-9]{2})-([0-9]{2})$/D',$query,$m) && $m[1]===$m[2]) { $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$m[1].'-01'); if ($d && $d->format('Y-m')===$m[1] && $d->format('t')===$m[3] && $m[1]>='2010-01' && $m[1]<now('Asia/Taipei')->format('Y-m')) return; }
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/afterTrading/STOCK_DAY' && preg_match('/^date=[0-9]{6}01&stockNo=[0-9]{4}&response=json$/D',$query)) return;
         foreach (EconomicEventWarehouse::SOURCES as $source) if ((string)$uri===$source[0]) return;

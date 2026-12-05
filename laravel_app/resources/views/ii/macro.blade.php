@@ -10,7 +10,7 @@
 @section('content')
     <p class="eyebrow">Pasar &amp; ekonomi</p>
     <h1>Ekonomi makro</h1>
-    <p class="lead">Pantau indikator ekonomi dari FRED dan pelajari perubahan dari waktu ke waktu.</p>
+    <p class="lead">Pantau indikator ekonomi, kurs referensi resmi dan publikasi ekonomi.</p>
     <div class="boundary"><strong>Konteks penelitian.</strong> Data makro bukan sinyal beli/jual. This product uses FRED data but is not endorsed or certified by the Federal Reserve Bank of St. Louis.</div>
     <section class="panel"><h2>Kalender dan berita ekonomi</h2><p class="muted">Bandingkan jadwal rilis, aktual, konsensus dan nilai sebelumnya pada sumber eksternal. Belum ada impor kalender atau berita otomatis.</p><p><a href="https://www.investing.com/economic-calendar" target="_blank" rel="noopener noreferrer">Kalender ekonomi</a> · <a href="https://www.federalreserve.gov/newsevents.htm" target="_blank" rel="noopener noreferrer">Federal Reserve</a> · <a href="https://www.bi.go.id/" target="_blank" rel="noopener noreferrer">Bank Indonesia</a> · <a href="https://www.bps.go.id/" target="_blank" rel="noopener noreferrer">BPS</a></p></section>
     <section class="panel" style="margin-top:16px"><h2>Publikasi ekonomi tersimpan</h2>
@@ -19,6 +19,17 @@
     @forelse($economicEvents['runs'] as $run)<p class="caption">{{ $run->provider }} · {{ $run->status }} · akses berikutnya {{ $run->next_at }} UTC</p>@empty<p>Belum ada akuisisi.</p>@endforelse
     @forelse($economicEvents['events'] as $event)<article style="border-top:1px solid var(--ii-border);padding:12px 0"><a href="{{ $event->source_url }}" target="_blank" rel="noopener noreferrer">{{ $event->title }}</a><p class="caption">{{ $event->provider }} · publikasi {{ $event->published_at }} UTC · diamati {{ $event->observed_at }} UTC</p></article>@empty<p>Belum ada publikasi tersimpan.</p>@endforelse
     @endif</section>
+    @if($ecbHealth!==null)
+    <section class="panel" style="margin-top:16px"><h2>Kurs referensi resmi ECB</h2>
+    <p class="caption">Source: ECB statistics. Mata uang per 1 EUR · untuk informasi, bukan harga transaksi. Data lokal; halaman ini tidak melakukan permintaan API.</p>
+    <p class="caption">Antrean: {{ $ecbHealth['queue']['enabled'] ? 'Aktif' : 'Nonaktif' }} · {{ $ecbHealth['queue']['provider_status'] }}</p>
+    <div class="tablewrap"><table><thead><tr><th>Mata uang</th><th>Kurs referensi</th><th>Tanggal</th><th>Kesegaran</th><th>Pengambilan terakhir</th></tr></thead><tbody>
+    @foreach($ecbHealth['series'] as $s)
+    <tr><td><a href="{{ $s['source_url'] }}" rel="noopener noreferrer">{{ $s['identity'] }}/EUR</a></td><td>{{ $s['value'] ?? '—' }}</td><td>{{ $s['latest_date'] ?? '—' }}</td><td>{{ match($s['state']){'RECENT_REFERENCE'=>'Referensi terkini (≤7 hari)','STALE_REFERENCE'=>'Referensi lama','REVIEW_REQUIRED'=>'Perlu pemeriksaan',default=>'Belum tersimpan'} }}</td><td>{{ $s['last_run'] ?? 'Belum ada' }} · {{ $s['observed_at'] ?? '—' }} UTC</td></tr>
+    @endforeach
+    </tbody></table></div>
+    <p class="caption"><a href="https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html" rel="noopener noreferrer">Kebijakan penggunaan ulang ECB</a> · Belum diizinkan untuk pelatihan model.</p></section>
+    @endif
     <div class="section-header">
         <h2>Ringkasan ekonomi</h2>
         @if(($rights['status'] ?? 'DENIED') === 'REVIEWED_ALLOWED_LOCAL_NONCOMMERCIAL')

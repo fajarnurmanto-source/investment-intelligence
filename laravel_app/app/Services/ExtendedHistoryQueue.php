@@ -13,7 +13,7 @@ final class ExtendedHistoryQueue
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
     }
     private function source(string $source):void{
-        if(!in_array($source,['IDX','FRED'],true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
+        if(!in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
     }
     private function lock(int $owner,string $source){
         return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
@@ -32,7 +32,7 @@ final class ExtendedHistoryQueue
     }
     public function seed(int $owner,string $source):array{
         $this->owner($owner);$this->source($source);
-        $ids=$source==='FRED'?array_keys(ExtendedMarketHistory::FRED):array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS)));
+        $ids=match($source){'FRED'=>array_keys(ExtendedMarketHistory::FRED),EcbReferenceRates::SOURCE=>EcbReferenceRates::CURRENCIES,default=>array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS)))};
         sort($ids,SORT_STRING);$n=0;
         foreach(array_chunk($ids,100) as $chunk){
             foreach($chunk as $id)ExtendedMarketHistory::spec($source,(string)$id);
@@ -48,18 +48,18 @@ final class ExtendedHistoryQueue
             if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
             if($p->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
-            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
+            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',$source===EcbReferenceRates::SOURCE?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
             $job=DB::table('ii_extended_history_jobs')->where('id',$j->id)->where($key);
             // Pre-commit a retry lease and provider throttle before network I/O.
             $job->update(['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
             $pol->update(['next_at'=>now('UTC')->addMinutes(5)]);
             try{
-                $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
+                $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,$source===EcbReferenceRates::SOURCE);
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;
                 if(in_array($status,['STORED','ALREADY_STORED'],true)){
-                    $job->update(['status'=>'STORED','attempts'=>$attempts,'next_at'=>null]);
+                    $job->update(['status'=>'STORED','attempts'=>$source===EcbReferenceRates::SOURCE?0:$attempts,'next_at'=>$source===EcbReferenceRates::SOURCE?now('UTC')->addDay():null]);
                     $pol->update(['status'=>'READY']);
                 }elseif($status==='BLOCKED_COST'){
                     $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);

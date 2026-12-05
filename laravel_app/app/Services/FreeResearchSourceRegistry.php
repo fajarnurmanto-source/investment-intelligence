@@ -12,6 +12,11 @@ final class FreeResearchSourceRegistry
             ['id'=>'twse_stock_day','market'=>'XTAI','kind'=>'monthly_history','url'=>'https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY','rights'=>'Owner-declared individual bulk permission; not redistribution','cost'=>'PUBLIC_NO_ACCOUNT_STOP_ON_PAYMENT','enabled'=>true],
             ['id'=>'finmind_daily','market'=>'XTAI','kind'=>'monthly_history','url'=>FinMindHistoryFallback::URL,'rights'=>FinMindHistoryFallback::RIGHTS,'cost'=>'ANONYMOUS_FREE_NONCOMMERCIAL','enabled'=>true],
             ['id'=>'twse_mi_index','market'=>'XTAI','kind'=>'dated_market_snapshot','url'=>'https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX','rights'=>'Bulk and commercial permission unverified','cost'=>'UNVERIFIED','enabled'=>false],
+            ['id'=>'ecb_exr','market'=>'MULTI','kind'=>'macro_reference_fx','url'=>EcbReferenceRates::url('USD'),'rights'=>EcbReferenceRates::RIGHTS,'cost'=>'PUBLIC_NO_ACCOUNT_STOP_ON_PAYMENT','enabled'=>true],
+            ['id'=>'worldmonitor','market'=>'MULTI','kind'=>'situational_intelligence','url'=>'https://www.worldmonitor.app/sources/finance/','rights'=>'Discovery only; upstream rights independent; API entitlement not approved','cost'=>'UNVERIFIED','enabled'=>false],
+            ['id'=>'gdelt_candidate','market'=>'MULTI','kind'=>'news_event_discovery','url'=>'https://www.gdeltproject.org/','rights'=>'Underlying article and dataset-specific rights pending','cost'=>'UNVERIFIED','enabled'=>false],
+            ['id'=>'world_bank_candidate','market'=>'MULTI','kind'=>'macro_statistics','url'=>'https://data.worldbank.org/','rights'=>'Indicator-specific source and reuse terms pending','cost'=>'UNVERIFIED','enabled'=>false],
+            ['id'=>'bis_candidate','market'=>'MULTI','kind'=>'macro_statistics','url'=>'https://data.bis.org/','rights'=>'Dataset-specific reuse terms pending','cost'=>'UNVERIFIED','enabled'=>false],
             ['id'=>'tpex_daily','market'=>'ROCO','kind'=>'daily_snapshot','url'=>'https://www.tpex.org.tw/openapi/','rights'=>'Dataset-specific permission unverified','cost'=>'UNVERIFIED','enabled'=>false],
         ];
         // Public/no-account is not proof of no quota. Record unknown explicitly.
