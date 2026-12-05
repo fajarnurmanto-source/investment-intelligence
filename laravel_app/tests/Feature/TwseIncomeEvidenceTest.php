@@ -43,4 +43,37 @@ final class TwseIncomeEvidenceTest extends TestCase{
     Http::assertSentCount(2);
     $this->expectExceptionMessage('II_TWSE_INCOME_DUPLICATE');TwseIncomeEvidence::normalize([$r,$r]);
  }
+
+ public function test_version_history_preserves_reported_period_revisions_without_vintage_claims():void{
+    $u=User::factory()->create(['ii_research_role'=>'analyst']);
+    DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+    $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+    $r=['出表日期'=>'1141120','年度'=>'114','季別'=>'3','公司代號'=>'2330','公司名稱'=>'Fixture issuer','營業收入'=>'100000.00','營業成本'=>'40000.00','營業毛利（毛損）'=>'60000.00','營業利益（損失）'=>'50000.00','本期淨利（淨損）'=>'40000.00','淨利（淨損）歸屬於母公司業主'=>'39000.00','基本每股盈餘（元）'=>''];
+    Http::preventStrayRequests();
+    Http::fake([TwseIncomeEvidence::URL=>function()use(&$r){return Http::response(json_encode([$r],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}]);
+    $a=app(OfficialMarketReferenceArchive::class);
+    $first=$a->acquire($u->id,TwseIncomeEvidence::SOURCE,'ALL',TwseIncomeEvidence::RIGHTS);
+    self::assertSame('STORED',$first['status']);
+    $this->travel(1)->days();
+    $r['出表日期']='1141121';$r['營業收入']='100001.00';
+    $second=$a->acquire($u->id,TwseIncomeEvidence::SOURCE,'ALL',TwseIncomeEvidence::RIGHTS,'',true);
+    self::assertSame('STORED',$second['status']);
+    $this->travel(1)->days();
+    $old=$a->incomeHistory($u->id,'2330@XTAI','2025-11-21');
+    self::assertSame(1,$old['total_observations']);self::assertSame($first['source_sha256'],$old['versions'][0]['source_sha256']);
+    $all=$a->incomeHistory($u->id,'2330@XTAI','2025-11-22');
+    self::assertSame(2,$all['total_observations']);self::assertSame($second['source_sha256'],$all['versions'][0]['source_sha256']);
+    self::assertSame('100001.00',$all['versions'][0]['rows'][0]['values']['revenue_reported']);
+    self::assertSame('100000.00',$all['versions'][1]['rows'][0]['values']['revenue_reported']);
+    self::assertSame(3,$all['versions'][0]['rows'][0]['quarter_reported']);
+    self::assertSame(TwseIncomeEvidence::RIGHTS,$all['versions'][0]['rights_reference']);
+    self::assertFalse($all['original_filing_vintage_verified']);self::assertFalse($all['model_training_admitted']);self::assertFalse($all['predictive_admitted']);
+    self::assertSame([],$a->incomeHistory($u->id,'2330@XTAI',null,2)['versions']);
+    self::assertSame([],$a->incomeHistory($u->id,'9999@XTAI')['versions'][0]['rows']);
+    $this->artisan('ii:twse-income',['identity'=>'2330@XTAI','--user'=>$u->id,'--history'=>true])->assertSuccessful();
+    Http::assertSentCount(2);
+    $other=User::factory()->create(['ii_research_role'=>'analyst']);
+    $this->expectExceptionMessage('II_OFFICIAL_REFERENCE_OWNER');$a->incomeHistory($other->id,'2330@XTAI');
+ }
 }
