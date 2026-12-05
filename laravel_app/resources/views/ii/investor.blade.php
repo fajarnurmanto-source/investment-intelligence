@@ -3,7 +3,7 @@
 @section('surface','ii-light-content')
 @push('styles')
 <style>
-.investor{display:grid;gap:18px;max-width:1180px;margin:auto;min-width:0}.investor .scope{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end}.investor .scope .field{margin:0}.investor .panel{min-width:0}.investor .evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.investor .evidence article{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}.investor .steps{display:flex;flex-wrap:wrap;gap:8px}.investor .steps a{padding:8px 12px;border:1px solid var(--line);border-radius:9px}.investor table{min-width:620px}.investor .hash{overflow-wrap:anywhere;word-break:break-all}.investor .pager{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.investor .selected{border-left:3px solid var(--cyan)}@media(max-width:760px){.investor .scope,.investor .evidence{grid-template-columns:minmax(0,1fr)}}
+.investor{display:grid;gap:18px;max-width:1180px;margin:auto;min-width:0}.investor .scope{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(175px,1fr) minmax(120px,.8fr);gap:12px;align-items:end}.investor .scope .field{margin:0;min-width:0}.investor .scope button{grid-column:1/-1;justify-self:end}.investor .scope select{width:100%}.investor .notice-list{margin:6px 0;padding-left:18px}.investor .notice-list li{margin-bottom:10px}.investor .panel{min-width:0}.investor .evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.investor .evidence article{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}.investor .steps{display:flex;flex-wrap:wrap;gap:8px}.investor .steps a{padding:8px 12px;border:1px solid var(--line);border-radius:9px}.investor table{min-width:620px}.investor .hash{overflow-wrap:anywhere;word-break:break-all}.investor .pager{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.investor .selected{border-left:3px solid var(--cyan)}@media(max-width:960px){.investor .scope,.investor .evidence{grid-template-columns:minmax(0,1fr)}}
 </style>
 @endpush
 @section('content')
@@ -26,36 +26,6 @@
 <p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Negara yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
 </section>
 @foreach($errors as $error)<p class="boundary">{{ $error }}</p>@endforeach
-@if($detail)
-<section class="panel selected" id="evidence" aria-labelledby="investor-evidence">
-<p class="eyebrow">3. Periksa bukti kandidat</p><h2 id="investor-evidence">{{ $detail['candidate']['identity'] }} · {{ $detail['candidate']['name'] }}</h2>
-<p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
-@foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
-<div class="evidence">
-<article><h3>Harga historis</h3>
-@if($detail['history'])
-<p class="caption">Cutoff UTC eksklusif {{ $detail['history']['as_of'] }} · rentang {{ $detail['history']['from'] }} s.d. {{ $detail['history']['to'] }}</p>
-@forelse($detail['history']['series'] as $s)
-<p><strong>{{ $s['source'] }}</strong><br>{{ $s['currency'] }} {{ $s['close'] }} · {{ $s['last_date'] }}<br><span class="caption">{{ $s['observations'] }} observasi · {{ $s['price_basis'] }} · {{ $s['integrity'] }}</span></p>
-<details><summary>Jejak bukti</summary><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
-@empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
-@if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
-@else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
-</article>
-<article><h3>Fundamental emiten</h3>
-@forelse($detail['fundamentals'] as $label=>$f)
-<p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
-@if(!empty($f['row']))
-<details><summary>Nilai yang dilaporkan dan sumber</summary><p class="caption">Periode dan satuan sebagaimana dilaporkan, bukan otomatis TTM atau valuasi.</p>
-<p class="caption">Tanggal laporan: {{ $f['row']['report_date']??'Belum tersedia' }} @if(isset($f['row']['fiscal_year_reported'])) · FY{{ $f['row']['fiscal_year_reported'] }} Q{{ $f['row']['quarter_reported'] }} @elseif(isset($f['row']['month_reported'])) · {{ $f['row']['month_reported'] }} @endif. Bukti fundamental terbaru, berbeda dari cutoff historis harga di sebelahnya.</p><dl>@foreach(($f['row']['values']??[]) as $key=>$value)<dt>{{ $valueLabels[$key]??$key }}</dt><dd>{{ $value??'Belum tersedia' }}</dd>@endforeach</dl><p class="caption hash">{{ $f['source_sha256']??'' }}</p><p class="caption hash">{{ $f['source_url']??'' }}</p></details>
-@endif
-@empty<p>Bukti fundamental terpadu untuk bursa ini belum tersedia.</p>@endforelse
-</article>
-<article><h3>Ekonomi dan berita</h3><p>Belum ada keterkaitan peristiwa dan dampak terhadap kandidat yang terverifikasi dalam tampilan ini. Negara bursa bukan bukti paparan ekonomi.</p><a href="{{ route('ii.macro.index') }}">Telusuri ekonomi makro</a></article>
-<article><h3>Keputusan dan risiko</h3><p>Belum ada expected net return, probabilitas, atau alokasi yang tervalidasi. Jangan menyamakan data tersedia dengan peluang investasi.</p><a href="{{ route('ii.product-readiness') }}">Lihat kesiapan penelitian</a></article>
-</div>
-</section>
-@endif
 <section class="panel" aria-labelledby="investor-list">
 <h2 id="investor-list">2. Kandidat untuk diteliti</h2>
 @if($result!==null)
@@ -70,6 +40,50 @@
 <div class="pager"><span>Halaman {{ $result['page'] }} / {{ $result['pages'] }}</span>@if($page>1)<a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page-1]) }}">Sebelumnya</a>@endif @if($page<$result['pages']&&$page<1000)<a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page+1]) }}">Berikutnya</a>@endif</div>
 @else<p>Pencarian lokal belum dapat diperiksa; tidak ada hasil pengganti yang dibuat.</p>@endif
 </section>
+@if($detail)
+<section class="panel selected" id="evidence" aria-labelledby="investor-evidence">
+<p class="eyebrow">3. Periksa bukti kandidat</p><h2 id="investor-evidence">{{ $detail['candidate']['identity'] }} · {{ $detail['candidate']['name'] }}</h2>
+<p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
+@foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
+<div class="evidence">
+<article><h3>Harga historis</h3>
+@if($detail['history'])
+<p class="caption">Cutoff UTC eksklusif {{ $detail['history']['as_of'] }} · rentang {{ $detail['history']['from'] }} s.d. {{ $detail['history']['to'] }}</p>
+@forelse($detail['history']['series'] as $s)
+<p><strong>{{ $s['source'] }}</strong><br>{{ $s['currency'] }} {{ $s['close'] }} · {{ $s['last_date'] }}<br><span class="caption">{{ $s['observations'] }} observasi · {{ $s['price_basis']==='SOURCE_REPORTED_UNVERIFIED'?'Basis penyesuaian belum diverifikasi':'Basis harga sesuai sumber' }} · {{ $s['integrity']==='RAW_HASH_VERIFIED'?'Integritas arsip terverifikasi':'Bukti sesuai lingkup pemeriksaan' }}</span></p>
+<details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
+@empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
+@if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
+@else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
+</article>
+<article><h3>Fundamental emiten</h3>
+@forelse($detail['fundamentals'] as $label=>$f)
+<p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
+@if(!empty($f['row']))
+<details><summary>Nilai yang dilaporkan dan sumber</summary><p class="caption">Periode dan satuan sebagaimana dilaporkan, bukan otomatis TTM atau valuasi.</p>
+<p class="caption">Tanggal laporan: {{ $f['row']['report_date']??'Belum tersedia' }} @if(isset($f['row']['fiscal_year_reported'])) · FY{{ $f['row']['fiscal_year_reported'] }} Q{{ $f['row']['quarter_reported'] }} @elseif(isset($f['row']['month_reported'])) · {{ $f['row']['month_reported'] }} @endif. Bukti fundamental terbaru, berbeda dari cutoff historis harga di sebelahnya.</p><dl>@foreach(($f['row']['values']??[]) as $key=>$value)<dt>{{ $valueLabels[$key]??$key }}</dt><dd>{{ $value??'Belum tersedia' }}</dd>@endforeach</dl><p class="caption hash">{{ $f['source_sha256']??'' }}</p><p class="caption hash">{{ $f['source_url']??'' }}</p></details>
+@endif
+@empty<p>Bukti fundamental terpadu untuk bursa ini belum tersedia.</p>@endforelse
+</article>
+<article><h3>Ekonomi dan berita</h3>
+@if($detail['economic'])
+@php($ec=$detail['economic'])
+<p class="caption">Konteks terbaru, bukan bagian dari cutoff historis harga. Kantor pusat: {{ \App\Services\IssuerCountryContext::label($ec['headquarters_country']) }}. Domisili: {{ \App\Services\IssuerCountryContext::label($ec['domicile_country']) }}. Bursa: {{ \App\Services\IssuerCountryContext::label($ec['listing_country']) }}.</p>
+@if($ec['country_sources'])<p>Rujukan ekonomi negara kantor pusat: <a href="{{ $ec['country_sources']['bank_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['bank'] }}</a> · <a href="{{ $ec['country_sources']['statistics_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['statistics'] }}</a>. Rujukan, bukan data yang sudah diakuisisi.</p>@endif
+<p>Belum ada keterkaitan emiten, paparan operasi, atau dampak harga yang terverifikasi. Berita berikut adalah konteks penelitian, bukan sinyal.</p>
+@foreach($ec['sources'] as $source)
+@if($source['events'])
+<details><summary>{{ $source['provider']==='FED_MONETARY'?'Federal Reserve':($source['provider']==='GLOBAL_VOICES'?'Global Voices':$source['provider']) }} · {{ count($source['events']) }} publikasi · {{ $source['scope']==='HEADQUARTERS_CONTEXT_ONLY'?'Konteks negara kantor pusat':'Konteks internasional' }}</summary>
+<ul class="notice-list">@foreach($source['events'] as $event)<li><strong>{{ $event['title'] }}</strong><br><span class="caption">{{ $event['published_at'] }} UTC · diamati {{ $event['observed_at'] }} UTC @if(isset($event['author'])) · {{ $event['author'] }} / {{ $event['publisher'] }} @endif</span><br><span class="caption">Sumber: {{ $event['source_url'] }} @if(isset($event['rights_reference'])) · {{ $event['rights_reference'] }} · metadata lokal, bukan bahan pelatihan @endif</span><details><summary>Hash bukti</summary><p class="caption hash">{{ $event['sha256'] }}</p></details></li>@endforeach</ul></details>
+@else<p class="caption">{{ $source['provider'] }}: belum ada publikasi lokal.</p>@endif
+@endforeach
+@if($ec['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa; hasil sumber lain tetap ditampilkan.</p>@endif
+@else<p>Konteks ekonomi lokal belum tersedia.</p>@endif
+<a href="{{ route('ii.macro.index') }}">Telusuri ekonomi makro</a></article>
+<article><h3>Keputusan dan risiko</h3><p>Belum ada expected net return, probabilitas, atau alokasi yang tervalidasi. Jangan menyamakan data tersedia dengan peluang investasi.</p><a href="{{ route('ii.product-readiness') }}">Lihat kesiapan penelitian</a></article>
+</div>
+</section>
+@endif
 <details class="panel"><summary>Research Mode — alat penelitian lanjutan</summary><p class="caption">Buka modul khusus untuk analisis mendalam. Modul simulasi bukan hasil prediksi investasi.</p><div class="steps"><a href="{{ route('ii.global-market.index') }}">Pasar global</a><a href="{{ route('ii.screener.index') }}">Screener fundamental</a><a href="{{ route('ii.fundamentals.index') }}">Laporan keuangan</a><a href="{{ route('ii.strategy.index') }}">Backtesting</a><a href="{{ route('ii.risk-budget.index') }}">Risiko</a><a href="{{ route('ii.portfolio.index') }}">Simulasi portofolio</a><a href="{{ route('ii.product-readiness') }}">Kesiapan</a></div></details>
 </div>
 @endsection
