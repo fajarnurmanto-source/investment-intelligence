@@ -575,3 +575,14 @@ Artisan::command('ii:ecb-source-health {--user=}',function(){
   $this->line(json_encode(app(\App\Services\EcbSourceHealth::class)->inspect($owner),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_ECB_HEALTH_FAILED');return 1;}
 })->purpose('Read local ECB source freshness, integrity and queue status; no requests');
+
+
+Artisan::command('ii:event-clusters {--user=} {--as-of=} {--days=7}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $days=filter_var($this->option('days'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>30]]);
+  if(!$owner||!$days)throw new \InvalidArgumentException('II_EVENT_CLUSTER_SCOPE');
+  $r=app(\App\Services\LocalEventClusters::class)->report($owner,(string)($this->option('as-of')?:now('UTC')->toDateString()),$days);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error('II_EVENT_CLUSTER_FAILED');return 1;}
+})->purpose('Bounded local event headline groups at exclusive UTC cutoff, no network or AI');
