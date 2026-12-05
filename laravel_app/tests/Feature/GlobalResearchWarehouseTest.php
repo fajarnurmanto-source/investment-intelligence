@@ -70,6 +70,9 @@ final class GlobalResearchWarehouseTest extends TestCase
 
     public function test_scheduler_is_opt_in_and_deduplicates_daily_requests(): void
     {
+        // The fixture is a current-date response for this test; prior-date
+        // bounded retry is independently covered by TwseDailyFreshnessTest.
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-08-22 09:00:00','UTC'));
         $u=$this->owner(); $s=app(\App\Services\TwseAcquisitionCycle::class);
         \Illuminate\Support\Facades\Http::fake([TwseDailySource::URL=>fn()=>\Illuminate\Support\Facades\Http::response($this->raw(),200)]);
         self::assertSame('DISABLED',$s->run($u->id)['status']);
