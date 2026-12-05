@@ -782,11 +782,16 @@ Artisan::command('ii:prospective-pair {target} {benchmark} {--user=} {--source=T
 })->purpose('Preview or explicitly store a current cutoff comparable research pair; no model admission');
 
 
-Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=} {--basis}',function(){
+Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=} {--history} {--page=1} {--basis}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_BALANCE_OWNER');
-  $r=app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $page=filter_var($this->option('page'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
+  if(!$page||(!$this->option('history')&&$page!==1))throw new \InvalidArgumentException('II_TWSE_BALANCE_PAGE');
+  if($this->option('basis')&&$this->option('history'))throw new \InvalidArgumentException('II_TWSE_BALANCE_BASIS_SCOPE');
+  $r=$this->option('history')
+   ?app(\App\Services\OfficialMarketReferenceArchive::class)->balanceHistory($owner,(string)$this->argument('identity'),$this->option('as-of'),$page)
+   :app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
   if($this->option('basis'))$r['basis_review']=app(\App\Services\TwseBalanceBasisReview::class)->inspect($r);
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_TWSE_BALANCE_FAILED');return 1;}
