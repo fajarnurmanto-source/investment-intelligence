@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  * fallback, no inference of official coverage from a stored file. */
 final class ExtendedHistoryQueue
 {
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE];
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE];
     private function isReference(string $source):bool{return in_array($source,self::REFERENCE_SOURCES,true);}
     private function referencePilot(int $owner,string $source):array{
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');

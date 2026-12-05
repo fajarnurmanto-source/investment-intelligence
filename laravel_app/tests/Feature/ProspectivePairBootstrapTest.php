@@ -39,6 +39,15 @@ final class ProspectivePairBootstrapTest extends TestCase
         self::assertDatabaseCount('ii_pit_feature_snapshots',2);self::assertDatabaseCount('ii_pit_context_packages',2);
         self::assertDatabaseCount('ii_validation_protocols',0);self::assertDatabaseCount('ii_pit_outcome_labels',0);
         $this->artisan('ii:prospective-pair',['target'=>'2330@XTAI','benchmark'=>'2317@XTAI','--user'=>$u->id])->assertSuccessful();
+        $continuity=app(\App\Services\TwseResearchContinuity::class);
+        $continuity->enable($u->id,'2330@XTAI','2317@XTAI');
+        $collected=$continuity->collect($u->id);
+        self::assertSame('PROSPECTIVE_PROTOCOL_AVAILABLE',$collected['status']);
+        self::assertSame(array_column(array_values($r['pairs']),'snapshot_id'),$collected['snapshot_ids']);
+        self::assertSame(array_column(array_values($r['pairs']),'context_id'),$collected['context_ids']);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',2);
+        self::assertDatabaseCount('ii_pit_context_packages',2);
+        self::assertDatabaseCount('ii_validation_protocols',1);
         $this->travel(8)->days();
         self::assertSame('HOLD_STALE_ANCHOR',$s->run($u->id,'2330@XTAI','2317@XTAI','TWSE_DAILY',true)['status']);
         self::assertDatabaseCount('ii_pit_feature_snapshots',2);

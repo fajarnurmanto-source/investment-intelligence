@@ -20,6 +20,16 @@ final class TwseAcquisitionCycle
         });
     }
 
+    /** Read-only evidence of policy state, not a claim of scheduler execution. */
+    public function status(int $owner):array
+    {
+        $this->owner($owner);
+        $p=DB::table('ii_twse_cycle_settings')->where('user_id',$owner)->first();
+        return ['enabled'=>(bool)($p->enabled??false),'status'=>$p->status??'DISABLED','attempts'=>(int)($p->attempts??0),
+            'next_attempt_at'=>$p->next_attempt_at??null,'completed_day'=>$p->completed_day??null,'last_source_date'=>$p->last_source_date??null,
+            'updated_at'=>$p->updated_at??null,'os_scheduler_attested'=>false,'requests'=>0,'predictive_admitted'=>false];
+    }
+
     public function run(int $owner): array
     {
         $this->owner($owner);

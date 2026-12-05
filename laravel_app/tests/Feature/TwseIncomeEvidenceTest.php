@@ -20,8 +20,8 @@ final class TwseIncomeEvidenceTest extends TestCase{
     DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
     $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
     $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
-    $p=['出表日期'=>'1141120','公司代號'=>'2330','公司名稱'=>'Fixture issuer','產業別'=>'24','外國企業註冊地國'=>'－','營利事業統一編號'=>'12345678','上市日期'=>'19940905'];
-    $r=['出表日期'=>'1141120','年度'=>'114','季別'=>'3','公司代號'=>'2330','公司名稱'=>'Fixture short name','營業收入'=>'100000.00','營業成本'=>'40000.00','營業毛利（毛損）'=>'60000.00','營業利益（損失）'=>'50000.00','本期淨利（淨損）'=>'40000.00','淨利（淨損）歸屬於母公司業主'=>'39000.00','基本每股盈餘（元）'=>''];
+    $p=['出表日期'=>'1141120','公司代號'=>'2330','公司名稱'=>'台積電','產業別'=>'24','外國企業註冊地國'=>'－','營利事業統一編號'=>'12345678','上市日期'=>'19940905'];
+    $r=['出表日期'=>'1141120','年度'=>'114','季別'=>'3','公司代號'=>'2330','公司名稱'=>'台積電','營業收入'=>'100000.00','營業成本'=>'40000.00','營業毛利（毛損）'=>'60000.00','營業利益（損失）'=>'50000.00','本期淨利（淨損）'=>'40000.00','淨利（淨損）歸屬於母公司業主'=>'39000.00','基本每股盈餘（元）'=>''];
     $json=fn($v)=>json_encode([$v],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
     Http::preventStrayRequests();Http::fake([IssuerReferenceProfiles::TWSE_URL=>fn()=>Http::response($json($p)),TwseIncomeEvidence::URL=>fn()=>Http::response($json($r))]);
     $a=app(OfficialMarketReferenceArchive::class);
@@ -40,6 +40,10 @@ final class TwseIncomeEvidenceTest extends TestCase{
     $ctx=app(UnifiedPitContext::class)->build($u->id,$p['id']);
     self::assertSame($v,$ctx['twse_income_evidence']);self::assertFalse($ctx['predictive_admitted']);
     self::assertSame('HOLD',$ctx['supplemental_fundamental']['status']);
+    self::assertSame(0,\Illuminate\Support\Facades\Artisan::call('ii:twse-income',['identity'=>'2330@XTAI','--user'=>$u->id]));
+    $output=\Illuminate\Support\Facades\Artisan::output();
+    self::assertMatchesRegularExpression('/\A[\x09\x0a\x0d\x20-\x7e]+\z/D',$output);
+    self::assertSame('台積電',json_decode($output,true,32,JSON_THROW_ON_ERROR)['row']['company_name_reported']);
     Http::assertSentCount(2);
     $this->expectExceptionMessage('II_TWSE_INCOME_DUPLICATE');TwseIncomeEvidence::normalize([$r,$r]);
  }

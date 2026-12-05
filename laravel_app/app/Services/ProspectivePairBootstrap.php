@@ -13,7 +13,7 @@ final class ProspectivePairBootstrap
         foreach([$target,$benchmark] as $id)if(!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$id))throw new \InvalidArgumentException('II_PAIR_IDENTITY');
         if($target===$benchmark||substr($target,-4)!==substr($benchmark,-4)||!in_array($source,PointInTimeFeatureStore::SOURCES,true))throw new \InvalidArgumentException('II_PAIR_SCOPE');
         $cutoff=now('UTC')->toDateString();
-        $from=now('UTC')->subDays(90)->toDateString();
+        $from=now('UTC')->subDays($source==='TWSE_DAILY'?TwseResearchContinuity::LOOKBACK_DAYS:90)->toDateString();
         $to=now('UTC')->subDay()->toDateString();
         $base=['target'=>$target,'benchmark'=>$benchmark,'source'=>$source,'decision_cutoff'=>$cutoff,'scope'=>'CURRENT_LOCAL_OBSERVATION_RESEARCH_ONLY','requests'=>0,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'benchmark_verified'=>false,'total_return_verified'=>false];
         return DB::transaction(function()use($owner,$target,$benchmark,$source,$store,$cutoff,$from,$to,$base){
@@ -32,7 +32,7 @@ final class ProspectivePairBootstrap
             $a=$series[$target];$b=$series[$benchmark];
             $dates=array_column($a['rows'],'date');
             if($dates!==array_column($b['rows'],'date')||$a['currency']!==$b['currency']||$a['price_basis']!==$b['price_basis'])return $base+['status'=>'HOLD_COMPARABILITY'];
-            $last=end($dates);$first=$dates[0];
+            $last=end($dates);$first=$source==='TWSE_DAILY'?$from:$dates[0];
             if((new \DateTimeImmutable($last))->diff(new \DateTimeImmutable($cutoff))->days>7)return $base+['status'=>'HOLD_STALE_ANCHOR','anchor_date'=>$last];
             $meta=['from'=>$first,'to'=>$last,'observations'=>count($dates),'currency'=>$a['currency'],'price_basis'=>$a['price_basis']];
             $s=app(PointInTimeFeatureStore::class);
