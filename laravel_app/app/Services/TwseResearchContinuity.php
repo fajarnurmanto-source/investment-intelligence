@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 /** Explicit owner-scoped prospective collection; no acquisition, backdating or model admission. */
 final class TwseResearchContinuity
 {
+    public const LOOKBACK_DAYS=120;
     private function owner(int $owner):void {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TWSE_RESEARCH_OWNER');
     }
@@ -46,7 +47,7 @@ final class TwseResearchContinuity
             $p=DB::table('ii_twse_research_plans')->where('user_id',$owner)->first();
             $flags=['requests'=>0,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
             if(!$p||!$p->enabled)return ['status'=>'DISABLED']+$flags;
-            $today=now('UTC')->toDateString();$from=now('UTC')->subDays(120)->toDateString();$to=now('UTC')->subDay()->toDateString();
+            $today=now('UTC')->toDateString();$from=now('UTC')->subDays(self::LOOKBACK_DAYS)->toDateString();$to=now('UTC')->subDay()->toDateString();
             $ids=[$p->target,$p->proxy];$series=[];$monthly=[];$h=app(UnifiedHistoricalMarketData::class);
             foreach($ids as $identity){
                 $r=$h->read($owner,$identity,$from,$to,$today);
@@ -69,7 +70,7 @@ final class TwseResearchContinuity
                 if($current->count()>1)throw new \RuntimeException('II_TWSE_RESEARCH_AMBIGUOUS_SNAPSHOT');
                 if($current->count()===1){
                     $s=$f->read($owner,(int)$current->first());
-                    if($s['selected_source']!=='TWSE_DAILY'||$s['from']!==$from||$s['to']!==$anchor||($s['market']['anchor']['date']??null)!==$anchor)
+                    if($s['selected_source']!=='TWSE_DAILY'||$s['from']!==$from||$s['to']!==$anchor||($s['market']['anchor']['date']??null)!==$anchor||($s['market']['evidence']['rows_sha256']??null)!==hash('sha256',json_encode($series[array_search($identity,$ids,true)]['rows'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)))
                         throw new \RuntimeException('II_TWSE_RESEARCH_SCOPE_CONFLICT');
                     $snapshots[$identity]=$s;
                 }
@@ -84,6 +85,8 @@ final class TwseResearchContinuity
             }
             $report['snapshot_ids']=array_column(array_values($snapshots),'id');
             if(count($dates)<21)return ['status'=>'RESEARCH_SNAPSHOTS_AVAILABLE','protocol_status'=>'HOLD_INSUFFICIENT_OBSERVATIONS']+$report;
+            $report['context_ids']=[];
+            foreach($ids as $identity)$report['context_ids'][]=app(UnifiedPitContext::class)->build($owner,$snapshots[$identity]['id'])['id'];
             $existing=DB::table('ii_validation_protocols')->where(['user_id'=>$owner,'identity'=>$p->target])->orderBy('id')->first();
             $protocols=app(ProspectiveValidationProtocol::class);
             if($existing){
