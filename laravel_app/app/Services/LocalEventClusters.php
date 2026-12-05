@@ -18,7 +18,7 @@ final class LocalEventClusters
         return $out;
     }
     private function compatible(array $a,array $b):bool{
-        if($a['category']!==$b['category']||abs(strtotime($a['published_at'].' UTC')-strtotime($b['published_at'].' UTC'))>172800)return false;
+        if(abs(strtotime($a['published_at'].' UTC')-strtotime($b['published_at'].' UTC'))>172800)return false;
         $x=$this->tokens($a['title']);$y=$this->tokens($b['title']);
         if(count($x)<4||count($y)<4)return false;
         // Preserve direction, negation and numbers rather than deleting them as stop words.
@@ -26,7 +26,10 @@ final class LocalEventClusters
         if($markers($x)!==$markers($y))return false;
         $xs=$this->shingles($x);$ys=$this->shingles($y);
         $intersection=count(array_intersect_key($xs,$ys));
-        return $intersection>=3&&$intersection/count($xs+$ys)>=0.65;
+        // Cross-category/provider matches require stronger lexical agreement.
+        // This is a review cue only, not a fact or origin confirmation.
+        $cross=$a['category']!==$b['category']||$a['provider']!==$b['provider'];
+        return $intersection>=($cross?4:3)&&$intersection/count($xs+$ys)>=($cross?0.85:0.65);
     }
     public function report(int $owner,string $cutoff,int $days=7):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EVENT_CLUSTER_OWNER');
@@ -39,7 +42,7 @@ final class LocalEventClusters
             $keys=DB::table('ii_economic_event_versions')->where('user_id',$owner)
                 ->where('observed_at','<',$end)->where('published_at','>=',$start)->where('published_at','<',$end)
                 ->select('provider','event_key')->distinct()->orderBy('provider')->orderBy('event_key')->limit(self::LIMIT+1)->get();
-            $flags=['contract'=>'II_LOCAL_EVENT_CLUSTERS_V1','cutoff_utc'=>$cutoff,'window_start_utc'=>$start,'requests'=>0,'independent_origin_count'=>null,'event_identity_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
+            $flags=['contract'=>'II_LOCAL_EVENT_CLUSTERS_V2','cutoff_utc'=>$cutoff,'window_start_utc'=>$start,'requests'=>0,'independent_origin_count'=>null,'event_identity_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
             if($keys->count()>self::LIMIT)return ['status'=>'HOLD_CANDIDATE_BOUND','clusters'=>[]]+$flags;
             $rows=[];$seen=[];$errors=[];
             foreach($keys as $key){
@@ -82,7 +85,19 @@ final class LocalEventClusters
                 $ids=array_column($members,'event_key');sort($ids,SORT_STRING);
                 $r=count(array_filter($members,fn($m)=>$m['published_at']>=$recent));
                 $p=count(array_filter($members,fn($m)=>$m['published_at']>=$previous&&$m['published_at']<$recent));
-                $clusters[]=['cluster_sha256'=>hash('sha256',implode(':',$ids)),'representative_title'=>$members[0]['title'],'category'=>$members[0]['category'],
+                $providers=array_values(array_unique(array_column($members,'provider')));sort($providers,SORT_STRING);
+                $families=array_values(array_unique(array_map(fn($p)=>match($p){
+                    'FED_MONETARY'=>'FEDERAL_RESERVE',
+                    'BEA_RELEASES'=>'BEA',
+                    'BLS_CPI','BLS_EMPLOYMENT'=>'BLS',
+                    'GLOBAL_VOICES'=>'GLOBAL_VOICES',
+                    default=>'UNCLASSIFIED'
+                },$providers)));sort($families,SORT_STRING);
+                $categories=array_values(array_unique(array_column($members,'category')));sort($categories,SORT_STRING);
+                $clusters[]=['providers'=>$providers,'publisher_families'=>$families,'categories'=>$categories,
+                    'publisher_family_count'=>count($families),
+                    'corroboration_status'=>count($families)>1?'MULTI_PUBLISHER_HEADLINE_MATCH_REVIEW':'SINGLE_PUBLISHER_FAMILY',
+                    'claim_confirmed'=>false,'origin_independence_verified'=>false,'cluster_sha256'=>hash('sha256',implode(':',$ids)),'representative_title'=>$members[0]['title'],'category'=>$members[0]['category'],
                     'publication_count'=>count($members),'distinct_host_count'=>count(array_unique(array_column($members,'host'))),'independent_origin_count'=>null,
                     'last_24h_publications'=>$r,'prior_24h_publications'=>$p,'publication_delta_24h'=>$r-$p,'members'=>$members];
             }

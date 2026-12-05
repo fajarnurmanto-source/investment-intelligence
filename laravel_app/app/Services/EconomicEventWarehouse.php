@@ -8,7 +8,10 @@ final class EconomicEventWarehouse
 {
     public const INDEPENDENT='GLOBAL_VOICES';
     public const INDEPENDENT_RIGHTS='https://globalvoices.org/about/global-voices-attribution-policy/';
+    public const BEA='BEA_RELEASES';
+    public const PILOT_SOURCES=[self::INDEPENDENT,self::BEA];
     public const SOURCES=[
+        self::BEA=>['https://apps.bea.gov/rss/rss.xml','macro_activity','www.bea.gov'],
         self::INDEPENDENT=>['https://globalvoices.org/feed/','global_context','globalvoices.org'],
         'FED_MONETARY'=>['https://www.federalreserve.gov/feeds/press_monetary.xml','monetary','www.federalreserve.gov'],
         'BLS_CPI'=>['https://blsmon1.bls.gov/feed/cpi.rss','inflation','www.bls.gov'],
@@ -32,7 +35,7 @@ final class EconomicEventWarehouse
             $link=trim($xp->evaluate('string(link)',$item));
             $date=trim($xp->evaluate('string(pubDate)',$item));
             $u=parse_url($link);
-            if (!$u || ($u['scheme']??null)!=='https' || !in_array(strtolower($u['host']??''),(str_starts_with($provider,'BLS_')?[$spec[2],'blsmon1.bls.gov']:[$spec[2]]),true) || isset($u['user'],$u['pass']) || isset($u['user']) || isset($u['port']) || $title==='' || mb_strlen($title)>500 || strlen($link)>1000) throw new \InvalidArgumentException('II_ECON_ITEM');
+            if (!$u || ($u['scheme']??null)!=='https' || !in_array(strtolower($u['host']??''),(str_starts_with($provider,'BLS_')?[$spec[2],'blsmon1.bls.gov']:($provider===self::BEA?[$spec[2],'apps.bea.gov','bea.gov']:[$spec[2]])),true) || isset($u['user'],$u['pass']) || isset($u['user']) || isset($u['port']) || $title==='' || mb_strlen($title)>500 || strlen($link)>1000) throw new \InvalidArgumentException('II_ECON_ITEM');
             if (!preg_match('/^(?:[A-Za-z]{3},\s*)?\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+(?:[+-]\d{4}|GMT|UTC)$/D',$date)) throw new \InvalidArgumentException('II_ECON_DATE');
             $published=new \DateTimeImmutable($date);
             if ($published->getTimestamp()>time()+300) throw new \InvalidArgumentException('II_ECON_DATE');
