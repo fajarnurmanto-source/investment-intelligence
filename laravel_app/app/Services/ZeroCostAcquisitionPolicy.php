@@ -65,6 +65,7 @@ class ZeroCostAcquisitionPolicy
         if ((string)$uri===TwseIncomeEvidence::URL) return;
         if ((string)$uri===TwseBalanceEvidence::URL) return;
         if ((string)$uri===TwseMonthlyRevenueEvidence::URL) return;
+        if ((string)$uri===TwseIndexObservation::URL) return;
         if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;
