@@ -58,6 +58,8 @@ final class ContextFactorCohortTest extends TestCase{
  public function test_explicit_cohort_rejects_foreign_or_missing_snapshot():void{
     $u=User::factory()->create(['ii_research_role'=>'analyst']);
     DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+    $this->artisan('ii:validation-readiness',['action'=>'inspect','--user'=>$u->id,'--snapshots'=>'1,,2'])->expectsOutput('II_VALIDATION_SELECTION')->assertExitCode(1);
+    $this->artisan('ii:validation-readiness',['action'=>'inspect','--user'=>$u->id,'--snapshots'=>'999999'])->expectsOutput('II_VALIDATION_SELECTION_SCOPE')->assertExitCode(1);
     $this->expectExceptionMessage('II_VALIDATION_SELECTION_SCOPE');
     app(ScientificValidationReadiness::class)->inspect($u->id,[999999]);
  }

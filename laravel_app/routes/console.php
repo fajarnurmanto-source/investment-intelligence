@@ -498,12 +498,20 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
 Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal} {--snapshots=}',function(){
  try{
   $s=app(\App\Services\ScientificValidationReadiness::class);
-  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-  $r=match($this->argument('action')){
-   'inspect'=>$owner?$s->inspect($owner,$this->option('snapshots')===null?null:(preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',(string)$this->option('snapshots'))?array_map('intval',explode(',',(string)$this->option('snapshots')):throw new \InvalidArgumentException('II_VALIDATION_SELECTION'))):throw new \InvalidArgumentException('II_VALIDATION_OWNER'),
-   'synthetic'=>$s->synthetic((string)$this->option('scenario')),
-   default=>throw new \InvalidArgumentException('II_VALIDATION_ACTION')
-  };
+  $action=$this->argument('action');
+  if($action==='inspect'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner)throw new \InvalidArgumentException('II_VALIDATION_OWNER');
+   $raw=$this->option('snapshots');
+   $ids=null;
+   if($raw!==null){
+    if(!preg_match('/^[1-9][0-9]{0,14}(,[1-9][0-9]{0,14}){0,499}$/D',(string)$raw))throw new \InvalidArgumentException('II_VALIDATION_SELECTION');
+    $ids=array_map('intval',explode(',',(string)$raw));
+   }
+   $r=$s->inspect($owner,$ids);
+  }elseif($action==='synthetic'){
+   $r=$s->synthetic((string)$this->option('scenario'));
+  }else throw new \InvalidArgumentException('II_VALIDATION_ACTION');
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_VALIDATION_FAILED');return 1;}
 })->purpose('Read-only scientific cohort and synthetic decision/monitoring diagnostics; no admission');
