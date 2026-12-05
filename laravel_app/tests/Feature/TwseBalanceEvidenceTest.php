@@ -37,6 +37,13 @@ final class TwseBalanceEvidenceTest extends TestCase
         self::assertSame('SOURCE_REPORTED_UNITS_NOT_VERIFIED',$v['row']['amount_basis']);
         self::assertSame(hash('sha256',$json($r)),$v['source_sha256']);
         self::assertFalse($v['valuation_admitted']);self::assertFalse($v['model_training_admitted']);
+        $snapshot=app(\App\Services\PointInTimeFeatureStore::class)->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-01','2025-11-20','2025-11-21');
+        $context=app(\App\Services\UnifiedPitContext::class)->build($u->id,$snapshot['id']);
+        self::assertSame($v,$context['twse_balance_evidence']);
+        self::assertFalse($context['model_training_admitted']);
+        self::assertFalse($context['predictive_admitted']);
+        self::assertArrayNotHasKey('basis_review',$context['twse_balance_evidence']);
+        self::assertSame($context,app(\App\Services\UnifiedPitContext::class)->read($u->id,$context['id']));
         self::assertSame('ALREADY_STORED',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
         try{$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS,'',true);self::fail('Expected refresh rejection');}catch(\InvalidArgumentException $e){self::assertSame('II_TWSE_BALANCE_PILOT_SCOPE',$e->getMessage());}
         self::assertSame(0,\Illuminate\Support\Facades\Artisan::call('ii:twse-balance',['identity'=>'2330@XTAI','--user'=>$u->id]));
