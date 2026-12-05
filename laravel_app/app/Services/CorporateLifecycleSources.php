@@ -67,6 +67,7 @@ final class CorporateLifecycleSources
   if(!isset($j['cik'])||(!is_int($j['cik'])&&!is_string($j['cik']))||!preg_match('/^[0-9]{1,10}$/D',(string)$j['cik'])||str_pad((string)$j['cik'],10,'0',STR_PAD_LEFT)!==$cik)throw new \RuntimeException('II_LIFECYCLE_CIK');
   $issuer='SEC:'.$cik;$name=self::text($j['name']??null);if($name==='')throw new \RuntimeException('II_LIFECYCLE_NAME');
   $rows=[['kind'=>'CURRENT_ISSUER_PROFILE','issuer_id'=>$issuer,'name'=>$name,'ticker_candidates'=>[],'exchange_candidates'=>[],'historical_security_id'=>null]];
+  $rows[0]+=IssuerReferenceProfiles::secFields($j);
   foreach(['tickers'=>'ticker_candidates','exchanges'=>'exchange_candidates'] as $k=>$out){
    if(!is_array($j[$k]??null)||!array_is_list($j[$k])||count($j[$k])>500)throw new \RuntimeException('II_LIFECYCLE_SEC_PROFILE');
    foreach($j[$k] as $v)$rows[0][$out][]=self::text($v,100);

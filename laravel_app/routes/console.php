@@ -651,3 +651,13 @@ Artisan::command('ii:news-qualification {--user=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_NEWS_QUALIFICATION_FAILED');return 1;}
 })->purpose('Local-only candidate qualification against existing transport and evidence; no new permission');
+
+
+Artisan::command('ii:issuer-profile {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_ISSUER_PROFILE_OWNER');
+  $r=app(\App\Services\IssuerReferenceProfiles::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_ISSUER_PROFILE_FAILED');return 1;}
+})->purpose('Read source-specific issuer industry and registration evidence, not historical identity');
