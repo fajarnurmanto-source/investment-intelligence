@@ -749,3 +749,13 @@ Artisan::command('ii:product-readiness {--user=}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error('II_FINAL_READINESS_FAILED');return 1;}
 })->purpose('Read-only integrated local acceptance inventory; never grants model admission');
+
+
+Artisan::command('ii:twse-income {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TWSE_INCOME_OWNER');
+  $r=app(\App\Services\TwseIncomeEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+ }catch(\Throwable){$this->error('II_TWSE_INCOME_FAILED');return 1;}
+})->purpose('Read current Taiwan reported-period income evidence from local verified archive');

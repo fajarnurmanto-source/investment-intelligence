@@ -17,6 +17,7 @@ final class OfficialMarketReferenceArchive
  public static function spec(string $source,string $subject):string{
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
+  if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
@@ -27,7 +28,9 @@ final class OfficialMarketReferenceArchive
   if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
-  if($source==='TWSE_ISSUER_PROFILES'){
+  if($source===TwseIncomeEvidence::SOURCE){
+   $rows=TwseIncomeEvidence::normalize($j);
+  }elseif($source==='TWSE_ISSUER_PROFILES'){
    $rows=IssuerReferenceProfiles::twse($j);
   }elseif(in_array($source,CorporateLifecycleSources::SOURCES,true)){
    $rows=CorporateLifecycleSources::normalize($source,$subject,$j);
