@@ -20,6 +20,7 @@
 <p>Kontak SEC: {{ $r['sec_contact_configured_in_process'] ? 'Tersedia pada proses ini' : 'Belum tersedia pada proses ini' }}. Status kontak bukan bukti hak akses.</p>
 <p>Kandidat berita: {{ $r['news']['candidate_count'] ?? 'Belum terverifikasi' }}. Kandidat bukan sumber yang telah disetujui.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
+<p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>
 <div class="tablewrap"><table><thead><tr><th>Sumber</th><th>Status terakhir</th><th>Versi tersimpan</th><th>Bukti batch terjadwal</th></tr></thead><tbody>
 @foreach(($r['economic']['feeds'] ?? []) as $f)
 <tr><td>{{ $f['provider'] }}</td><td>{{ $f['last_run'] ?? 'Belum berjalan' }} @if($f['cost_stop']) · Biaya dihentikan @endif @if($f['last_reason']) · {{ $f['last_reason'] }} @endif</td><td>{{ $f['stored_versions'] }}</td><td>{{ $f['latest_scheduled_receipt']['integrity'] ?? 'Belum ada' }}</td></tr>
