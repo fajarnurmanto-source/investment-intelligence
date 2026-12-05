@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Cache;
 final class TwseBulkBackfill
 {
  private function owner(int $owner): void {if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TWSE_OWNER');}
- public function seed(int $owner,string $from,string $to,int $limit=10): array {
+ public function seed(int $owner,string $from,string $to,int $limit=10,?array $selected=null): array {
   $this->owner($owner);
   foreach([$from,$to] as $m)if(!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$m)||$m<'2010-01'||$m>=now('Asia/Taipei')->format('Y-m'))throw new \InvalidArgumentException('II_BULK_RANGE');
   if($from>$to||$limit<1||$limit>2000)throw new \InvalidArgumentException('II_BULK_RANGE');
@@ -14,7 +14,11 @@ final class TwseBulkBackfill
   $codes=[];foreach($snapshot['rows'] as $r)if(preg_match('/^([0-9]{4})@XTAI$/D',$r['identity'],$m))$codes[]=$m[1];
   $watch=app(GlobalResearchWarehouse::class)->watchlist($owner);
   usort($codes,fn($a,$b)=>(int)in_array($b.'@XTAI',$watch,true)<=>(int)in_array($a.'@XTAI',$watch,true) ?: strcmp($a,$b));
-  $codes=array_slice($codes,0,$limit);
+  if($selected!==null){
+   if(!array_is_list($selected)||count($selected)<1||count($selected)>50||count(array_unique($selected))!==count($selected))throw new \InvalidArgumentException('II_BULK_SELECTED_CODES');
+   foreach($selected as $code)if(!is_string($code)||!preg_match('/^[0-9]{4}$/D',$code)||!in_array($code,$codes,true))throw new \InvalidArgumentException('II_BULK_SELECTED_CODES');
+   $codes=$selected;
+  }else $codes=array_slice($codes,0,$limit);
   $inserted=0;$batch=[];
   for($m=new \DateTimeImmutable($to.'-01');$m->format('Y-m')>=$from;$m=$m->modify('-1 month')){
    foreach($codes as $code){

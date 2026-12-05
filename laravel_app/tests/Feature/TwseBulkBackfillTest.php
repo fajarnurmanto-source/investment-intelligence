@@ -40,4 +40,20 @@ final class TwseBulkBackfillTest extends TestCase {
   self::assertSame(base64_encode('corrupt'),DB::table('ii_twse_monthly_receipts')->where('user_id',$u->id)->value('raw_base64'));
   Http::assertSentCount(1);
  }
+ public function test_explicit_codes_seed_only_requested_instruments_without_resetting_jobs():void{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  Http::preventStrayRequests();Http::fake();
+  $rows=[];foreach(['2330','0050','2317'] as $code)$rows[]=['Date'=>'20250102','Code'=>$code,'Name'=>'Fixture '.$code,'OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000'];
+  app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+  $s=app(TwseBulkBackfill::class);
+  self::assertSame(4,$s->seed($u->id,'2025-01','2025-02',10,['2330','0050'])['inserted']);
+  DB::table('ii_twse_bulk_jobs')->where('code','2330')->where('month','2025-01')->update(['status'=>'NEEDS_REVIEW']);
+  self::assertSame(0,$s->seed($u->id,'2025-01','2025-02',10,['2330','0050'])['inserted']);
+  self::assertSame(1,DB::table('ii_twse_bulk_jobs')->where('status','NEEDS_REVIEW')->count());
+  self::assertSame(['0050','2330'],DB::table('ii_twse_bulk_jobs')->distinct()->orderBy('code')->pluck('code')->all());
+  try{$s->seed($u->id,'2025-01','2025-02',10,['9999']);self::fail('Unknown code accepted');}
+  catch(\InvalidArgumentException $e){self::assertSame('II_BULK_SELECTED_CODES',$e->getMessage());}
+  Http::assertNothingSent();
+ }
 }

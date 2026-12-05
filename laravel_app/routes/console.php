@@ -161,7 +161,7 @@ Artisan::command('ii:twse-monthly {code} {month} {--user=}', function () {
     } catch (\Throwable) { $this->error('II_TWSE_MONTH_FAILED'); return 1; }
 })->purpose('Acquire one completed TWSE month for individual research, zero-cost only');
 
-Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|scheduled} {--user=} {--from=2010-01} {--to=} {--limit=10}',function(){
+Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|scheduled} {--user=} {--from=2010-01} {--to=} {--limit=10} {--codes=}',function(){
  try{
   $s=app(\App\Services\TwseBulkBackfill::class);$a=$this->argument('action');
   if($a==='scheduled'){
@@ -170,7 +170,7 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
   }
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_OWNER');
-  if($a==='seed')$r=$s->seed($owner,(string)$this->option('from'),(string)($this->option('to')?:now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m')),(int)$this->option('limit'));
+  if($a==='seed')$r=$s->seed($owner,(string)$this->option('from'),(string)($this->option('to')?:now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m')),(int)$this->option('limit'),$this->option('codes')===null?null:explode(',',(string)$this->option('codes')));
   elseif(in_array($a,['enable','disable'],true)){$s->enable($owner,$a==='enable');$r=['status'=>'UPDATED'];}
   elseif($a==='tick')$r=$s->tick($owner);
   elseif($a==='status')$r=$s->status($owner);
@@ -543,3 +543,26 @@ Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_PORTFOLIO_FAILED');return 1;}
 })->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');
+
+
+Artisan::command('ii:twse-research {action : enable|disable|status|collect|scheduled} {--user=} {--target=} {--proxy=}',function(){
+ try{
+  $s=app(\App\Services\TwseResearchContinuity::class);$a=$this->argument('action');
+  if($a==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_twse_research_plans')->where('enabled',true)->pluck('user_id') as $owner)
+    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->collect((int)$owner),JSON_THROW_ON_ERROR));
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TWSE_RESEARCH_OWNER');
+  $r=match($a){
+   'enable'=>$s->enable($owner,(string)$this->option('target'),(string)$this->option('proxy')),
+   'disable'=>$s->disable($owner),
+   'status'=>$s->status($owner),
+   'collect'=>$s->collect($owner),
+   default=>throw new \InvalidArgumentException('II_TWSE_RESEARCH_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TWSE_RESEARCH_FAILED');return 1;}
+})->purpose('Owner-opted local prospective research collection without external requests');
+Schedule::command('ii:twse-research scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_twse_research_plans'));
