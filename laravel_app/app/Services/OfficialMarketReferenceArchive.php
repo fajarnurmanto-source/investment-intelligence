@@ -85,6 +85,7 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
@@ -97,10 +98,11 @@ final class OfficialMarketReferenceArchive
    $q=DB::table('ii_official_market_reference_runs')->where('source',$source);$old=$q->first();
    if($old&&$old->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
    $local=$this->read($owner,$source,$subject);
-   if($source===TwseBalanceEvidence::SOURCE&&$refresh){
+   $lifecycle=isset(CorporateLifecycleSources::TWSE_RIGHTS[$source]);
+   if(($source===TwseBalanceEvidence::SOURCE||$lifecycle)&&$refresh){
     $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true,'rights_reference'=>$rights])->first();
-    if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||$local['observations']<1||$local['rights_reference']!==$rights)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
-    if($local['acquired_at']>now('UTC')->subDays(7)->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
+    if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||(!$lifecycle&&$local['observations']<1)||$local['rights_reference']!==$rights)throw new \InvalidArgumentException($lifecycle?'II_TWSE_LIFECYCLE_PILOT_SCOPE':'II_TWSE_BALANCE_PILOT_SCOPE');
+    if($local['acquired_at']>now('UTC')->subDays(ExtendedHistoryQueue::referenceIntervalDays($source))->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
    }
    if($local&&!$refresh)return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
    if($old&&$old->next_at&&$old->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
