@@ -55,4 +55,36 @@ final class TwseBalanceEvidenceTest extends TestCase
         self::assertSame('COOLDOWN',$a->acquire($u->id,TwseBalanceEvidence::SOURCE,'ALL',TwseBalanceEvidence::RIGHTS)['status']);
         Http::assertSentCount(1);
     }
+
+    public function test_verified_balance_pilot_can_be_enabled_for_bounded_continuity():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $r=['出表日期'=>'1141120','年度'=>'114','季別'=>'3','公司代號'=>'2330','公司名稱'=>'Fixture issuer','流動資產'=>'600.00','非流動資產'=>'400.00','資產總計'=>'1000.00','流動負債'=>'200.00','非流動負債'=>'100.00','負債總計'=>'300.00','歸屬於母公司業主之權益合計'=>'690.00','權益總計'=>'700.00','每股參考淨值'=>''];
+        $status=200;
+        Http::preventStrayRequests();Http::fake([TwseBalanceEvidence::URL=>function()use(&$r,&$status){return Http::response(json_encode([$r],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$status);}]);
+        $a=app(OfficialMarketReferenceArchive::class);
+        $q=app(\App\Services\ExtendedHistoryQueue::class);
+        $source=TwseBalanceEvidence::SOURCE;$rights=TwseBalanceEvidence::RIGHTS;
+        try{$q->seed($u->id,$source);self::fail('Missing pilot must not seed');}catch(\InvalidArgumentException $e){self::assertSame('II_TWSE_REFERENCE_PILOT_REQUIRED',$e->getMessage());}
+        Http::assertNothingSent();
+        $first=$a->acquire($u->id,$source,'ALL',$rights);
+        self::assertSame('STORED',$first['status']);
+        $q->seed($u->id,$source);
+        self::assertTrue($q->configure($u->id,$source,true,$rights)['enabled']);
+        self::assertSame('ALREADY_STORED',$q->tick($u->id,$source)['status']);
+        self::assertSame('ALREADY_STORED',$a->acquire($u->id,$source,'ALL',$rights,'',true)['status']);
+        Http::assertSentCount(1);
+        $this->travel(7)->days();$r['出表日期']='1141127';$r['資產總計']='1001.00';
+        $second=$q->tick($u->id,$source);
+        self::assertSame('STORED',$second['status']);self::assertNotSame($first['source_sha256'],$second['source_sha256']);
+        Http::assertSentCount(2);
+        $this->travel(7)->days();$status=402;
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,$source)['status']);
+        self::assertSame('BLOCKED_COST',$q->status($u->id,$source)['provider_status']);
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,$source)['status']);
+        self::assertSame($second['source_sha256'],$a->read($u->id,$source,'ALL')['source_sha256']);
+        Http::assertSentCount(3);
+    }
 }
