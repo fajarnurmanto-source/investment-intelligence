@@ -44,7 +44,7 @@ final class TwseIncomeEvidence
         if(count($rows)>1)$status='HOLD_MULTIPLE_REPORTED_PERIODS';
         elseif(count($rows)===1){
             if($profile['status']!=='CURRENT_REPORTED_PROFILE')$status='HOLD_CURRENT_ISSUER_PROFILE';
-            elseif($asOf!==null&&($r['acquired_at']>=$asOf.' 00:00:00'||$rows[0]['report_date']>=$asOf||$profile['locally_observed_at']>=$asOf.' 00:00:00'))$status='HOLD_CUTOFF';
+            elseif($asOf!==null&&($r['acquired_at']>=$asOf.' 00:00:00'||$rows[0]['report_date']>=$asOf||$profile['locally_observed_at']>=$asOf.' 00:00:00'||$profile['profile']['report_date']>=$asOf))$status='HOLD_CUTOFF';
             else{$row=$rows[0];$status='SOURCE_REPORTED_PERIOD_RESEARCH_ONLY';}
         }
         return ['identity'=>$identity,'status'=>$status,'row'=>$row,'source_sha256'=>$r['source_sha256']??null,
