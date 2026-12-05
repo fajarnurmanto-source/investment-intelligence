@@ -203,7 +203,12 @@ Artisan::command('ii:economic-events {action : acquire|read|event} {--user=} {--
   $action=$this->argument('action');
   if($action==='read')$r=$s->read($owner);
   elseif($action==='event')$r=$s->event($owner,(string)$this->option('source'),(string)$this->option('event-key'),$this->option('as-of'));
-  elseif($action==='acquire'){$r=[];foreach(array_keys(\App\Services\EconomicEventWarehouse::SOURCES) as $provider)$r[]=$s->acquire($owner,$provider);}
+  elseif($action==='acquire'){
+   $selected=$this->option('source');
+   $r=[];
+   // Preserve original default bulk scope; newly introduced pilots require a named source.
+   foreach($selected!==null?[(string)$selected]:['FED_MONETARY','BLS_CPI','BLS_EMPLOYMENT','GLOBAL_VOICES'] as $provider)$r[]=$s->acquire($owner,$provider);
+  }
   else throw new \InvalidArgumentException('II_ECON_ACTION');
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_ECON_EVENTS_FAILED');return 1;}
@@ -316,7 +321,7 @@ Artisan::command('ii:market-reference {action : import|read|candidate|candidates
  }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Import reference coverage, read provenance and browse bulk market candidates');
 
-Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=}',function(){
+Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=} {--identities=}',function(){
  try{
   $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
   if($a==='scheduled'){
@@ -326,7 +331,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED','ECB_EXR'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,['IDX','FRED','ECB_EXR','SEC_FACTS'],true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }
@@ -336,7 +341,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
   if(!$owner)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
   $source=(string)$this->option('source');
   $r=match($a){
-   'seed'=>$s->seed($owner,$source),
+   'seed'=>$s->seed($owner,$source,$this->option('identities')===null?null:explode(',',(string)$this->option('identities'))),
    'enable','disable'=>$s->configure($owner,$source,$a==='enable',(string)$this->option('rights-reference')),
    'tick'=>$s->tick($owner,$source),
    'status'=>$s->status($owner,$source),

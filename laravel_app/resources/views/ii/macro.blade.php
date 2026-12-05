@@ -25,6 +25,15 @@
     @forelse($economicEvents['runs'] as $run)<p class="caption">{{ $run->provider }} · {{ $run->status }} · akses berikutnya {{ $run->next_at }} UTC</p>@empty<p>Belum ada akuisisi.</p>@endforelse
     @forelse($economicEvents['events'] as $event)<article style="border-top:1px solid var(--ii-border);padding:12px 0"><a href="{{ $event->source_url }}" target="_blank" rel="noopener noreferrer">{{ $event->title }}</a><p class="caption">{{ $event->provider }} @if($event->provider===\App\Services\EconomicEventWarehouse::INDEPENDENT) · {{ json_decode($event->payload,true)['author'] ?? 'Atribusi perlu diperiksa' }} · Global Voices · <a href="https://globalvoices.org/about/global-voices-attribution-policy/" rel="noopener noreferrer">Ketentuan atribusi</a> @endif · publikasi {{ $event->published_at }} UTC · diamati {{ $event->observed_at }} UTC</p></article>@empty<p>Belum ada publikasi tersimpan.</p>@endforelse
     @endif</section>
+    @if(($acquisitionQueues ?? null)!==null)
+    <section class="panel" style="margin-top:16px"><h2>Kontinuitas akuisisi data penelitian</h2>
+    <p class="caption">Antrean lokal lintas data historis dan fundamental. Status tersimpan tidak berarti siap untuk prediksi. Tidak ada permintaan jaringan dari halaman ini.</p>
+    <div class="tablewrap"><table><thead><tr><th>Sumber</th><th>Antrean</th><th>Status</th><th>Pekerjaan</th></tr></thead><tbody>
+    @foreach($acquisitionQueues as $q)
+    <tr><td>{{ $q['source'] }}</td><td>{{ $q['enabled'] ? 'Aktif' : 'Nonaktif' }}</td><td>{{ $q['provider_status'] }}</td><td>@forelse($q['jobs'] as $status=>$count){{ $status }}: {{ $count }} · @empty Belum ada pekerjaan @endforelse</td></tr>
+    @endforeach
+    </tbody></table></div></section>
+    @endif
     @if($ecbHealth!==null)
     <section class="panel" style="margin-top:16px"><h2>Kurs referensi resmi ECB</h2>
     <p class="caption">Source: ECB statistics. Mata uang per 1 EUR · untuk informasi, bukan harga transaksi. Data lokal; halaman ini tidak melakukan permintaan API.</p>

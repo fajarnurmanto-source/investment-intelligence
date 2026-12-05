@@ -88,6 +88,7 @@ final class LocalEventClusters
                 $providers=array_values(array_unique(array_column($members,'provider')));sort($providers,SORT_STRING);
                 $families=array_values(array_unique(array_map(fn($p)=>match($p){
                     'FED_MONETARY'=>'FEDERAL_RESERVE',
+                    'BEA_RELEASES'=>'BEA',
                     'BLS_CPI','BLS_EMPLOYMENT'=>'BLS',
                     'GLOBAL_VOICES'=>'GLOBAL_VOICES',
                     default=>'UNCLASSIFIED'

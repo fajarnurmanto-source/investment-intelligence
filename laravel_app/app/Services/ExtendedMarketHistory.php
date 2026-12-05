@@ -98,6 +98,13 @@ final class ExtendedMarketHistory
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
             if($local&&($source==='IDX'||!$refresh))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
+            // Cost/entitlement applies to the provider, not merely one series.
+            // Local verified reuse above remains available despite provider restrictions.
+            if(in_array($source,['FRED','IDX'],true)){
+                $provider=DB::table('ii_market_history_runs')->where('source',$source);
+                if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
+                if((clone $provider)->whereIn('status',['WAIT_QUOTA','ACCESS_DENIED','PENDING'])->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];
+            }
             if($source==='BLS_CPI_RELEASE'){
                 $provider=DB::table('ii_market_history_runs')->where('source',$source);
                 if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];

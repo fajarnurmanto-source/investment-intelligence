@@ -29,7 +29,7 @@ final class EconomicEventContinuity
             $blocked=DB::table('ii_economic_feed_runs')->where('provider',$provider)->where('status','BLOCKED_COST')->exists();
             $versions=DB::table('ii_economic_event_versions')->where(['user_id'=>$owner,'provider'=>$provider]);
             $feeds[]=['provider'=>$provider,'category'=>$spec[1],'last_run'=>$run?->status,'cost_stop'=>$blocked,
-                'next_at'=>$run?->next_at,'eligible_for_schedule'=>$provider!==EconomicEventWarehouse::INDEPENDENT||(clone $versions)->exists(),'stored_versions'=>$versions->count(),'latest_publication'=>$versions->max('published_at'),
+                'next_at'=>$run?->next_at,'eligible_for_schedule'=>!in_array($provider,EconomicEventWarehouse::PILOT_SOURCES,true)||(clone $versions)->exists(),'stored_versions'=>$versions->count(),'latest_publication'=>$versions->max('published_at'),
                 'latest_first_observation'=>$versions->max('observed_at'),
                 'latest_scheduled_receipt'=>app(EconomicAcquisitionReceipts::class)->latestScheduled($owner,$provider,$policy?->updated_at)];
         }
