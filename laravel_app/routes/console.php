@@ -495,7 +495,7 @@ Artisan::command('ii:local-evidence {action : import|extract|qualify-ai|analyze-
 })->purpose('Local evidence text intake, exact excerpts and synthetic-only local AI qualification');
 
 
-Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=} {--scenario=signal} {--snapshots=}',function(){
+Artisan::command('ii:validation-readiness {action : inspect|synthetic|protocol} {--user=} {--scenario=signal} {--snapshots=} {--protocol=}',function(){
  try{
   $s=app(\App\Services\ScientificValidationReadiness::class);
   $action=$this->argument('action');
@@ -509,6 +509,11 @@ Artisan::command('ii:validation-readiness {action : inspect|synthetic} {--user=}
     $ids=array_map('intval',explode(',',(string)$raw));
    }
    $r=$s->inspect($owner,$ids);
+  }elseif($action==='protocol'){
+   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   $id=filter_var($this->option('protocol'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+   if(!$owner||!$id)throw new \InvalidArgumentException('II_VALIDATION_PROTOCOL_SCOPE');
+   $r=$s->protocolAudit($owner,$id);
   }elseif($action==='synthetic'){
    $r=$s->synthetic((string)$this->option('scenario'));
   }else throw new \InvalidArgumentException('II_VALIDATION_ACTION');

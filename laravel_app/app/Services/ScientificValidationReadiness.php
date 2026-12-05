@@ -112,6 +112,40 @@ final class ScientificValidationReadiness
             return $this->seal($report+['blockers'=>$blocked,'exclusions'=>$exclusions,'cohort'=>$cohorts,'folds'=>$folds]);
         });
     }
+    /** Verify the recorded protocol and shadow evidence, not a completed holdout. */
+    public function protocolAudit(int $owner,int $id):array {
+        $this->owner($owner);
+        return DB::transaction(function()use($owner,$id){
+            $p=app(ProspectiveValidationProtocol::class)->read($owner,$id);
+            $store=app(PointInTimeFeatureStore::class);
+            $a=$store->read($owner,$p['target_snapshot_id']);$b=$store->read($owner,$p['benchmark_snapshot_id']);
+            if(!hash_equals($p['target_snapshot_sha256'],$a['snapshot_sha256'])||
+                !hash_equals($p['benchmark_snapshot_sha256'],$b['snapshot_sha256'])||
+                $a['identity']!==$p['identity']||$b['identity']!==$p['benchmark_identity']||
+                $a['selected_source']!==$p['source']||$b['selected_source']!==$p['source']||
+                $a['decision_cutoff']!==$b['decision_cutoff']||$a['decision_cutoff']>=$p['holdout_start'])throw new \RuntimeException('II_VALIDATION_PROTOCOL_LINEAGE');
+            $code=hash_file('sha256',(new \ReflectionClass(PredictiveModelCompetition::class))->getFileName());
+            $defs=app(PredictiveModelCompetition::class)->definitions();
+            $match=is_string($code)&&hash_equals($p['competition_code_sha256'],$code)&&$p['competition_contract']===$defs['contract']&&$p['candidate_models']===$defs['models'];
+            $ledger=app(ShadowOutcomeLedger::class)->report($owner,$id);
+            $today=now('UTC')->toDateString();$end=$p['holdout_end'];$start=$p['holdout_start'];
+            $days=(new \DateTimeImmutable($start))->diff(new \DateTimeImmutable($end))->days+1;
+            $elapsed=$today<$start?0:min($days,(new \DateTimeImmutable($start))->diff(new \DateTimeImmutable($today))->days);
+            $blockers=['NO_ADMITTED_TOTAL_RETURN_LABELS','NO_ADMITTED_REAL_MODEL','MODEL_DATA_RIGHTS_UNVERIFIED','BENCHMARK_AND_EXECUTION_COST_UNVERIFIED','NO_REAL_CALIBRATION_OR_INFERENCE'];
+            if(!$match)$blockers[]='REGISTERED_COMPETITION_CODE_MISMATCH';
+            if($p['phase']!=='WINDOW_ENDED_NOT_EVALUATED')$blockers[]='PROSPECTIVE_WINDOW_NOT_ENDED';
+            if($ledger['issued']===0)$blockers[]='NO_SHADOW_DECISION_EVENTS';
+            if($ledger['pending']>0)$blockers[]='SHADOW_OUTCOMES_PENDING';
+            return $this->seal(['contract'=>self::CONTRACT,'status'=>'HOLD_PROSPECTIVE_SCIENTIFIC_ADMISSION',
+                'protocol_id'=>$id,'protocol_sha256'=>$p['protocol_sha256'],'phase'=>$p['phase'],
+                'holdout_start'=>$start,'holdout_end'=>$end,'calendar_days_inclusive'=>$days,'completed_calendar_days'=>$elapsed,
+                'snapshot_lineage'=>'HASH_AND_SCOPE_VERIFIED','competition_code_status'=>$match?'MATCH_REGISTERED_CODE':'REVIEW_CODE_DRIFT',
+                'shadow_report_sha256'=>$ledger['report_sha256'],'shadow_issued'=>$ledger['issued'],'shadow_matured'=>$ledger['matured'],
+                'shadow_pending'=>$ledger['pending'],'shadow_overdue'=>$ledger['past_planned_date_pending'],'actual_forecasts'=>$ledger['actual_forecasts'],
+                'holdout_evaluated'=>false,'holdout_frozen'=>false,'calibration_verified'=>false,'real_metrics'=>null,
+                'blockers'=>$blockers,'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0]);
+        });
+    }
     /** Reuse the existing competition output for diagnostic decision and monitoring
      * summaries. These are fictional results, not an admitted portfolio or ledger. */
     public function synthetic(string $scenario): array
@@ -123,7 +157,7 @@ final class ScientificValidationReadiness
             $rows[]=['kind'=>$fold['kind'],'test_start'=>$fold['test_start'],'observations'=>$t['observations'],
                 'model'=>$fold['selection']['selected'],'baseline'=>$fold['selection']['baseline'],
                 'mae'=>$t['mae'],'baseline_mae'=>$b['mae'],'mae_skill'=>$fold['test_mae_skill'],
-                'brier'=>$t['brier'],'interval_coverage'=>$t['interval_coverage'],
+                'brier'=>$t['brier'],'reliability'=>app(ScientificDecisionStatistics::class)->reliability(array_map(fn($p)=>['probability'=>$p['probability_positive'],'positive'=>$p['synthetic_actual']>0],$t['predictions'])),'interval_coverage'=>$t['interval_coverage'],
                 'active'=>$t['simulated_active_count'],'cost_stress_sum_pp'=>$t['cost_stress_sum_pp'],
                 'frozen_before_test_sha256'=>$fold['frozen_before_test_sha256']];
         }
