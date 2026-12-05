@@ -158,7 +158,7 @@ final class GlobalCatalogWarehouse
             if(!IssuerCountryContext::matches($c,$basis,$country))continue;
             if($query!==''&&mb_stripos($id,$query)===false&&mb_stripos($row['name'],$query)===false&&mb_stripos($profiles[$id]['name']??'',$query)===false)continue;
             $total++;
-            if($total>($page-1)*100&&count($matches)<100)$matches[]=$row+['country_context'=>$c];
+            if($total>($page-1)*100&&count($matches)<100)$matches[]=$row+['country_context'=>$c,'reference_name'=>$profiles[$id]['name']??null];
         }
         ksort($counts);
         return ['rows'=>$matches,'total'=>$total,'universe'=>count($rows),'unknown'=>$unknown,'counts'=>$counts,'page'=>$page,'pages'=>max(1,(int)ceil($total/100)),'basis'=>$basis,'country'=>$country,'query'=>$query,'requests'=>0,'predictive_admitted'=>false];
