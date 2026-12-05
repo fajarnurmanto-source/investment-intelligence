@@ -19,6 +19,7 @@ final class OfficialMarketReferenceArchive
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
+  if($source===TwseMonthlyRevenueEvidence::SOURCE&&$subject==='ALL')return TwseMonthlyRevenueEvidence::URL;
   if(($url=CorporateLifecycleSources::url($source,$subject))!==null)return $url;
   if($source==='TWSE_INDEX_SESSIONS'&&preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$subject)&&$subject>='2010-01'&&$subject<now('Asia/Taipei')->format('Y-m'))
    return self::TWSE_URL.'?date='.str_replace('-','',$subject).'01&response=json';
@@ -33,6 +34,8 @@ final class OfficialMarketReferenceArchive
    $rows=TwseIncomeEvidence::normalize($j);
   }elseif($source===TwseBalanceEvidence::SOURCE){
    $rows=TwseBalanceEvidence::normalize($j);
+  }elseif($source===TwseMonthlyRevenueEvidence::SOURCE){
+   $rows=TwseMonthlyRevenueEvidence::normalize($j);
   }elseif($source==='TWSE_ISSUER_PROFILES'){
    $rows=IssuerReferenceProfiles::twse($j);
   }elseif(in_array($source,CorporateLifecycleSources::SOURCES,true)){
@@ -83,6 +86,7 @@ final class OfficialMarketReferenceArchive
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
+  if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
    $parent=$this->read($owner,'SEC_SUBMISSIONS',substr($subject,0,10));
@@ -133,6 +137,13 @@ final class OfficialMarketReferenceArchive
   $r=$this->referenceHistory($owner,TwseIncomeEvidence::SOURCE,'ALL',$identity,$asOf,$page);
   return $r+['identity'=>$identity,'as_of'=>$asOf,'original_filing_vintage_verified'=>false,'ttm_verified'=>false,'model_training_admitted'=>false];
  }
+ /** Preserve locally observed balance versions, not certified filing vintages. */
+ public function balanceHistory(int $owner,string $identity,?string $asOf=null,int $page=1):array{
+  $this->owner($owner);
+  if(!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)||$page<1||$page>10000||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_BALANCE_HISTORY_SCOPE');
+  $r=$this->referenceHistory($owner,TwseBalanceEvidence::SOURCE,'ALL',$identity,$asOf,$page);
+  return $r+['identity'=>$identity,'as_of'=>$asOf,'original_filing_vintage_verified'=>false,'valuation_admitted'=>false,'model_training_admitted'=>false];
+ }
  private function referenceHistory(int $owner,string $source,string $subject,?string $identity,?string $asOf,int $page):array{
   $url=self::spec($source,$subject);
   $history=app(TemporalEvidence::class)->history($owner,'REFERENCE',$source,$subject,$asOf,$page,5);
@@ -142,8 +153,9 @@ final class OfficialMarketReferenceArchive
    if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+   if($source===TwseBalanceEvidence::SOURCE&&$a->rights_reference!==TwseBalanceEvidence::RIGHTS)throw new \RuntimeException('II_TWSE_BALANCE_HISTORY_RIGHTS');
    $r=self::normalize($source,$subject,$raw);
-   $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>($source===TwseIncomeEvidence::SOURCE?($v['identity']??null):($v['candidate_identity']??null))===$identity));
+   $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>(in_array($source,[TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE],true)?($v['identity']??null):($v['candidate_identity']??null))===$identity));
    $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'rows'=>$rows,'observations'=>count($rows)];
   }
   return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'total_observations'=>$total,'historical_recurrence_complete'=>false,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];

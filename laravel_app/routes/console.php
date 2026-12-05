@@ -133,7 +133,8 @@ Artisan::command('ii:twse-cycle {action : enable|disable|run|scheduled} {--user=
     } catch (\Throwable) { $this->error('II_TWSE_CYCLE_FAILED'); return 1; }
 })->purpose('Manage official TWSE open-data acquisition');
 
-Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping();
+// Single owner, one bounded request, inner 120s lock and durable retry lease.
+Schedule::command('ii:twse-cycle scheduled')->everyThirtyMinutes()->timezone('Asia/Taipei')->between('16:00','23:30')->withoutOverlapping(5);
 
 Artisan::command('ii:free-source-registry', function () {
     $this->line(json_encode(app(\App\Services\FreeResearchSourceRegistry::class)->sources(),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));
@@ -630,7 +631,8 @@ Artisan::command('ii:economic-continuity {action : enable|disable|status|tick|sc
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error('II_ECON_CONTINUITY_FAILED');return 1;}
 })->purpose('Opt-in recurring reviewed economic notices; one eligible feed per tick');
-Schedule::command('ii:economic-continuity scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_economic_continuity_policies'));
+// Single owner, one eligible feed, inner 180s lock and durable provider lease.
+Schedule::command('ii:economic-continuity scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_economic_continuity_policies'));
 
 
 Artisan::command('ii:news-discovery {action : enable|disable|status|tick|scheduled} {--user=}',function(){
@@ -655,7 +657,8 @@ Artisan::command('ii:news-discovery {action : enable|disable|status|tick|schedul
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_DISCOVERY_FAILED');return 1;}
 })->purpose('Discover metadata from exact reviewed directory; never fetch or admit candidates');
-Schedule::command('ii:news-discovery scheduled')->hourly()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_news_discovery_policies'));
+// Single owner, one bounded directory read, inner 120s lock and durable provider lease.
+Schedule::command('ii:news-discovery scheduled')->hourly()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_news_discovery_policies'));
 
 
 Artisan::command('ii:news-qualification {--user=}',function(){
@@ -779,11 +782,26 @@ Artisan::command('ii:prospective-pair {target} {benchmark} {--user=} {--source=T
 })->purpose('Preview or explicitly store a current cutoff comparable research pair; no model admission');
 
 
-Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=}',function(){
+Artisan::command('ii:twse-revenue {identity} {--user=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TWSE_REVENUE_OWNER');
+  $r=app(\App\Services\TwseMonthlyRevenueEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TWSE_REVENUE_FAILED');return 1;}
+})->purpose('Read local issuer monthly revenue pilot; no valuation or prediction admission');
+
+Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=} {--history} {--page=1} {--basis}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_BALANCE_OWNER');
-  $r=app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  $page=filter_var($this->option('page'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
+  if(!$page||(!$this->option('history')&&$page!==1))throw new \InvalidArgumentException('II_TWSE_BALANCE_PAGE');
+  if($this->option('basis')&&$this->option('history'))throw new \InvalidArgumentException('II_TWSE_BALANCE_BASIS_SCOPE');
+  $r=$this->option('history')
+   ?app(\App\Services\OfficialMarketReferenceArchive::class)->balanceHistory($owner,(string)$this->argument('identity'),$this->option('as-of'),$page)
+   :app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
+  if($this->option('basis'))$r['basis_review']=app(\App\Services\TwseBalanceBasisReview::class)->inspect($r);
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_TWSE_BALANCE_FAILED');return 1;}
 })->purpose('Read verified local reported balance sheet observation; no valuation admission');
