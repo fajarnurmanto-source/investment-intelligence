@@ -7,6 +7,10 @@ final class CorporateLifecycleSources
 {
  public const TWSE_ACTIONS='https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL';
  public const TWSE_DELISTINGS='https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml';
+ public const TWSE_RIGHTS=[
+  'TWSE_ACTION_NOTICES'=>'TWSE listed securities ex-dividend and ex-rights notices, free, Taiwan Open Government Data License 1.0; https://data.gov.tw/dataset/89748',
+  'TWSE_DELISTINGS'=>'TWSE delisted company records, free, Taiwan Open Government Data License 1.0; https://data.gov.tw/dataset/11543',
+ ];
  public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'];
  public static function url(string $source,string $subject):?string{
   return match(true){
