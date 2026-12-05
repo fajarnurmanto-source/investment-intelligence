@@ -89,5 +89,23 @@ final class TwseBalanceEvidenceTest extends TestCase
         self::assertSame('BLOCKED_COST',$q->tick($u->id,$source)['status']);
         self::assertSame($second['source_sha256'],$a->read($u->id,$source,'ALL')['source_sha256']);
         Http::assertSentCount(3);
+        // Both locally observed versions remain available; no new request.
+        $old=$a->balanceHistory($u->id,'2330@XTAI','2025-11-27');
+        self::assertSame(1,$old['total_observations']);
+        self::assertSame($first['source_sha256'],$old['versions'][0]['source_sha256']);
+        $all=$a->balanceHistory($u->id,'2330@XTAI');
+        self::assertSame(2,$all['total_observations']);
+        self::assertSame($second['source_sha256'],$all['versions'][0]['source_sha256']);
+        self::assertSame('1001.00',$all['versions'][0]['rows'][0]['values']['total_assets_reported']);
+        self::assertSame('1000.00',$all['versions'][1]['rows'][0]['values']['total_assets_reported']);
+        self::assertSame($rights,$all['versions'][0]['rights_reference']);
+        foreach(['historical_identity_verified','original_filing_vintage_verified','valuation_admitted','model_training_admitted','predictive_admitted','trading_authorized'] as $flag)self::assertFalse($all[$flag]);
+        self::assertSame([],$a->balanceHistory($u->id,'9999@XTAI')['versions'][0]['rows']);
+        self::assertSame([],$a->balanceHistory($u->id,'2330@XTAI',null,2)['versions']);
+        $this->artisan('ii:twse-balance',['identity'=>'2330@XTAI','--user'=>$u->id,'--history'=>true])->assertSuccessful();
+        $this->artisan('ii:twse-balance',['identity'=>'2330@XTAI','--user'=>$u->id,'--history'=>true,'--basis'=>true])->assertExitCode(1);
+        Http::assertSentCount(3);
+        $other=User::factory()->create(['ii_research_role'=>'analyst']);
+        $this->expectExceptionMessage('II_OFFICIAL_REFERENCE_OWNER');$a->balanceHistory($other->id,'2330@XTAI');
     }
 }
