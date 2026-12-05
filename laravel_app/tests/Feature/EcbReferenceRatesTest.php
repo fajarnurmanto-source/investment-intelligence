@@ -44,10 +44,22 @@ final class EcbReferenceRatesTest extends TestCase {
  public function test_exact_dimensions_and_url_fail_closed():void{
   try{EcbReferenceRates::normalize('USD',$this->csv('JPY'));self::fail('wrong series');}
   catch(\RuntimeException $e){self::assertSame('II_ECB_DIMENSION',$e->getMessage());}
-  $policy=app(ZeroCostAcquisitionPolicy::class);
+  $policy=new ZeroCostAcquisitionPolicy();
   $policy->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR')));
-  $this->expectExceptionMessage('II_ZERO_COST_PROVIDER_UNVERIFIED');
-  $policy->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR').'&extra=1'));
+  foreach([
+   new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR').'&extra=1'),
+   new \GuzzleHttp\Psr7\Request('GET',str_replace('D.IDR.','D.GBP.',EcbReferenceRates::url('IDR'))),
+   new \GuzzleHttp\Psr7\Request('POST',EcbReferenceRates::url('IDR')),
+   new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR'),['Authorization'=>'Bearer fixture'])
+  ] as $request){
+   try{$policy->assertAllowed($request);self::fail('Non-eligible ECB request reached allowlist');}
+   catch(\RuntimeException $e){self::assertStringStartsWith('II_ZERO_COST_',$e->getMessage());}
+  }
+  $this->app->instance(ZeroCostAcquisitionPolicy::class,$policy);
+  Http::preventStrayRequests();Http::fake(['*'=>Http::response('fixture')]);
+  try{Http::get(EcbReferenceRates::url('IDR').'&extra=1');self::fail('Unexpected outbound ECB request');}
+  catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  Http::assertNothingSent();
  }
  public function test_queue_is_opt_in_recurring_and_read_only_health():void{
   $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
