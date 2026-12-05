@@ -696,7 +696,7 @@ Artisan::command('ii:pit-context {action : build|read} {--user=} {--snapshot=} {
    'read'=>$s->read($owner,(int)$this->option('id')),
    default=>throw new \InvalidArgumentException('II_PIT_CONTEXT_ACTION')
   };
-  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_PIT_CONTEXT_FAILED');return 1;}
 })->purpose('Build immutable cutoff-bound research context linked to an existing PIT snapshot');
 
@@ -746,7 +746,7 @@ Artisan::command('ii:product-readiness {--user=}',function(){
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_FINAL_READINESS_OWNER');
   $r=app(\App\Services\IntegratedProductReadiness::class)->inspect($owner);
-  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION));return 0;
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
  }catch(\Throwable $e){$this->error('II_FINAL_READINESS_FAILED');return 1;}
 })->purpose('Read-only integrated local acceptance inventory; never grants model admission');
 
@@ -762,7 +762,7 @@ Artisan::command('ii:twse-income {identity} {--user=} {--as-of=} {--history} {--
    ?app(\App\Services\OfficialMarketReferenceArchive::class)->incomeHistory($owner,(string)$this->argument('identity'),$this->option('as-of'),$page)
    :app(\App\Services\TwseIncomeEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
   if($this->option('basis'))$r['basis_review']=app(\App\Services\TwseIncomeBasisReview::class)->inspect($r);
-  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_TWSE_INCOME_FAILED');return 1;}
 })->purpose('Read current Taiwan reported-period income evidence from local verified archive');
 
@@ -782,6 +782,6 @@ Artisan::command('ii:twse-balance {identity} {--user=} {--as-of=}',function(){
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_BALANCE_OWNER');
   $r=app(\App\Services\TwseBalanceEvidence::class)->inspect($owner,(string)$this->argument('identity'),$this->option('as-of'));
-  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));return 0;
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_TWSE_BALANCE_FAILED');return 1;}
 })->purpose('Read verified local reported balance sheet observation; no valuation admission');
