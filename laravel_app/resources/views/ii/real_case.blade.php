@@ -14,6 +14,30 @@
 <p class="caption" style="overflow-wrap:anywhere">SHA-256: {{ $sha256 }}</p>
 <p class="caption">Unduhan berisi byte yang sama dengan kasus tersimpan, bukan hasil evaluasi ulang.</p>
 </section>
+<section class="panel">
+<h2>Pantau perkembangan bukti</h2>
+<p class="caption">Diperiksa otomatis saat kasus dibuka, hanya dari data lokal. Bukti asli, hipotesis dan hash kasus tetap sama. Ini bukan pemantauan seluruh riwayat, alarm transaksi, atau hasil penilaian hipotesis.</p>
+@if($monitor)
+@php($states=['NEW_SOURCE_VISIBLE'=>'Bukti kini tersedia','NEWER_OBSERVED_CLOSE'=>'Tanggal harga terakhir lebih baru','SAME_DATE_VALUE_CHANGED'=>'Harga pada tanggal sama berubah — periksa sumber','SAME_DATE_ARCHIVE_CHANGED'=>'Versi arsip pada tanggal sama berbeda','NO_CHANGE_IN_TRACKED_HEAD'=>'Tidak berubah pada bukti yang dibandingkan','OLDER_HEAD_REVIEW'=>'Tanggal terbaru mundur — perlu diperiksa','REVIEW_REQUIRED'=>'Perlu diperiksa','NOT_VISIBLE_CURRENT_WINDOW'=>'Tidak terlihat pada cakupan saat ini','NOT_AVAILABLE'=>'Belum tersedia','ISSUER_ROW_CHANGED'=>'Baris laporan emiten berbeda','SAME_ROW_ARCHIVE_CHANGED'=>'Arsip berbeda, baris emiten sama','BASELINE_NOT_CAPTURED'=>'Kasus lama belum menyimpan pengumuman','NOTICE_NOT_IN_SAVED_SAMPLE'=>'Pengumuman terlihat di sampel saat ini, tidak ada pada sampel tersimpan','NO_NEW_NOTICE_IN_BOUNDED_SAMPLE'=>'Tidak ada pengumuman tambahan dalam sampel terbatas'])
+<p class="caption">Diperiksa {{ $monitor['checked_at_utc'] }} UTC · harga dengan cutoff {{ $monitor['price_cutoff'] }} UTC, rentang {{ $monitor['price_from'] }}–{{ $monitor['price_to'] }}. Fundamental dan pengumuman menggunakan bukti terbaru.</p>
+<div class="tablewrap"><table><thead><tr><th>Bukti</th><th>Perkembangan</th><th>Ketika disimpan</th><th>Saat diperiksa</th></tr></thead><tbody>
+@foreach($monitor['items'] as $item)
+<tr><td>{{ $item['label'] }}</td><td>{{ $states[$item['status']]??'Perlu diperiksa' }}</td>
+@foreach(['saved','current'] as $side)
+<td>@if($item['kind']==='price'&&isset($item[$side]['last_date'])){{ $item[$side]['last_date'] }} · {{ $item[$side]['currency'] }} {{ $item[$side]['close'] }}
+@elseif($item['kind']==='fundamental'&&isset($item[$side]['status'])){{ $item[$side]['status'] }}
+@elseif($item['kind']==='notice'&&isset($item[$side]['visible_notices'])){{ $item[$side]['visible_notices'] }} pengumuman terlihat
+@else — @endif</td>
+@endforeach
+</tr>
+@foreach($item['current']['new_to_saved_sample']??[] as $notice)
+<tr><td colspan="4">{{ $notice['speech_at_utc'] }} UTC · {{ $notice['title'] }}<br><span class="caption">Diamati {{ $notice['observed_at'] }} UTC; bukan bukti bahwa publikasi terjadi setelah kasus disimpan.</span></td></tr>
+@endforeach
+@endforeach
+</tbody></table></div>
+<details><summary>Jejak pemeriksaan perkembangan bukti</summary><p class="caption" style="overflow-wrap:anywhere">SHA-256 laporan pemeriksaan: {{ $monitor['report_sha256'] }}</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ json_encode($monitor,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR) }}</pre></details>
+@else<p>Pemeriksaan bukti terbaru belum dapat dilakukan. Kasus asli tetap tersedia.</p>@endif
+</section>
 @php($e=$report['evidence'])
 <section class="panel">
 <h2>Ringkasan bukti saat disimpan</h2>
