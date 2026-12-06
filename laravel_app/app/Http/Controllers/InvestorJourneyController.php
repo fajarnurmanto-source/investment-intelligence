@@ -39,7 +39,7 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -86,12 +86,16 @@ final class InvestorJourneyController extends Controller
                 }catch(\Throwable){$detail['reaction']=['status'=>'HOLD_REVIEW_REQUIRED','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];}
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
+                $financialEvidence=[];
                 foreach(['Laba rugi'=>TwseIncomeEvidence::class,'Neraca'=>TwseBalanceEvidence::class,'Pendapatan bulanan'=>TwseMonthlyRevenueEvidence::class] as $label=>$service){
                     try{
                         $r=app($service)->inspect($owner,$selected);
+                        $financialEvidence[$label]=$r;
                         $detail['fundamentals'][$label]=array_intersect_key($r,array_flip(['status','row','source_sha256','source_url','locally_observed_at']));
                     }catch(\Throwable){$detail['fundamentals'][$label]=['status'=>'REVIEW_REQUIRED'];}
                 }
+
+                try{$detail['reviewed_financials']=app(\App\Services\InvestorReviewedFinancials::class)->inspect($financialEvidence['Laba rugi']??[],$financialEvidence['Neraca']??[]);}catch(\Throwable){$detail['errors'][]='Dasar laporan keuangan perlu diperiksa.';}
             }
         }
         return response()->view('ii.investor',[
