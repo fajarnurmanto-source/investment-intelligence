@@ -51,7 +51,7 @@
 @if($detail['history'])
 <p class="caption">Cutoff UTC eksklusif {{ $detail['history']['as_of'] }} · rentang {{ $detail['history']['from'] }} s.d. {{ $detail['history']['to'] }}</p>
 @forelse($detail['history']['series'] as $s)
-<p><strong>{{ $s['source'] }}</strong><br>{{ $s['currency'] }} {{ $s['close'] }} · {{ $s['last_date'] }}<br><span class="caption">{{ $s['observations'] }} observasi · {{ $s['price_basis']==='SOURCE_REPORTED_UNVERIFIED'?'Basis penyesuaian belum diverifikasi':'Basis harga sesuai sumber' }} · {{ $s['integrity']==='RAW_HASH_VERIFIED'?'Integritas arsip terverifikasi':'Bukti sesuai lingkup pemeriksaan' }}</span></p>
+<p><strong>{{ $s['source']==='TWSE_MONTHLY'?'Harga harian dari arsip bulanan TWSE':($s['source']==='TWSE_DAILY'?'Harga harian dari publikasi harian TWSE':$s['source']) }}</strong><br>{{ $s['currency'] }} {{ $s['close'] }} · {{ $s['last_date'] }}<br><span class="caption">{{ $s['observations'] }} observasi · {{ $s['price_basis']==='SOURCE_REPORTED_UNVERIFIED'?'Basis penyesuaian belum diverifikasi':'Basis harga sesuai sumber' }} · {{ $s['integrity']==='RAW_HASH_VERIFIED'?'Integritas arsip terverifikasi':'Bukti sesuai lingkup pemeriksaan' }}</span></p>
 <details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
 @empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
@@ -65,6 +65,16 @@
 <p class="caption">Tanggal laporan: {{ $f['row']['report_date']??'Belum tersedia' }} @if(isset($f['row']['fiscal_year_reported'])) · FY{{ $f['row']['fiscal_year_reported'] }} Q{{ $f['row']['quarter_reported'] }} @elseif(isset($f['row']['month_reported'])) · {{ $f['row']['month_reported'] }} @endif. Bukti fundamental terbaru, berbeda dari cutoff historis harga di sebelahnya.</p><dl>@foreach(($f['row']['values']??[]) as $key=>$value)<dt>{{ $valueLabels[$key]??$key }}</dt><dd>{{ $value??'Belum tersedia' }}</dd>@endforeach</dl><p class="caption hash">{{ $f['source_sha256']??'' }}</p><p class="caption hash">{{ $f['source_url']??'' }}</p></details>
 @endif
 @empty<p>Bukti fundamental terpadu untuk bursa ini belum tersedia.</p>@endforelse
+</article>
+<article><h3>Rasio keuangan berdasarkan laporan yang diperiksa</h3>
+@if(($detail['reviewed_financials']['status']??null)==='REVIEWED_DESCRIPTIVE_RATIOS_ONLY')
+@php($rf=$detail['reviewed_financials'])
+<p class="caption">Laba rugi kumulatif {{ $rf['period_start'] }} s.d. {{ $rf['period_end'] }}; neraca per {{ $rf['period_end'] }}. Laporan konsolidasian, TWD ribuan kecuali laba per saham (TWD per saham).</p>
+@php($ratioLabels=['gross_margin_pct'=>['Margin laba kotor','%'],'operating_margin_pct'=>['Margin laba operasi','%'],'net_margin_pct'=>['Margin laba bersih','%'],'current_ratio'=>['Rasio lancar',' kali'],'liabilities_to_assets_pct'=>['Total liabilitas terhadap aset','%']])
+<dl>@foreach($ratioLabels as $key=>$label)<dt>{{ $label[0] }}</dt><dd><strong>{{ $rf['ratios'][$key]===null?'Belum dapat dihitung':number_format($rf['ratios'][$key],2,',','.').$label[1] }}</strong></dd>@endforeach</dl>
+<p class="caption">Laporan sumber dan laporan emiten telah dicocokkan untuk versi ini. Bukan pembuktian independen, TTM, nilai wajar, P/E, atau P/B. Nilai buku per saham belum diperiksa.</p>
+<details><summary>Dasar pemeriksaan laporan</summary><p><a href="{{ $rf['income_review']['review']['source_document_url'] }}" target="_blank" rel="noopener noreferrer">Laporan konsolidasian emiten</a> · halaman {{ implode(', ',array_merge($rf['balance_review']['review']['source_document_pages'],$rf['income_review']['review']['source_document_pages'])) }}, pemeriksaan {{ $rf['income_review']['review']['review_date'] }}</p><p class="caption hash">Laba rugi: {{ $rf['income_review']['review']['source_sha256'] }}</p><p class="caption hash">Neraca: {{ $rf['balance_review']['review']['source_sha256'] }}</p></details>
+@else<p>Rasio ditahan sampai periode, satuan, identitas, hak penggunaan dan versi laporan laba rugi serta neraca dapat dicocokkan. Tidak ada rasio atau valuasi pengganti.</p>@endif
 </article>
 <article><h3>Ekonomi dan berita</h3>
 @if($detail['economic'])
@@ -91,7 +101,7 @@
 <form method="GET" action="{{ route('ii.investor') }}#reaction">
 @foreach(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']] as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
 <div class="field"><label for="reaction-event">Pengumuman resmi</label><select id="reaction-event" name="event" required>@foreach($detail['reaction_events'] as $key=>$event)<option value="{{ $key }}" @selected(($detail['reaction_selection']['event']??null)===$key)>{{ $event['published_at'] }} UTC · {{ $event['title'] }}</option>@endforeach</select></div>
-<div class="field"><label for="reaction-source">Seri harga lokal</label><select id="reaction-source" name="price_source" required>@foreach($detail['reaction_sources'] as $key=>$label)<option value="{{ $key }}" @selected(($detail['reaction_selection']['price_source']??null)===$key)>{{ $label }}</option>@endforeach</select></div>
+<div class="field"><label for="reaction-source">Seri harga lokal</label><select id="reaction-source" name="price_source" required>@foreach($detail['reaction_sources'] as $key=>$label)<option value="{{ $key }}" @selected(($detail['reaction_selection']['price_source']??null)===$key)>{{ $key==='TWSE_MONTHLY'?'Harga harian dari arsip bulanan TWSE':($key==='TWSE_DAILY'?'Harga harian dari publikasi harian TWSE':$label) }}</option>@endforeach</select></div>
 <button type="submit">Periksa perubahan harga</button>
 </form>
 @else<p>Belum ada kombinasi pengumuman resmi dan seri harga terverifikasi untuk pemeriksaan ini. Berita independen tetap ditampilkan sebagai konteks saja.</p>@endif
