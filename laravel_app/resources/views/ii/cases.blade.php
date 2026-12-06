@@ -21,6 +21,9 @@
 <p class="eyebrow">Riset saya</p>
 <h1>Kasus riset perusahaan</h1>
 <p class="lead">Simpan latihan penelitian perusahaan, lihat catatan peninjauan dan unduh laporan.</p>
+@if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id()))
+<p><a class="button" href="{{ route('ii.real-cases.index') }}">Kasus riset emiten nyata</a></p>
+@endif
 
 <nav class="research-links" aria-label="Tautan terkait kasus riset">
     <a href="{{ route('ii.dashboard') }}">Dashboard</a>
