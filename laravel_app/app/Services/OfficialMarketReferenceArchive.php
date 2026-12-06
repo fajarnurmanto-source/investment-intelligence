@@ -207,7 +207,7 @@ final class OfficialMarketReferenceArchive
    if($source===TwseBalanceEvidence::SOURCE&&$a->rights_reference!==TwseBalanceEvidence::RIGHTS)throw new \RuntimeException('II_TWSE_BALANCE_HISTORY_RIGHTS');
    $r=self::normalize($source,$subject,$raw);
    $rows=$identity===null?$r['rows']:array_values(array_filter($r['rows'],fn($v)=>(in_array($source,[TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE],true)?($v['identity']??null):($v['candidate_identity']??null))===$identity));
-   $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'source_sha256'=>$a->sha256,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'rows'=>$rows,'observations'=>count($rows)];
+   $versions[]=['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_sha256'=>$a->sha256,'source_url'=>$url,'rights_reference'=>$a->rights_reference,'rows'=>$rows,'observations'=>count($rows)];
   }
   return ['status'=>$total?'SOURCE_OBSERVATIONS_ONLY':'MISSING','versions'=>$versions,'total_versions'=>$total,'total_observations'=>$total,'historical_recurrence_complete'=>false,'page'=>$page,'corporate_action_coverage_verified'=>false,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
  }
