@@ -87,8 +87,9 @@ final class HistoricalMarketReferenceEvidence
         if(!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&!self::day($asOf)))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
         $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>$kind,'subject'=>$subject])->where('from_date','<=',$to)->where('to_date','>=',$from);
         if($asOf!==null)$q->where('observed_at','<',$asOf.' 00:00:00');
-        $results=[];
-        foreach($q->orderByDesc('id')->limit(101)->get() as $a){
+        $results=[];$bytes=0;
+        foreach($q->orderByDesc('id')->limit(101)->cursor() as $a){
+            if(count($results)>=100||($bytes+=strlen($a->payload))>20000000)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');
             if(strlen($a->payload)>5000000||!hash_equals($a->sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_REFERENCE_INTEGRITY');
             $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
             if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
@@ -97,17 +98,41 @@ final class HistoricalMarketReferenceEvidence
         }
         if(count($results)>100)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');
         if(!$results)return ['status'=>'MISSING','rows'=>null,'sources'=>[]];
-        $cover=null;$conflict=false;
-        foreach($results as $r)if($r['from']<=$from&&$r['to']>=$to){$cover=$r;break;}
         $sources=array_map(fn($r)=>array_diff_key($r,['rows'=>true]),$results);
-        if($cover===null)return ['status'=>'PARTIAL_COVERAGE','rows'=>null,'sources'=>$sources,'independent_verification'=>false];
-        $first=$cover['rows'];
+        // Cover the exact calendar interval, not merely dates containing rows.
+        // Empty action/lifecycle packages are meaningful attestations of scope,
+        // not inferred absences. Compare every overlapping window, including
+        // omissions; no latest-version override or bridging unknown days.
+        usort($results,fn($a,$b)=>strcmp($a['from'],$b['from'])?:strcmp($a['to'],$b['to']));
+        $identity=in_array($kind,['identity','security_identity'],true);
+        $merged=[];$first=null;$end=null;$gap=false;$conflict=false;$segments=0;
         foreach($results as $r){
             $lo=max($from,$r['from']);$hi=min($to,$r['to']);
-            $expected=in_array($kind,['identity','security_identity'],true)?$first:array_values(array_filter($first,fn($v)=>$v['date']>=$lo&&$v['date']<=$hi));
-            if($r['rows']!==$expected)$conflict=true;
+            if($end===null||$lo>(new \DateTimeImmutable($end))->modify('+1 day')->format('Y-m-d')){
+                $segments++;
+                if($end!==null||$lo!==$from)$gap=true;
+            }
+            if($identity){
+                $first??=$r['rows'];
+                // Even adjacent differing aliases must not be collapsed into
+                // one historical security. Explicit transitions remain held.
+                if($r['rows']!==$first)$conflict=true;
+            }else{
+                if($end!==null&&$lo<=$end){
+                    $overlapEnd=min($hi,$end);
+                    $expected=array_filter($merged,fn($v)=>$v['date']>=$lo&&$v['date']<=$overlapEnd);
+                    ksort($expected,SORT_STRING);
+                    $actual=array_values(array_filter($r['rows'],fn($v)=>$v['date']<=$overlapEnd));
+                    if(array_values($expected)!==$actual)$conflict=true;
+                }
+                foreach($r['rows'] as $row)$merged[$row['date']]=$row;
+            }
+            $end=max($end??$hi,$hi);
         }
-        return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>$sources,'independent_verification'=>false];
+        if($end!==$to)$gap=true;
+        ksort($merged,SORT_STRING);
+        $status=$conflict?'CONFLICT':($gap?'PARTIAL_COVERAGE':'OWNER_ATTESTED_REFERENCE');
+        return ['status'=>$status,'rows'=>$status==='OWNER_ATTESTED_REFERENCE'?($identity?$first:array_values($merged)):null,'sources'=>$sources,'coverage_segments'=>$segments,'coverage_complete'=>!$gap,'independent_verification'=>false];
     }
     /** Discover explicitly attested candidate links, never infer from symbols.
      * The derived index is discovery only; reread every original candidate revision.

@@ -92,6 +92,21 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame([$d1],array_column($series[Dated::SOURCE]['rows'],'date'));
         self::assertSame([], $planner->inspect($u->id,'2330@XTAI',$d0,$d2,$newCutoff)['recovery_candidates']);
         self::assertSame('LOCAL_COVERAGE_EXISTS',$local->acquire($u->id,Dated::SOURCE,'2330:'.$d0)['status']);
+        self::assertSame('NO_OVERLAP',$h['overlap_review']['pairs'][0]['status']);
+        // A later official archive disagrees with the existing dated alternate.
+        // Both originals remain visible, with the earlier cutoff unchanged.
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>str_replace('-','',$d1),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'101','HighestPrice'=>'104','LowestPrice'=>'100','ClosingPrice'=>'102','TradeVolume'=>'2000']],JSON_THROW_ON_ERROR));
+        $s=app(UnifiedHistoricalMarketData::class);
+        self::assertSame('NO_OVERLAP',$s->read($u->id,'2330@XTAI',$d0,$d2,$newCutoff)['overlap_review']['pairs'][0]['status']);
+        $this->travel(1)->days();
+        $overlap=$s->read($u->id,'2330@XTAI',$d0,$d2,now('UTC')->toDateString())['overlap_review'];
+        self::assertSame('REVIEW_REQUIRED',$overlap['status']);
+        self::assertSame('REPORTED_VALUE_DIFFERENCE',$overlap['pairs'][0]['status']);
+        self::assertSame(1,$overlap['pairs'][0]['reported_difference_dates']);
+        self::assertSame(['close'],$overlap['pairs'][0]['examples'][0]['fields']);
+        self::assertFalse($overlap['canonical_price_selected']);
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Perbandingan konsistensi antarseri')->assertSee('Ada perbedaan nilai yang dilaporkan');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.history.overlap_review.status','REVIEW_REQUIRED');
         // No new source identity or dates may bypass the exact query policy.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
         foreach([$url.'&token=bad',$url.'&data_id=9999',str_replace('https://','http://',$url)] as $bad){

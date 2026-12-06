@@ -73,6 +73,16 @@
 <details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
 @empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
+@if(!empty($detail['history']['overlap_review']['pairs']))
+<details><summary>Perbandingan konsistensi antarseri</summary>
+<p class="caption">Perbandingan nilai yang dilaporkan pada tanggal yang sama, bukan verifikasi kesetaraan basis harga, identitas atau independensi sumber. Tidak memilih harga kanonik dan tidak menggabungkan seri.</p>
+@foreach($detail['history']['overlap_review']['pairs'] as $pair)
+<p><strong>{{ implode(' / ',$pair['sources']) }}</strong> · {{ $pair['shared_dates'] }} tanggal bersama<br>
+<span class="caption">{{ ['REPORTED_VALUE_DIFFERENCE'=>'Ada perbedaan nilai yang dilaporkan','REPORTED_VALUES_AGREE'=>'Nilai yang dilaporkan sama','NO_OVERLAP'=>'Tidak ada tanggal bersama','CURRENCY_NOT_COMPARABLE'=>'Mata uang berbeda','BASIS_NOT_COMPARABLE'=>'Basis harga berbeda'][$pair['status']]??'Perlu pemeriksaan' }}. @if($pair['reported_difference_dates']!==null){{ $pair['reported_difference_dates'] }} tanggal berbeda. @endif</span></p>
+@foreach($pair['examples'] as $example)<p class="caption">{{ $example['date'] }} · {{ implode(', ',$example['fields']) }}</p>@endforeach
+@endforeach
+</details>
+@endif
 @if(!empty($detail['historical_action_review']['series']))
 <details><summary>Pemeriksaan penyesuaian historis per seri</summary>
 <p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>
@@ -80,7 +90,7 @@
 <p><strong>{{ $ar['source'] }}</strong> · {{ $ar['from'] }}–{{ $ar['to'] }}<br>
 @if($ar['owner_attested_compounded_return']!==null)
 {{ number_format(100*$ar['owner_attested_compounded_return'],2,',','.') }}% · perhitungan riset teratestasi, {{ $ar['calculated_transitions'] }} transisi
-@else<span class="caption">{{ ['HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
+@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
 </p>
 @endforeach
 </details>

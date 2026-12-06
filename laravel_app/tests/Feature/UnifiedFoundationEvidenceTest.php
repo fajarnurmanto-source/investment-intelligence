@@ -260,4 +260,34 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertSame('NO_ATTESTED_LINK',$ref->bulkLinks($u->id,'AAPL@XNAS',$common['from'],$common['to'],'2025-09-01')['status']);
         $this->travelBack();
     }
+
+    public function test_reference_intervals_compose_only_complete_consistent_attestations():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-02-01 12:00:00','UTC'));
+        $common=['kind'=>'calendar','subject'=>'XNAS','source_url'=>'https://example.test/calendar','rights_confirmed'=>true,'coverage_attested'=>true];
+        $a=$common+['from'=>'2025-01-02','to'=>'2025-01-05','rows'=>[['date'=>'2025-01-02'],['date'=>'2025-01-03']]];
+        $b=$common+['from'=>'2025-01-07','to'=>'2025-01-08','rows'=>[['date'=>'2025-01-07'],['date'=>'2025-01-08']]];
+        foreach([$a,$b] as $p)$s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $read=fn($cutoff='2025-02-02')=>$s->covering($u->id,'calendar','XNAS','2025-01-02','2025-01-08',$cutoff);
+        self::assertSame('MISSING',$read('2025-02-01')['status']);
+        self::assertSame('PARTIAL_COVERAGE',$read()['status']);self::assertNull($read()['rows']);
+        $bridge=$common+['from'=>'2025-01-03','to'=>'2025-01-06','rows'=>[['date'=>'2025-01-03'],['date'=>'2025-01-06']]];
+        $s->import($u->id,json_encode($bridge,JSON_THROW_ON_ERROR));
+        $r=$read();self::assertSame('OWNER_ATTESTED_REFERENCE',$r['status']);
+        self::assertSame(['2025-01-02','2025-01-03','2025-01-06','2025-01-07','2025-01-08'],array_column($r['rows'],'date'));
+        self::assertTrue($r['coverage_complete']);self::assertSame(1,$r['coverage_segments']);self::assertCount(3,$r['sources']);self::assertFalse($r['independent_verification']);
+        $bridge['rows']=[['date'=>'2025-01-06']];
+        $s->import($u->id,json_encode($bridge,JSON_THROW_ON_ERROR));
+        self::assertSame('CONFLICT',$read()['status']);self::assertNull($read()['rows']);
+        // Adjacent identity attestations with changed security IDs must not
+        // promote a ticker across a lifecycle transition.
+        $p=['kind'=>'security_identity','subject'=>'AAPL@XNAS','source_url'=>'https://example.test/identity','rights_confirmed'=>true,'coverage_attested'=>true,'from'=>'2025-01-02','to'=>'2025-01-05','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','security_id'=>'FIXTURE:ONE','listing_status'=>'LISTED']]];
+        $s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        $p['from']='2025-01-06';$p['to']='2025-01-08';$s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        self::assertSame('FIXTURE:ONE',$s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-08')['security_id']);
+        $p['rows'][0]['security_id']='FIXTURE:TWO';$s->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        self::assertNull($s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-08')['security_id']);
+        $this->travelBack();
+    }
 }

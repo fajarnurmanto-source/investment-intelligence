@@ -154,7 +154,45 @@ final class UnifiedHistoricalMarketData
         $country=IssuerCountryContext::context($profiles??[],$identity);
         $country['historical_security_link_verified']=false;
         $issuerProfile=$attempt('ISSUER_PROFILE',fn()=>app(IssuerReferenceProfiles::class)->inspect($owner,$identity,$asOf));
-        return ['identity'=>$identity,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $overlap=$this->overlapReview($series);
+        return ['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+    /** Diagnostic only. Compare reported values on shared dates, without
+     * implying that matching currency/basis labels prove economic comparability.
+     * No canonical price, splicing, correction or independent corroboration. */
+    public function overlapReview(array $series):array
+    {
+        $pairs=[];$reviewSources=[];
+        for($i=0;$i<count($series);$i++)for($j=$i+1;$j<count($series);$j++){
+            $a=$series[$i];$b=$series[$j];
+            $left=array_column($a['rows'],null,'date');$right=array_column($b['rows'],null,'date');
+            $dates=array_keys(array_intersect_key($left,$right));sort($dates,SORT_STRING);
+            $pair=['sources'=>[$a['source'],$b['source']],'currencies'=>[$a['currency'],$b['currency']],'price_bases'=>[$a['price_basis'],$b['price_basis']],'shared_dates'=>count($dates),'left_only_dates'=>count($left)-count($dates),'right_only_dates'=>count($right)-count($dates),'reported_difference_dates'=>null,'examples'=>[],'status'=>'NO_OVERLAP'];
+            if($dates){
+                if($a['currency']!==$b['currency'])$pair['status']='CURRENCY_NOT_COMPARABLE';
+                elseif($a['price_basis']!==$b['price_basis'])$pair['status']='BASIS_NOT_COMPARABLE';
+                else{
+                    $n=0;
+                    foreach($dates as $date){
+                        $x=$left[$date];$y=$right[$date];$fields=[];
+                        foreach(['open','high','low','close','volume'] as $field){
+                            $u=(float)$x[$field];$w=(float)$y[$field];
+                            // Floating representation tolerance only, never a
+                            // market tick size or economic equivalence claim.
+                            if(abs($u-$w)>max(abs($u),abs($w),1.0)*1e-12)$fields[]=$field;
+                        }
+                        if(!$fields)continue;
+                        $n++;
+                        if(count($pair['examples'])<5)$pair['examples'][]=['date'=>$date,'fields'=>$fields,'source_sha256'=>[$x['source_sha256']??null,$y['source_sha256']??null]];
+                    }
+                    $pair['reported_difference_dates']=$n;
+                    $pair['status']=$n?'REPORTED_VALUE_DIFFERENCE':'REPORTED_VALUES_AGREE';
+                    if($n){$reviewSources[]=$a['source'];$reviewSources[]=$b['source'];}
+                }
+            }
+            $pairs[]=$pair;
+        }
+        return ['status'=>$reviewSources?'REVIEW_REQUIRED':($pairs?'DESCRIPTIVE_ONLY':'INSUFFICIENT_SERIES'),'pairs'=>$pairs,'review_sources'=>array_values(array_unique($reviewSources)),'identity_verified'=>false,'economic_comparability_verified'=>false,'canonical_price_selected'=>false,'independent_corroboration_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
     /** A source candidate remains separate until its identity interval is attested.
      * Do not present index-member-only observations as continuous trading history. */
@@ -217,6 +255,7 @@ final class UnifiedHistoricalMarketData
             $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[]];
             if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
             if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
+            if(in_array($series['source'],$history['overlap_review']['review_sources']??[],true)){$item['status']='HOLD_REPORTED_PRICE_DISAGREEMENT';$out[]=$item;continue;}
             try{
                 $security=$ref->securityContext($owner,$identity,$item['from'],$item['to'],$asOf);
                 $item['security_sources']=array_column($security['mapping_evidence']['sources'],'sha256');
