@@ -73,7 +73,7 @@ final class OpenFigiPairSource
     }
     public function inspect(int $owner,string $subject,?string $asOf=null):array{
         $s=self::spec($subject);
-        $base=['subject'=>$subject,'identity'=>$s['mic']===null?null:$s['ticker'].'@'.$s['mic'],'ticker'=>$s['ticker'],'query_scope'=>$s['query_scope'],'mic'=>$s['mic'],'composite_code'=>$s['composite_code'],'isin'=>$s['isin'],'request_sha256'=>hash('sha256',$s['body']),'status'=>'NO_LOCAL_MAPPING','shared_figis'=>[],'ticker_candidates'=>[],'isin_candidates'=>[],'ticker_candidate_count'=>0,'isin_candidate_count'=>0,'ticker_lookup_status'=>'NOT_OBSERVED','isin_lookup_status'=>'NOT_OBSERVED','source_sha256'=>null,'observed_at'=>null,'historical_identity_verified'=>false,'listing_interval_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        $base=['subject'=>$subject,'identity'=>$s['mic']===null?null:$s['ticker'].'@'.$s['mic'],'ticker'=>$s['ticker'],'query_scope'=>$s['query_scope'],'mic'=>$s['mic'],'composite_code'=>$s['composite_code'],'isin'=>$s['isin'],'request_sha256'=>hash('sha256',$s['body']),'status'=>'NO_LOCAL_MAPPING','shared_figis'=>[],'ticker_candidates'=>[],'isin_candidates'=>[],'ticker_candidate_count'=>0,'isin_candidate_count'=>0,'ticker_lookup_status'=>'NOT_OBSERVED','isin_lookup_status'=>'NOT_OBSERVED','source_sha256'=>null,'observed_at'=>null,'change_review'=>null,'historical_identity_verified'=>false,'listing_interval_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,self::SOURCE,$subject,$asOf);
         if(!$r)return $base;
         if(!$r['temporal_observation_recorded']||$r['rights_reference']!==self::RIGHTS)throw new \RuntimeException('II_OPENFIGI_LINEAGE');
@@ -85,12 +85,13 @@ final class OpenFigiPairSource
         $shared=array_keys(array_intersect_key($left,$right));sort($shared,SORT_STRING);
         $exact=count($shared)===1&&count($left)===1&&count($right)===1&&$left[$shared[0]]['ticker_reported']===$s['ticker']&&$right[$shared[0]]['ticker_reported']===$s['ticker'];
         $status=$exact?($s['composite_code']!==null?'CURRENT_COMPOSITE_PAIR_CORROBORATED':'CURRENT_PAIR_CORROBORATED'):(!$left||!$right?'NO_MATCH_REPORTED':(!$shared?'DISJOINT_FIGI_CANDIDATES':'AMBIGUOUS_FIGI_CANDIDATES'));
-        return array_replace($base,['status'=>$status,'shared_figis'=>$shared,'ticker_candidates'=>array_values($left),'isin_candidates'=>array_values($right),'ticker_candidate_count'=>count($left),'isin_candidate_count'=>count($right),'ticker_lookup_status'=>$left?'CANDIDATES_REPORTED':'NO_MATCH_REPORTED','isin_lookup_status'=>$right?'CANDIDATES_REPORTED':'NO_MATCH_REPORTED','source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at']]);
+        $change=app(IdentityReferenceChangeReview::class)->inspect($owner,self::SOURCE,$subject,$asOf,$r['source_sha256'],$r['acquired_at']);
+        return array_replace($base,['change_review'=>$change,'status'=>$status,'shared_figis'=>$shared,'ticker_candidates'=>array_values($left),'isin_candidates'=>array_values($right),'ticker_candidate_count'=>count($left),'isin_candidate_count'=>count($right),'ticker_lookup_status'=>$left?'CANDIDATES_REPORTED':'NO_MATCH_REPORTED','isin_lookup_status'=>$right?'CANDIDATES_REPORTED':'NO_MATCH_REPORTED','source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at']]);
     }
     /** Only exact-MIC contradictions veto the historical research calculation.
      * A US composite result is separate reference context, not venue proof. */
     public static function requiresReview(?array $evidence):bool{
-        return ($evidence['query_scope']??null)==='EXACT_MIC'&&in_array($evidence['status']??null,['DISJOINT_FIGI_CANDIDATES','AMBIGUOUS_FIGI_CANDIDATES'],true);
+        return ($evidence['query_scope']??null)==='EXACT_MIC'&&(($evidence['change_review']['review_required']??false)||in_array($evidence['status']??null,['DISJOINT_FIGI_CANDIDATES','AMBIGUOUS_FIGI_CANDIDATES'],true));
     }
     public function compositeForMapping(int $owner,string $identity,array $mapping,?string $asOf=null):?array{
         $id=$mapping['security_id']??null;

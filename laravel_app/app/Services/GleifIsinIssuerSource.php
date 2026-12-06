@@ -67,14 +67,14 @@ final class GleifIsinIssuerSource
         return $this->inspect($owner,substr($id,5),$asOf,$mapping['issuer_id']??null);
     }
     public static function requiresReview(?array $evidence):bool{
-        return in_array($evidence['status']??null,['AMBIGUOUS_ISSUER_RELATION','ATTESTED_ISSUER_DISAGREEMENT'],true);
+        return ($evidence['change_review']['review_required']??false)||in_array($evidence['status']??null,['AMBIGUOUS_ISSUER_RELATION','ATTESTED_ISSUER_DISAGREEMENT'],true);
     }
     /** A caller's attested alias-to-ISIN is separate from the GLEIF relation.
      * Never create or change an attestation using a present-day lookup. */
     public function inspect(int $owner,string $isin,?string $asOf=null,?string $attestedIssuer=null):array{
         self::url($isin);
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,self::SOURCE,$isin,$asOf);
-        $base=['isin'=>$isin,'status'=>'NO_LOCAL_MAPPING','rows'=>[],'source_sha256'=>null,'observed_at'=>null,'rights_reference'=>self::RIGHTS,'source_url'=>self::url($isin),'historical_identity_verified'=>false,'listing_interval_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        $base=['isin'=>$isin,'status'=>'NO_LOCAL_MAPPING','rows'=>[],'source_sha256'=>null,'observed_at'=>null,'change_review'=>null,'rights_reference'=>self::RIGHTS,'source_url'=>self::url($isin),'historical_identity_verified'=>false,'listing_interval_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         if(!$r)return $base;
         if(!$r['temporal_observation_recorded']||$r['rights_reference']!==self::RIGHTS)throw new \RuntimeException('II_GLEIF_LINEAGE');
         $rows=$r['rows'];$status=match(count($rows)){0=>'NO_MATCH_REPORTED',1=>'CURRENT_ISSUER_RELATION_ONLY',default=>'AMBIGUOUS_ISSUER_RELATION'};
@@ -82,6 +82,7 @@ final class GleifIsinIssuerSource
             if(!self::leiValid(substr($attestedIssuer,4)))throw new \RuntimeException('II_GLEIF_ATTESTED_LEI');
             if(count($rows)===1&&$attestedIssuer!=='LEI:'.$rows[0]['lei'])$status='ATTESTED_ISSUER_DISAGREEMENT';
         }
-        return array_replace($base,['status'=>$status,'rows'=>$rows,'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at']]);
+        $change=app(IdentityReferenceChangeReview::class)->inspect($owner,self::SOURCE,$isin,$asOf,$r['source_sha256'],$r['acquired_at']);
+        return array_replace($base,['status'=>$status,'rows'=>$rows,'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'change_review'=>$change]);
     }
 }

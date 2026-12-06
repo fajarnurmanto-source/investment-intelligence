@@ -32,7 +32,7 @@ final class ExtendedHistoryQueue
             $evidence=$source===GleifIsinIssuerSource::SOURCE
                 ?app(GleifIsinIssuerSource::class)->inspect($owner,$id)
                 :app(OpenFigiPairSource::class)->inspect($owner,$id);
-            if(!in_array($evidence['status'],['CURRENT_ISSUER_RELATION_ONLY','CURRENT_PAIR_CORROBORATED','CURRENT_COMPOSITE_PAIR_CORROBORATED'],true))throw new \InvalidArgumentException('II_IDENTITY_REFERENCE_POSITIVE_PILOT_REQUIRED');
+            if(($evidence['change_review']['review_required']??false)||!in_array($evidence['status'],['CURRENT_ISSUER_RELATION_ONLY','CURRENT_PAIR_CORROBORATED','CURRENT_COMPOSITE_PAIR_CORROBORATED'],true))throw new \InvalidArgumentException('II_IDENTITY_REFERENCE_POSITIVE_PILOT_REQUIRED');
         }
         return $local;
     }

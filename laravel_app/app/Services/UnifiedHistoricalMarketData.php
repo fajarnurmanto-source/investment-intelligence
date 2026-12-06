@@ -279,12 +279,12 @@ final class UnifiedHistoricalMarketData
                 // The exact series interval can have a narrower attestation
                 // than the overall request. Recheck its specific ISIN.
                 $gleif=app(GleifIsinIssuerSource::class)->forMapping($owner,$security,$asOf);
-                $item['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at']));
+                $item['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at','change_review']));
                 if(GleifIsinIssuerSource::requiresReview($gleif)){
                     $item['status']='HOLD_ISSUER_RELATION_REVIEW';$out[]=$item;continue;
                 }
                 $figi=app(OpenFigiPairSource::class)->forMapping($owner,$identity,$security,$asOf);
-                $item['figi_pair_evidence']=$figi===null?null:array_intersect_key($figi,array_flip(['subject','query_scope','status','source_sha256','observed_at']));
+                $item['figi_pair_evidence']=$figi===null?null:array_intersect_key($figi,array_flip(['subject','query_scope','status','source_sha256','observed_at','change_review']));
                 if(OpenFigiPairSource::requiresReview($figi)){
                     $item['status']='HOLD_FIGI_PAIR_REVIEW';$out[]=$item;continue;
                 }

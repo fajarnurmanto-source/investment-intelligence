@@ -117,11 +117,11 @@ final class TaiwanMarketCoverage
             elseif(!empty($life['rows']))$base['status']='SECURITY_LIFECYCLE_REVIEW';
             elseif($mapping['status']==='OWNER_ATTESTED_REFERENCE'){
                 $gleif=app(GleifIsinIssuerSource::class)->forMapping($owner,$mapping['rows'][0],$asOf);
-                $base['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at']));
+                $base['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at','change_review']));
                 if(GleifIsinIssuerSource::requiresReview($gleif))$base['status']='SECURITY_ISSUER_RELATION_REVIEW';
                 else{
                     $figi=app(OpenFigiPairSource::class)->forMapping($owner,$identity,$mapping['rows'][0],$asOf);
-                    $base['figi_pair_evidence']=$figi===null?null:array_intersect_key($figi,array_flip(['subject','query_scope','status','source_sha256','observed_at']));
+                    $base['figi_pair_evidence']=$figi===null?null:array_intersect_key($figi,array_flip(['subject','query_scope','status','source_sha256','observed_at','change_review']));
                     if(OpenFigiPairSource::requiresReview($figi))$base['status']='SECURITY_FIGI_PAIR_REVIEW';
                 }
             }

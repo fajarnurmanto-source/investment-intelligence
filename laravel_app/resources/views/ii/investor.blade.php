@@ -89,6 +89,9 @@
 <p>ISIN {{ $gleif['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip pemetaan belum tersedia','NO_MATCH_REPORTED'=>'Tidak ada hasil menurut sumber','CURRENT_ISSUER_RELATION_ONLY'=>'Relasi emiten saat diamati','AMBIGUOUS_ISSUER_RELATION'=>'Lebih dari satu kandidat emiten','ATTESTED_ISSUER_DISAGREEMENT'=>'Berbeda dengan identitas emiten yang diatestasi'][$gleif['status']]??'Perlu pemeriksaan' }}</p>
 <p class="caption">Kaitan ticker–ISIN berasal dari atestasi pemilik; GLEIF melaporkan relasi ISIN–LEI saat diamati, bukan bukti riwayat pencatatan atau kesinambungan sekuritas.</p>
 @foreach($gleif['rows'] as $row)<p>{{ $row['legal_name'] }} · LEI {{ $row['lei'] }}<br><span class="caption">{{ $row['legal_jurisdiction_reported'] }} · {{ $row['entity_status_reported'] }} · {{ $row['registration_status_reported'] }}</span></p>@endforeach
+@if(!empty($gleif['change_review']))
+<p class="caption">Riwayat lokal: {{ $gleif['change_review']['distinct_content_versions'] }} versi arsip · {{ $gleif['change_review']['total_observations'] }} observasi. @if($gleif['change_review']['review_required']) Perubahan material relasi ISIN–LEI; perlu pemeriksaan, bukan bukti tanggal perubahan efektif. @else {{ ['SINGLE_OBSERVED_VERSION'=>'Satu versi teramati','STABLE_OBSERVED_MAPPING'=>'Pemetaan sama pada observasi berulang','CONTEXT_VARIATION_ONLY'=>'Perubahan konteks yang dilaporkan','REPRESENTATION_VARIATION_ONLY'=>'Perubahan representasi arsip saja'][$gleif['change_review']['status']]??'Perlu pemeriksaan' }}. @endif</p>
+@endif
 @if($gleif['source_sha256'])<p class="caption">Diamati {{ $gleif['observed_at'] }} UTC · {{ $gleif['rights_reference'] }}</p><p class="caption hash">{{ $gleif['source_sha256'] }}</p>@endif
 </details>
 @endif
@@ -99,6 +102,9 @@
 <p>{{ $figi['identity']??($figi['ticker'].' · US composite') }} · {{ $figi['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip belum tersedia','CURRENT_PAIR_CORROBORATED'=>'Kedua permintaan menghasilkan FIGI yang sama','CURRENT_COMPOSITE_PAIR_CORROBORATED'=>'FIGI komposit konsisten; bukan bukti MIC','NO_MATCH_REPORTED'=>'Salah satu permintaan tidak menghasilkan kandidat','DISJOINT_FIGI_CANDIDATES'=>'Kandidat FIGI berbeda','AMBIGUOUS_FIGI_CANDIDATES'=>'Kandidat perlu diperiksa'][$figi['status']]??'Perlu pemeriksaan' }}</p>
 @foreach($figi['shared_figis'] as $id)<p class="caption">FIGI bersama: {{ $id }}</p>@endforeach
 <p class="caption">Kandidat ticker: {{ $figi['ticker_candidate_count'] }} · kandidat ISIN: {{ $figi['isin_candidate_count'] }}. {{ $figi['query_scope']==='EXACT_MIC'?'Ruang lingkup MIC yang sama.':'Kode komposit US, bukan MIC, domisili atau bursa pencatatan.' }} Tidak membuktikan riwayat pencatatan, status aktif atau kesinambungan identitas.</p>
+@if(!empty($figi['change_review']))
+<p class="caption">Riwayat lokal: {{ $figi['change_review']['distinct_content_versions'] }} versi arsip · {{ $figi['change_review']['total_observations'] }} observasi. @if($figi['change_review']['review_required']) Perubahan material kandidat FIGI; perlu pemeriksaan, bukan bukti tanggal perubahan efektif. @else {{ ['SINGLE_OBSERVED_VERSION'=>'Satu versi teramati','STABLE_OBSERVED_MAPPING'=>'Pemetaan sama pada observasi berulang','CONTEXT_VARIATION_ONLY'=>'Perubahan konteks yang dilaporkan','REPRESENTATION_VARIATION_ONLY'=>'Perubahan representasi arsip saja'][$figi['change_review']['status']]??'Perlu pemeriksaan' }}. @endif</p>
+@endif
 @if($figi['source_sha256'])<p class="caption">Diamati {{ $figi['observed_at'] }} UTC · <span class="hash">{{ $figi['source_sha256'] }}</span></p>@endif
 </details>
 @endif
