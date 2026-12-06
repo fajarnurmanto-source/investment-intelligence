@@ -62,4 +62,42 @@ final class InvestorResearchCasesTest extends TestCase
         $this->get(route('ii.real-cases.download',['id'=>$row->id]))->assertStatus(409);
         Http::assertNothingSent();
     }
+
+    public function test_saved_case_monitor_detects_newer_local_price_without_changing_frozen_bytes():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        Http::preventStrayRequests();Http::fake();
+        $today=now('UTC')->startOfDay()->toImmutable();
+        $store=function($date,$price)use($u){
+            app(\App\Services\GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>$date->format('Ymd'),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>(string)$price,'HighestPrice'=>(string)($price+1),'LowestPrice'=>(string)($price-1),'ClosingPrice'=>(string)$price,'TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        };
+        $this->travelTo($today->subDays(4)->addHours(8));
+        $store($today->subDays(4),100);
+        $this->travelTo($today->subDays(3)->addHours(8));
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->post(route('ii.investor.save-case'),$scope+['title'=>'Fixture monitor','thesis'=>'Compare local evidence'])->assertRedirect();
+        $row=DB::table('ii_real_research_cases')->first();
+        $monitor=app(\App\Services\InvestorCaseEvidenceMonitor::class);
+        $r=$monitor->inspect($u->id,$row->id);
+        self::assertSame('NO_CHANGE_IN_TRACKED_HEAD',collect($r['items'])->firstWhere('label','TWSE_DAILY')['status']);
+        $this->travelTo($today->subDay()->addHours(8));
+        $store($today->subDay(),105);
+        $this->travelBack();
+        $r=$monitor->inspect($u->id,$row->id);
+        $price=collect($r['items'])->firstWhere('label','TWSE_DAILY');
+        self::assertSame('NEWER_OBSERVED_CLOSE',$price['status']);
+        self::assertEquals(100,$price['saved']['close']);
+        self::assertEquals(105,$price['current']['close']);
+        self::assertSame($row->content_sha256,$r['saved_sha256']);
+        self::assertFalse($r['predictive_admitted']);self::assertSame(0,$r['requests']);
+        $this->get(route('ii.real-cases.show',['id'=>$row->id]))->assertOk()
+            ->assertSee('Pantau perkembangan bukti')->assertSee('Tanggal harga terakhir lebih baru');
+        self::assertSame($row->content,$this->get(route('ii.real-cases.download',['id'=>$row->id]))->assertOk()->getContent());
+        self::assertSame($row->content,DB::table('ii_real_research_cases')->where('id',$row->id)->value('content'));
+        self::assertDatabaseCount('ii_real_research_cases',1);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        self::assertDatabaseCount('ii_shadow_decision_events',0);
+        Http::assertNothingSent();
+    }
 }

@@ -35,7 +35,9 @@ final class InvestorResearchCasesController extends Controller
     public function show(Request $request,string $id,InvestorResearchCases $cases)
     {
         $case=$this->checked($request,$id,$cases);
-        return response()->view('ii.real_case',['report'=>$case['report'],'sha256'=>$case['sha256']])
+        try{$monitor=app(\App\Services\InvestorCaseEvidenceMonitor::class)->inspect($this->owner($request),$id);}
+        catch(\Throwable){$monitor=null;}
+        return response()->view('ii.real_case',['report'=>$case['report'],'sha256'=>$case['sha256'],'monitor'=>$monitor])
             ->header('Cache-Control','private, no-store')->header('X-Content-Type-Options','nosniff');
     }
 
