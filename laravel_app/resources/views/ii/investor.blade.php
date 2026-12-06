@@ -3,7 +3,7 @@
 @section('surface','ii-light-content')
 @push('styles')
 <style>
-.investor{display:grid;gap:18px;max-width:1180px;margin:auto;min-width:0}.investor .scope{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(175px,1fr) minmax(120px,.8fr);gap:12px;align-items:end}.investor .scope .field{margin:0;min-width:0}.investor .scope button{grid-column:1/-1;justify-self:end}.investor .scope select{width:100%}.investor .notice-list{margin:6px 0;padding-left:18px}.investor .notice-list li{margin-bottom:10px}.investor .panel{min-width:0}.investor .evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.investor .evidence article{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}.investor .steps{display:flex;flex-wrap:wrap;gap:8px}.investor .steps a{padding:8px 12px;border:1px solid var(--line);border-radius:9px}.investor table{min-width:620px}.investor .hash{overflow-wrap:anywhere;word-break:break-all}.investor .pager{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.investor .selected{border-left:3px solid var(--cyan)}@media(max-width:960px){.investor .scope,.investor .evidence{grid-template-columns:minmax(0,1fr)}}
+.investor{display:grid;gap:18px;max-width:1180px;margin:auto;min-width:0}.investor .scope{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(175px,1fr) minmax(120px,.8fr);gap:12px;align-items:end}.investor .scope .field{margin:0;min-width:0}.investor .scope button{grid-column:1/-1;justify-self:end}.investor .scope select{width:100%}.investor .notice-list{margin:6px 0;padding-left:18px}.investor .notice-list li{margin-bottom:10px}.investor .panel{min-width:0}.investor .evidence{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.investor .evidence article{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}.investor .steps{display:flex;flex-wrap:wrap;gap:8px}.investor .steps a{padding:8px 12px;border:1px solid var(--line);border-radius:9px}.investor table{min-width:620px}.investor .hash{overflow-wrap:anywhere;word-break:break-all}.investor .pager{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.investor .selected{border-left:3px solid var(--cyan)}.investor .candidate-list>summary{cursor:pointer;font-weight:600}.investor .candidate-list[open]>summary{margin-bottom:12px}.investor .candidate-list .tablewrap{max-height:28rem;overflow:auto}.investor .candidate-list thead th{position:sticky;top:0;z-index:1;background:var(--surface,#fff)}.investor .evidence{align-items:start}.investor .evidence .news-context{grid-column:1/-1}.investor .notice-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:8px}.investor .evidence-nav{margin:12px 0}.investor .reaction-jump{margin:8px 0}@media(max-width:960px){.investor .scope,.investor .evidence{grid-template-columns:minmax(0,1fr)}}
 </style>
 @endpush
 @section('content')
@@ -31,11 +31,13 @@
 @if($result!==null)
 <p class="caption">{{ $result['total'] }} kandidat cocok dalam katalog lokal; {{ $result['unknown'] }} kandidat memiliki negara yang belum diketahui untuk dasar pilihan. Urutan identitas, bukan peringkat keuntungan atau cakupan seluruh pasar.</p>
 @if(!$result['rows'])<p>Belum ada kandidat yang cocok pada halaman ini. Ubah negara atau kata pencarian.</p>@else
+<details class="candidate-list" id="candidate-list" @if(!$detail) open @endif><summary>{{ $detail?'Tampilkan kembali daftar kandidat':'Daftar kandidat pada halaman ini' }} ({{ count($result['rows']) }})</summary>
 <div class="tablewrap"><table><thead><tr><th>Identitas</th><th>Perusahaan</th><th>Negara sesuai dasar</th><th>Sumber kandidat</th><th>Bukti</th></tr></thead><tbody>
 @foreach($result['rows'] as $row)
 <tr><td>{{ $row['identity'] }}</td><td>{{ $row['reference_name']??$row['name'] }} @if(!empty($row['reference_name'])&&$row['reference_name']!==$row['name'])<br><span class="caption">{{ $row['name'] }}</span>@endif</td><td>{{ \App\Services\IssuerCountryContext::label($row['country_context'][$basis.'_country']??null) }}</td><td>{{ $row['catalog_source'] }}</td><td><a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$row['identity']]) }}#evidence">Periksa bukti</a></td></tr>
 @endforeach
 </tbody></table></div>
+</details>
 @endif
 <div class="pager"><span>Halaman {{ $result['page'] }} / {{ $result['pages'] }}</span>@if($page>1)<a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page-1]) }}">Sebelumnya</a>@endif @if($page<$result['pages']&&$page<1000)<a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page+1]) }}">Berikutnya</a>@endif</div>
 @else<p>Pencarian lokal belum dapat diperiksa; tidak ada hasil pengganti yang dibuat.</p>@endif
@@ -44,6 +46,7 @@
 <section class="panel selected" id="evidence" aria-labelledby="investor-evidence">
 <p class="eyebrow">3. Periksa bukti kandidat</p><h2 id="investor-evidence">{{ $detail['candidate']['identity'] }} · {{ $detail['candidate']['reference_name']??$detail['candidate']['name'] }}</h2>
 @if(!empty($detail['candidate']['reference_name'])&&$detail['candidate']['reference_name']!==$detail['candidate']['name'])<p class="caption">Nama pada katalog sumber: {{ $detail['candidate']['name'] }}</p>@endif
+<nav class="steps evidence-nav" aria-label="Navigasi bukti emiten"><a href="#market-evidence">Harga</a><a href="#financial-evidence">Fundamental</a><a href="#issuer-news">Pengumuman dan berita</a><a href="#index-evidence">Indeks pasar</a><a href="#reaction">Analisis peristiwa</a></nav>
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
 <p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
@@ -62,7 +65,7 @@
 </details>
 
 <div class="evidence">
-<article><h3>Harga historis</h3>
+<article id="market-evidence"><h3>Harga historis</h3>
 @if($detail['history'])
 <p class="caption">Cutoff UTC eksklusif {{ $detail['history']['as_of'] }} · rentang {{ $detail['history']['from'] }} s.d. {{ $detail['history']['to'] }}</p>
 @forelse($detail['history']['series'] as $s)
@@ -72,7 +75,7 @@
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
 @else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
 </article>
-<article><h3>Fundamental emiten</h3>
+<article id="financial-evidence"><h3>Fundamental emiten</h3>
 @forelse($detail['fundamentals'] as $label=>$f)
 <p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
 @if(!empty($f['row']))
@@ -91,7 +94,7 @@
 <details><summary>Dasar pemeriksaan laporan</summary><p><a href="{{ $rf['income_review']['review']['source_document_url'] }}" target="_blank" rel="noopener noreferrer">Laporan konsolidasian emiten</a> · halaman {{ implode(', ',array_merge($rf['balance_review']['review']['source_document_pages'],$rf['income_review']['review']['source_document_pages'])) }}, pemeriksaan {{ $rf['income_review']['review']['review_date'] }}</p><p class="caption hash">Laba rugi: {{ $rf['income_review']['review']['source_sha256'] }}</p><p class="caption hash">Neraca: {{ $rf['balance_review']['review']['source_sha256'] }}</p></details>
 @else<p>Rasio ditahan sampai periode, satuan, identitas, hak penggunaan dan versi laporan laba rugi serta neraca dapat dicocokkan. Tidak ada rasio atau valuasi pengganti.</p>@endif
 </article>
-<article><h3>Ekonomi dan berita</h3>
+<article class="news-context" id="issuer-news"><h3>Ekonomi dan berita</h3>
 @if($detail['issuer_notices'])
 @php($mn=$detail['issuer_notices'])
 <h4>Pengumuman material emiten (TWSE)</h4>
@@ -100,9 +103,14 @@
 @foreach($mn['events'] as $notice)
 <details @if($loop->first) open @endif><summary>{{ $notice['title'] }}</summary>
 <p class="caption">Waktu pengumuman menurut sumber: {{ $notice['speech_at_taipei'] }} Taipei ({{ $notice['speech_at_utc'] }} UTC). Tanggal kejadian: {{ $notice['fact_date_reported']??'Tidak tersedia' }}.</p>
-<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ $notice['description_excerpt'] }}@if($notice['description_truncated']) … @endif</p>
+<p class="notice-text" tabindex="0" aria-label="Kutipan substansi pengumuman">{{ $notice['description_excerpt'] }}@if($notice['description_truncated']) … @endif</p>
 <p class="caption">Diamati lokal: {{ $notice['observed_at'] }} UTC · Hash arsip:</p><p class="caption hash">{{ $notice['archive_sha256'] }}</p>
-<p class="caption hash">Hash pengumuman: {{ $notice['notice_sha256'] }}</p></details>
+<p class="caption hash">Hash pengumuman: {{ $notice['notice_sha256'] }}</p>
+@php($noticeKey=\App\Services\TwseMaterialNotices::SOURCE.':'.$notice['archive_sha256'].':'.$notice['notice_sha256'])
+@if(isset($detail['reaction_events'][$noticeKey])&&$detail['reaction_sources'])
+<p class="reaction-jump"><a href="{{ route('ii.investor',['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'event'=>$noticeKey,'price_source'=>array_key_first($detail['reaction_sources'])]) }}#reaction">Periksa reaksi harga untuk pengumuman ini</a> <span class="caption">(seri lokal pertama: {{ array_key_first($detail['reaction_sources']) }}; dapat diubah pada formulir)</span></p>
+@endif
+</details>
 @endforeach
 @elseif($mn['status']==='MISSING')<p class="caption">Arsip pengumuman resmi belum tersedia.</p>
 @else<p class="caption">Belum ditemukan pengumuman emiten dalam lima observasi arsip terakhir; bukan bukti bahwa tidak ada kejadian.</p>@endif
@@ -122,7 +130,7 @@
 @if($ec['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa; hasil sumber lain tetap ditampilkan.</p>@endif
 @else<p>Konteks ekonomi lokal belum tersedia.</p>@endif
 <a href="{{ route('ii.macro.index') }}">Telusuri ekonomi makro</a></article>
-<article><h3>Perbandingan dengan indeks pasar Taiwan</h3>
+<article id="index-evidence"><h3>Perbandingan dengan indeks pasar Taiwan</h3>
 @if($detail['market_comparison'])
 @php($mc=$detail['market_comparison'])
 <p class="caption">TAIEX indeks harga (bukan indeks total return). Bandingkan perubahan penutupan pada tanggal teramati yang sama, per sumber saham, tanpa menyambung seri.</p>
