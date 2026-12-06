@@ -25,7 +25,7 @@
 </form>
 <p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Negara yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
 </section>
-@foreach($errors as $error)<p class="boundary">{{ $error }}</p>@endforeach
+@foreach($catalogErrors as $error)<p class="boundary">{{ $error }}</p>@endforeach
 <section class="panel" aria-labelledby="investor-list">
 <h2 id="investor-list">2. Kandidat untuk diteliti</h2>
 @if($result!==null)
