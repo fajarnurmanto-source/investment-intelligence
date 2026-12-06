@@ -38,6 +38,23 @@
 <details><summary>Jejak pemeriksaan perkembangan bukti</summary><p class="caption" style="overflow-wrap:anywhere">SHA-256 laporan pemeriksaan: {{ $monitor['report_sha256'] }}</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ json_encode($monitor,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR) }}</pre></details>
 @else<p>Pemeriksaan bukti terbaru belum dapat dilakukan. Kasus asli tetap tersedia.</p>@endif
 </section>
+<section class="panel">
+<h2>Riwayat pemantauan terjadwal</h2>
+<p class="caption">Maksimal satu pemeriksaan per kasus per hari UTC, satu kasus per siklus. Riwayat terpisah dari dossier asli. Pemeriksaan ulang atas bukti yang sama bukan observasi pasar independen.</p>
+@if($monitorSchedule!==null && $monitorHistory!==null)
+<p>Status: <strong>{{ $monitorSchedule['enabled']?'Aktif':'Belum diaktifkan' }}</strong> · {{ $monitorSchedule['checked_today'] }} dari {{ $monitorSchedule['cases'] }} kasus diperiksa hari UTC ini.</p>
+@forelse($monitorHistory as $check)
+<details><summary>{{ $check['checked_at'] }} UTC · {{ $check['entrypoint']==='SCHEDULED_COMMAND'?'Siklus scheduler':'Pemeriksaan manual' }} · {{ ['CHECKED'=>'Tercatat','CHECKED_WITH_REVIEW'=>'Tercatat, perlu pemeriksaan','REVIEW_REQUIRED'=>'Pemeriksaan gagal'][$check['status']] }}</summary>
+@if($check['report'])
+<p class="caption" style="overflow-wrap:anywhere">SHA-256: {{ $check['report_sha256'] }}</p>
+<p class="caption">Perbandingan terhadap bukti saat kasus disimpan, bukan terhadap pemeriksaan sebelumnya.</p>
+<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ json_encode($check['report'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR) }}</pre>
+@else<p>Pemeriksaan perlu ditinjau; tidak ada hasil pengganti.</p>@endif
+</details>
+@empty<p>Belum ada riwayat pemeriksaan terjadwal.</p>@endforelse
+<p class="caption">Maksimal 10 pemeriksaan terbaru ditampilkan. Riwayat tidak dihapus otomatis. Tidak ada alarm transaksi atau penilaian validitas hipotesis.</p>
+@else<p>Riwayat belum dapat diperiksa. Bukti asli tetap tersedia.</p>@endif
+</section>
 @php($e=$report['evidence'])
 <section class="panel">
 <h2>Ringkasan bukti saat disimpan</h2>
