@@ -73,6 +73,16 @@
 <details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
 @empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
+@if($detail['market_coverage'])
+@php($coverage=$detail['market_coverage'])
+<details><summary>Cakupan data dan kandidat pemulihan</summary>
+<p class="caption">{{ count($coverage['observed_index_dates']) }} tanggal indeks teramati dalam {{ $coverage['index_versions_examined'] }} versi arsip; bukan kalender perdagangan lengkap. {{ count($coverage['uncovered_observed_dates']) }} tanggal belum tercakup oleh seri harga terverifikasi pada cutoff.</p>
+@if($coverage['index_conflicts'])<p>Versi indeks berbeda pada sebagian tanggal; perlu peninjauan.</p>@endif
+@foreach($coverage['uncovered_observed_dates'] as $gap)<p>{{ $gap['date'] }} · {{ ['NO_LOCAL_DAILY_ARCHIVE'=>'Arsip harian belum tersedia','ISSUER_NOT_IN_DAILY_SOURCE'=>'Kode tidak ada pada sumber harian','ROW_EXCLUDED_BY_VALIDATION'=>'Baris tidak lolos validasi','OBSERVED_AFTER_CUTOFF'=>'Arsip baru diamati setelah cutoff','VALID_ROW_AVAILABLE'=>'Baris ada, pembaca perlu diperiksa','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$gap['daily_status']]??'Perlu pemeriksaan' }}</p>@endforeach
+<p class="caption">{{ count($coverage['recovery_candidates']) }} kandidat pemulihan melalui sumber alternatif yang gratis dan berkuota. Belum tentu tersedia; pemulihan terpisah dari seri resmi, tanpa backdating. Membuka halaman tidak melakukan akuisisi.</p>
+@if($coverage['calendar_notice'])<p class="caption">Jadwal resmi tercatat {{ $coverage['calendar_notice']['first_date'] }}–{{ $coverage['calendar_notice']['last_date'] }} ({{ $coverage['calendar_notice']['entries'] }} entri; bukan bukti kalender lengkap).</p>@endif
+</details>
+@endif
 @else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
 </article>
 <article id="financial-evidence"><h3>Fundamental emiten</h3>
