@@ -149,6 +149,7 @@ final class UnifiedHistoricalMarketData
         $security=$attempt('SECURITY_IDENTITY',fn()=>app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$from,$to,$asOf));
         $gleif=$security===null?null:$attempt('GLEIF_ISIN_LEI',fn()=>app(GleifIsinIssuerSource::class)->forMapping($owner,$security,$asOf));
         $figi=$security===null?null:$attempt('OPENFIGI_PAIR',fn()=>app(OpenFigiPairSource::class)->forMapping($owner,$identity,$security,$asOf));
+        $figiComposite=$security===null?null:$attempt('OPENFIGI_COMPOSITE_PAIR',fn()=>app(OpenFigiPairSource::class)->compositeForMapping($owner,$identity,$security,$asOf));
         $official=null;
         // SEC is only issuer discovery, never a stable security identifier.
         if(in_array($mic,['XNAS','XNYS','XASE'],true))
@@ -157,7 +158,7 @@ final class UnifiedHistoricalMarketData
         $country['historical_security_link_verified']=false;
         $issuerProfile=$attempt('ISSUER_PROFILE',fn()=>app(IssuerReferenceProfiles::class)->inspect($owner,$identity,$asOf));
         $overlap=$this->overlapReview($series);
-        $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'isin_issuer_evidence'=>$gleif,'figi_pair_evidence'=>$figi,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'isin_issuer_evidence'=>$gleif,'figi_pair_evidence'=>$figi,'figi_composite_evidence'=>$figiComposite,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
         if($includeActionReview)$history['action_review']=$attempt('ACTION_REVIEW',fn()=>$this->reviewActions($owner,$history));
         return $history;
     }
@@ -263,7 +264,7 @@ final class UnifiedHistoricalMarketData
         $identity=$history['identity'];$asOf=$history['as_of'];
         $out=[];$ref=app(HistoricalMarketReferenceEvidence::class);
         foreach($history['series'] as $series){
-            $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[],'isin_issuer_evidence'=>null];
+            $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[],'isin_issuer_evidence'=>null,'figi_pair_evidence'=>null];
             if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
             if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
             if($history['source_errors']){$item['status']='HOLD_SOURCE_REVIEW';$out[]=$item;continue;}
@@ -281,6 +282,11 @@ final class UnifiedHistoricalMarketData
                 $item['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at']));
                 if(GleifIsinIssuerSource::requiresReview($gleif)){
                     $item['status']='HOLD_ISSUER_RELATION_REVIEW';$out[]=$item;continue;
+                }
+                $figi=app(OpenFigiPairSource::class)->forMapping($owner,$identity,$security,$asOf);
+                $item['figi_pair_evidence']=$figi===null?null:array_intersect_key($figi,array_flip(['subject','query_scope','status','source_sha256','observed_at']));
+                if(OpenFigiPairSource::requiresReview($figi)){
+                    $item['status']='HOLD_FIGI_PAIR_REVIEW';$out[]=$item;continue;
                 }
                 // Cash currency is explicitly required for any non-zero cash
                 // distribution; the legacy low-level calculator lacks this gate.

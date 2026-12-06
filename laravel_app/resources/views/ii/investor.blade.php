@@ -92,15 +92,17 @@
 @if($gleif['source_sha256'])<p class="caption">Diamati {{ $gleif['observed_at'] }} UTC · {{ $gleif['rights_reference'] }}</p><p class="caption hash">{{ $gleif['source_sha256'] }}</p>@endif
 </details>
 @endif
-@if(!empty($detail['history']['figi_pair_evidence']))
-@php($figi=$detail['history']['figi_pair_evidence'])
-<details><summary>Pemeriksaan ticker–ISIN melalui FIGI</summary>
-<p>{{ $figi['identity'] }} · {{ $figi['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip belum tersedia','CURRENT_PAIR_CORROBORATED'=>'Kedua permintaan menghasilkan FIGI yang sama','NO_MATCH_REPORTED'=>'Salah satu permintaan tidak menghasilkan kandidat','DISJOINT_FIGI_CANDIDATES'=>'Kandidat FIGI berbeda','AMBIGUOUS_FIGI_CANDIDATES'=>'Kandidat perlu diperiksa'][$figi['status']]??'Perlu pemeriksaan' }}</p>
+@foreach(['figi_pair_evidence','figi_composite_evidence'] as $figiKey)
+@if(!empty($detail['history'][$figiKey]))
+@php($figi=$detail['history'][$figiKey])
+<details><summary>{{ $figi['query_scope']==='EXACT_MIC'?'Pemeriksaan ticker–ISIN melalui FIGI':'Referensi FIGI komposit AS' }}</summary>
+<p>{{ $figi['identity']??($figi['ticker'].' · US composite') }} · {{ $figi['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip belum tersedia','CURRENT_PAIR_CORROBORATED'=>'Kedua permintaan menghasilkan FIGI yang sama','CURRENT_COMPOSITE_PAIR_CORROBORATED'=>'FIGI komposit konsisten; bukan bukti MIC','NO_MATCH_REPORTED'=>'Salah satu permintaan tidak menghasilkan kandidat','DISJOINT_FIGI_CANDIDATES'=>'Kandidat FIGI berbeda','AMBIGUOUS_FIGI_CANDIDATES'=>'Kandidat perlu diperiksa'][$figi['status']]??'Perlu pemeriksaan' }}</p>
 @foreach($figi['shared_figis'] as $id)<p class="caption">FIGI bersama: {{ $id }}</p>@endforeach
-<p class="caption">Berdasarkan dua pencarian dengan MIC yang sama pada OpenFIGI; tidak membuktikan riwayat pencatatan, status aktif atau kesinambungan identitas.</p>
+<p class="caption">Kandidat ticker: {{ $figi['ticker_candidate_count'] }} · kandidat ISIN: {{ $figi['isin_candidate_count'] }}. {{ $figi['query_scope']==='EXACT_MIC'?'Ruang lingkup MIC yang sama.':'Kode komposit US, bukan MIC, domisili atau bursa pencatatan.' }} Tidak membuktikan riwayat pencatatan, status aktif atau kesinambungan identitas.</p>
 @if($figi['source_sha256'])<p class="caption">Diamati {{ $figi['observed_at'] }} UTC · <span class="hash">{{ $figi['source_sha256'] }}</span></p>@endif
 </details>
 @endif
+@endforeach
 @if(!empty($detail['historical_action_review']['series']))
 <details><summary>Pemeriksaan penyesuaian historis per seri</summary>
 <p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>
@@ -108,7 +110,7 @@
 <p><strong>{{ $ar['source'] }}</strong> · {{ $ar['from'] }}–{{ $ar['to'] }}<br>
 @if($ar['owner_attested_compounded_return']!==null)
 {{ number_format(100*$ar['owner_attested_compounded_return'],2,',','.') }}% · perhitungan riset teratestasi, {{ $ar['calculated_transitions'] }} transisi
-@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_ISSUER_RELATION_REVIEW'=>'Relasi ISIN–LEI memerlukan pemeriksaan','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
+@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_ISSUER_RELATION_REVIEW'=>'Relasi ISIN–LEI memerlukan pemeriksaan','HOLD_FIGI_PAIR_REVIEW'=>'Relasi ticker–ISIN perlu diperiksa','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
 </p>
 @endforeach
 </details>
