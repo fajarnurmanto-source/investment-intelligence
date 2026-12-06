@@ -14,6 +14,8 @@ final class TaiwanMarketCoverage
         if($h['identity']!==$identity||$h['from']!==$from||$h['to']!==$to||$h['as_of']!==$asOf)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
         $archive=app(OfficialMarketReferenceArchive::class);
         [$index,$errors,$referenceErrors,$referenceCoverage,$versionsExamined,$totalVersions]=$this->indexEvidence($owner,$from,$to,$asOf);
+        [$scheduled,$scheduleErrors]=$this->scheduleEvidence($owner,$from,$to,$asOf);
+        foreach($scheduled as $date=>$state)if(isset($index[$date])&&$state!=='SCHEDULED_TRADING')$errors[$date]=$state==='SCHEDULED_NO_TRADING'?'INDEX_SCHEDULE_CONFLICT':'SCHEDULE_VERSION_CONFLICT';
         $coverage=[];$available=[];
         foreach($h['series'] as $s){
             if($s['integrity']!=='RAW_HASH_VERIFIED')continue;
@@ -27,11 +29,11 @@ final class TaiwanMarketCoverage
             $diagnosis=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,$m[1],$date,$asOf);
             $status=$diagnosis['status'];
             $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
-            if(!$h['source_errors']&&!$referenceErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
+            if(!$h['source_errors']&&!$referenceErrors&&!$scheduleErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
         }
         $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
         if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'schedule_reference_errors'=>$scheduleErrors,'schedule_evidence'=>$scheduled,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
     /** A bounded local scan, shared by historical planning and operational dispatch.
@@ -40,29 +42,24 @@ final class TaiwanMarketCoverage
     {
         $archive=app(OfficialMarketReferenceArchive::class);
         $index=[];$errors=[];$referenceErrors=[];$referenceCoverage=[];
-        // Both official index sources already have independent immutable archive
-        // versions. Reuse them locally; neither is a complete security calendar.
-        // Bound each scan to 50 observed versions, preserve conflicts rather
-        // than silently choosing one version or spending alternate-provider quota.
+        // All distinct observed originals whose indexed dates overlap the
+        // requested interval participate, including older revisions. No
+        // fixed last-N observation window may silently hide conflicts.
         $versionsExamined=0;$totalVersions=0;
-        foreach([TwseIndexObservation::SOURCE=>'indexHistory',TwseDailyIndexCloses::SOURCE=>'dailyIndexHistory'] as $source=>$reader){
+        foreach([TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE] as $source){
             $examined=0;$total=0;$dates=[];$sourceIndex=[];$sourceConflicts=[];
             try{
-                for($page=1;$page<=10;$page++){
-                    $r=$archive->$reader($owner,$asOf,$page);
-                    $total=$r['total_observations'];$examined+=count($r['versions']);
-                    foreach($r['versions'] as $v){
-                        if(!($v['temporal_observation_recorded']??false))continue;
-                        foreach($v['rows'] as $row){
-                            if($source===TwseDailyIndexCloses::SOURCE&&$row['index']!=='TAIEX_PRICE')continue;
-                            $d=$row['date'];if($d<$from||$d>$to)continue;
-                            $value=$source===TwseDailyIndexCloses::SOURCE?$row['close']:$row['values']['close'];
-                            $dates[$d]=true;
-                            if(isset($sourceIndex[$d])&&(float)$sourceIndex[$d]['close']!==(float)$value)$sourceConflicts[$d]='INDEX_VERSION_CONFLICT';
-                            $sourceIndex[$d]??=['date'=>$d,'close'=>$value,'source'=>$source,'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['acquired_at']];
-                        }
+                $r=app(TwseReferenceDateIndex::class)->scan($owner,$source,$from,$to,$asOf);
+                $total=$r['indexed_versions'];$examined=$r['versions_examined'];
+                foreach($r['versions'] as $v){
+                    foreach($v['rows'] as $row){
+                        if($source===TwseDailyIndexCloses::SOURCE&&$row['index']!=='TAIEX_PRICE')continue;
+                        $d=$row['date'];if($d<$from||$d>$to)continue;
+                        $value=$source===TwseDailyIndexCloses::SOURCE?$row['close']:$row['values']['close'];
+                        $dates[$d]=true;
+                        if(isset($sourceIndex[$d])&&(float)$sourceIndex[$d]['close']!==(float)$value)$sourceConflicts[$d]='INDEX_VERSION_CONFLICT';
+                        $sourceIndex[$d]??=['date'=>$d,'close'=>$value,'source'=>$source,'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['acquired_at']];
                     }
-                    if($page*5>=$total)break;
                 }
                 foreach($sourceIndex as $d=>$v){
                     if(isset($index[$d])&&(float)$index[$d]['close']!==(float)$v['close'])$errors[$d]='INDEX_VERSION_CONFLICT';
@@ -70,15 +67,33 @@ final class TaiwanMarketCoverage
                 }
                 $errors=array_replace($errors,$sourceConflicts);
             }catch(\Throwable $e){
-                // No partially verified source can create a recovery request.
                 $referenceErrors[$source]=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TAIWAN_INDEX_REFERENCE_REVIEW';
                 $dates=[];
             }
-            $referenceCoverage[$source]=['versions_examined'=>$examined,'total_versions'=>$total,'observed_dates'=>array_keys($dates),'scan_truncated'=>$examined<$total];
+            $referenceCoverage[$source]=['versions_examined'=>$examined,'total_versions'=>$total,'observed_dates'=>array_keys($dates),'scan_truncated'=>isset($referenceErrors[$source]),'scope'=>'DISTINCT_ORIGINALS_BY_DATE'];
             $versionsExamined+=$examined;$totalVersions+=$total;
         }
         ksort($index);
         return [$index,$errors,$referenceErrors,$referenceCoverage,$versionsExamined,$totalVersions];
+    }
+
+    /** Explicit trading/non-trading notices only. Named holidays without
+     * unambiguous semantics are not inferred closures. A changed notice
+     * remains a review condition, not a silently superseded record. */
+    private function scheduleEvidence(int $owner,string $from,string $to,?string $asOf):array
+    {
+        $days=[];$errors=[];
+        try{
+            $r=app(TwseReferenceDateIndex::class)->scan($owner,TwseTradingSchedule::SOURCE,$from,$to,$asOf);
+            foreach($r['versions'] as $v)foreach($v['rows'] as $row){
+                $date=$row['date'];$kind=$row['kind'];
+                if($date<$from||$date>$to||!in_array($kind,['SCHEDULED_TRADING','SCHEDULED_NO_TRADING'],true))continue;
+                if(isset($days[$date])&&$days[$date]!==$kind)$days[$date]='SCHEDULE_VERSION_CONFLICT';
+                else $days[$date]??=$kind;
+            }
+        }catch(\Throwable $e){$errors[TwseTradingSchedule::SOURCE]=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TWSE_SCHEDULE_REVIEW';}
+        ksort($days);
+        return [$days,$errors];
     }
     /** Recheck queued recovery using current originals, including observations
      * received after planning. Manual explicit acquisitions may lack an observed
@@ -92,11 +107,10 @@ final class TaiwanMarketCoverage
         if($errors)$status='INDEX_REFERENCE_REVIEW';
         elseif(isset($conflicts[$date]))$status='INDEX_VERSION_CONFLICT';
         else{
-            $schedule=app(OfficialMarketReferenceArchive::class)->read($owner,TwseTradingSchedule::SOURCE,'ALL');
-            if($schedule){
-                if($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded'])$status='SCHEDULE_REFERENCE_REVIEW';
-                foreach($schedule['rows'] as $row)if($row['date']===$date&&$row['kind']==='SCHEDULED_NO_TRADING')$status='SCHEDULED_NO_TRADING';
-            }
+            [$scheduled,$scheduleErrors]=$this->scheduleEvidence($owner,$date,$date,null);
+            if($scheduleErrors)$status='SCHEDULE_REFERENCE_REVIEW';
+            elseif(($scheduled[$date]??null)==='SCHEDULE_VERSION_CONFLICT')$status='SCHEDULE_VERSION_CONFLICT';
+            elseif(($scheduled[$date]??null)==='SCHEDULED_NO_TRADING')$status='SCHEDULED_NO_TRADING';
             if($status==='ELIGIBLE'&&$requireObserved&&!isset($index[$date]))$status='OBSERVED_INDEX_DATE_REQUIRED';
         }
         return ['status'=>$status,'date'=>$date,'requests'=>0,'historical_identity_verified'=>false];

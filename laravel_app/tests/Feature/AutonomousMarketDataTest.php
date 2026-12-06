@@ -244,4 +244,64 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertTrue($q->configure($u->id,$source,true,$rights)['enabled']);
         Http::assertSentCount(1);
     }
+
+    public function test_date_scoped_index_reconciles_old_versions_and_closed_schedule_before_dispatch():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-04-05 12:00:00','UTC'));
+        $archive=app(OfficialMarketReferenceArchive::class);$planner=app(TaiwanMarketCoverage::class);
+        $source=TwseIndexObservation::SOURCE;$rights=TwseIndexObservation::RIGHTS;
+        // More than fifty later distinct originals must not hide an older
+        // conflicting version for a requested date.
+        $put=function(string $date,string $close)use($u,$source,$rights){
+            $roc=sprintf('%03d%s',(int)substr($date,0,4)-1911,str_replace('-','',substr($date,5)));
+            $raw=json_encode([['Date'=>$roc,'OpeningIndex'=>'1000','HighestIndex'=>'2000','LowestIndex'=>'900','ClosingIndex'=>$close]],JSON_THROW_ON_ERROR);
+            $sha=hash('sha256',$raw);
+            DB::transaction(function()use($u,$source,$rights,$raw,$sha){
+                $id=DB::table('ii_official_market_reference_archives')->insertGetId(['user_id'=>$u->id,'source'=>$source,'subject'=>'ALL','sha256'=>$sha,'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>TwseIndexObservation::URL,'rights_reference'=>$rights,'acquired_at'=>now('UTC')]);
+                \App\Services\TwseReferenceDateIndex::register(DB::table('ii_official_market_reference_archives')->where('id',$id)->first());
+                app(\App\Services\TemporalEvidence::class)->record($u->id,'REFERENCE',$source,'ALL',$sha);
+            });
+        };
+        $put('2025-01-03','1001');$put('2025-01-03','1002');
+        $put('2025-01-06','1001');
+        for($i=0;$i<55;$i++)$put('2025-03-03',(string)(1100+$i));
+        $this->travel(1)->days();
+        $cutoff=now('UTC')->toDateString();
+        $r=$planner->inspect($u->id,'2330@XTAI','2025-01-03','2025-01-06',$cutoff);
+        self::assertSame(58,$r['index_total_versions']);self::assertSame(3,$r['index_versions_examined']);
+        self::assertSame('INDEX_VERSION_CONFLICT',$r['index_conflicts']['2025-01-03']);
+        self::assertSame(['2330:2025-01-06'],$r['recovery_candidates']);
+        self::assertSame('ELIGIBLE',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
+        $schedule=[['Name'=>'市場無交易','Date'=>'1140106','Weekday'=>'一','Description'=>'Fixture explicit non-trading date']];
+        Http::preventStrayRequests();Http::fake([TwseTradingSchedule::URL=>Http::response(json_encode($schedule,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))]);
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20250103','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $q=app(ExtendedHistoryQueue::class);$q->seed($u->id,Dated::SOURCE,['2330:2025-01-06']);
+        $q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseTradingSchedule::SOURCE,'ALL',TwseTradingSchedule::RIGHTS)['status']);
+        // Same-day notice is not visible at historical cutoff but must hold
+        // operational dispatch before any alternate network request.
+        self::assertSame(['2330:2025-01-06'],$planner->inspect($u->id,'2330@XTAI','2025-01-03','2025-01-06',$cutoff)['recovery_candidates']);
+        self::assertSame('SCHEDULED_NO_TRADING',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
+        $dispatch=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('REVIEW_REQUIRED',$dispatch['status']);self::assertSame('SCHEDULED_NO_TRADING',$dispatch['reason']);self::assertSame(0,$dispatch['requests']);
+        $this->travel(1)->days();
+        $r=$planner->inspect($u->id,'2330@XTAI','2025-01-03','2025-01-06',now('UTC')->toDateString());
+        self::assertSame('INDEX_SCHEDULE_CONFLICT',$r['index_conflicts']['2025-01-06']);self::assertSame([],$r['recovery_candidates']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Indeks teramati, tetapi jadwal resmi menyatakan tidak ada perdagangan');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.market_coverage.index_conflicts.2025-01-06','INDEX_SCHEDULE_CONFLICT');
+        // Derived-index omission fails closed; deterministic additive rebuild
+        // on this isolated test DB does not alter source originals.
+        $originals=DB::table('ii_official_market_reference_archives')->orderBy('id')->get()->map(fn($a)=>(array)$a)->all();
+        DB::table(\App\Services\TwseReferenceDateIndex::TABLE)->where('archive_id',$originals[0]['id'])->delete();
+        self::assertSame('INDEX_REFERENCE_REVIEW',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
+        $migration=require database_path('migrations/2026_12_06_142000_create_ii_twse_reference_date_index.php');
+        $migration->down();$migration->up();
+        self::assertSame($originals,DB::table('ii_official_market_reference_archives')->orderBy('id')->get()->map(fn($a)=>(array)$a)->all());
+        self::assertSame('SCHEDULED_NO_TRADING',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
+        self::assertFalse($r['calendar_complete_verified']);self::assertFalse($r['predictive_admitted']);
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

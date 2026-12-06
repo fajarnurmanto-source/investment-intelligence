@@ -137,6 +137,11 @@ final class OfficialMarketReferenceArchive
     DB::transaction(function()use($owner,$source,$subject,$url,$rights,$raw,$r,$q){
      $observed=now('UTC')->format('Y-m-d H:i:s');
      DB::table('ii_official_market_reference_archives')->insertOrIgnore(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$url,'rights_reference'=>$rights,'acquired_at'=>$observed]);
+     if(in_array($source,TwseReferenceDateIndex::SOURCES,true)){
+      $original=DB::table('ii_official_market_reference_archives')->where(['user_id'=>$owner,'source'=>$source,'subject'=>$subject,'sha256'=>$r['source_sha256']])->first();
+      if(!$original)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
+      TwseReferenceDateIndex::register($original);
+     }
      app(TemporalEvidence::class)->record($owner,'REFERENCE',$source,$subject,$r['source_sha256'],$observed);
      $q->update(['status'=>'STORED','next_at'=>now('UTC')->addMinutes(5)]);
     });
