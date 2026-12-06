@@ -40,7 +40,13 @@ final class InvestorResearchCasesTest extends TestCase
         $this->get(route('ii.workspace'))->assertOk()->assertSee('Buka kasus riset emiten nyata tersimpan');
         $this->post(route('ii.investor.save-case'),array_replace($scope,['identity'=>'AAPL@XNAS','title'=>'Tidak valid']))->assertStatus(422);
         $this->from(route('ii.investor',$scope))->post(route('ii.investor.save-case'),$scope+['title'=>'','thesis'=>''])->assertRedirect(route('ii.investor',$scope))->assertSessionHasErrors('title');
-        $this->get(route('ii.investor',$scope))->assertOk()->assertSee('Simpan sebagai kasus riset')->assertSee(session('errors')->first('title'));
+        // Capture the flash message before the next request ages it out.
+        $validation=session('errors');
+        self::assertInstanceOf(\Illuminate\Support\ViewErrorBag::class,$validation);
+        $message=$validation->first('title');
+        self::assertNotSame('',$message);
+        $this->get(route('ii.investor',$scope))->assertOk()->assertSee('Simpan sebagai kasus riset')->assertSee($message)
+            ->assertViewHas('errors',fn($bag)=>$bag instanceof \Illuminate\Support\ViewErrorBag&&$bag->has('title'));
         self::assertDatabaseCount('ii_real_research_cases',1);
         self::assertDatabaseCount('ii_pit_feature_snapshots',0);
         self::assertDatabaseCount('ii_shadow_decision_events',0);
