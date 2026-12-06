@@ -22,18 +22,22 @@ final class TaiwanMarketCoverage
             foreach($s['rows'] as $row)$available[$row['date']][]=$s['source'];
             $coverage[]=['source'=>$s['source'],'observations'=>$s['observations'],'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'missing_observed_index_dates'=>array_values(array_diff(array_keys($index),array_column($s['rows'],'date')))];
         }
-        $gaps=[];$jobs=[];
+        $gaps=[];$jobs=[];$identityHolds=[];
         foreach($index as $date=>$v){
             if(isset($errors[$date]))continue;
             if(isset($available[$date]))continue; // Any verified local source before cutoff: do not spend quota.
             $diagnosis=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,$m[1],$date,$asOf);
             $status=$diagnosis['status'];
             $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
-            if(!$h['source_errors']&&!$referenceErrors&&!$scheduleErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
+            if(!$h['source_errors']&&!$referenceErrors&&!$scheduleErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01'){
+                $identityCheck=$this->identityEvidence($owner,$identity,$date,$asOf);
+                if($identityCheck['status']==='ELIGIBLE_RESEARCH_ONLY')$jobs[]=$m[1].':'.$date;
+                else $identityHolds[$date]=$identityCheck;
+            }
         }
         $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
         if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'schedule_reference_errors'=>$scheduleErrors,'schedule_evidence'=>$scheduled,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'schedule_reference_errors'=>$scheduleErrors,'schedule_evidence'=>$scheduled,'identity_recovery_holds'=>$identityHolds,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
     /** A bounded local scan, shared by historical planning and operational dispatch.
@@ -95,6 +99,26 @@ final class TaiwanMarketCoverage
         ksort($days);
         return [$days,$errors];
     }
+    /** Attested aliases and lifecycle events may veto an acquisition, but
+     * lack of an attestation never proves continuity. Keep unknown aliases
+     * eligible only for isolated source-reported research, not model inputs. */
+    private function identityEvidence(int $owner,string $identity,string $date,?string $asOf):array
+    {
+        $base=['status'=>'ELIGIBLE_RESEARCH_ONLY','mapping_status'=>'MISSING','lifecycle_status'=>'MISSING','mapping_sources'=>[],'lifecycle_sources'=>[],'historical_identity_verified'=>false];
+        try{
+            $ref=app(HistoricalMarketReferenceEvidence::class);
+            $mapping=$ref->covering($owner,'security_identity',$identity,$date,$date,$asOf);
+            $life=$ref->covering($owner,'lifecycle',$identity,$date,$date,$asOf);
+            $base['mapping_status']=$mapping['status'];$base['lifecycle_status']=$life['status'];
+            $base['mapping_sources']=array_column($mapping['sources'],'sha256');
+            $base['lifecycle_sources']=array_column($life['sources'],'sha256');
+            if(in_array($mapping['status'],['CONFLICT','PARTIAL_COVERAGE'],true)||in_array($life['status'],['CONFLICT','PARTIAL_COVERAGE'],true))$base['status']='SECURITY_REFERENCE_CONFLICT';
+            elseif($mapping['status']==='OWNER_ATTESTED_REFERENCE'&&($mapping['rows'][0]['listing_status']??null)!=='LISTED')$base['status']='SECURITY_LISTING_REVIEW';
+            elseif(!empty($life['rows']))$base['status']='SECURITY_LIFECYCLE_REVIEW';
+        }catch(\Throwable){$base['status']='SECURITY_REFERENCE_REVIEW';}
+        return $base;
+    }
+
     /** Recheck queued recovery using current originals, including observations
      * received after planning. Manual explicit acquisitions may lack an observed
      * index date, but no acquisition may override a known conflict or corrupt source. */
@@ -113,7 +137,12 @@ final class TaiwanMarketCoverage
             elseif(($scheduled[$date]??null)==='SCHEDULED_NO_TRADING')$status='SCHEDULED_NO_TRADING';
             if($status==='ELIGIBLE'&&$requireObserved&&!isset($index[$date]))$status='OBSERVED_INDEX_DATE_REQUIRED';
         }
-        return ['status'=>$status,'date'=>$date,'requests'=>0,'historical_identity_verified'=>false];
+        $identityCheck=null;
+        if($status==='ELIGIBLE'){
+            $identityCheck=$this->identityEvidence($owner,$spec['code'].'@XTAI',$date,null);
+            if($identityCheck['status']!=='ELIGIBLE_RESEARCH_ONLY')$status=$identityCheck['status'];
+        }
+        return ['status'=>$status,'date'=>$date,'identity_evidence'=>$identityCheck,'requests'=>0,'historical_identity_verified'=>false];
     }
 
     /** Seed from an explicitly enabled prospective research plan and a bounded

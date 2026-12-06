@@ -297,11 +297,54 @@ final class AutonomousMarketDataTest extends TestCase
         $originals=DB::table('ii_official_market_reference_archives')->orderBy('id')->get()->map(fn($a)=>(array)$a)->all();
         DB::table(\App\Services\TwseReferenceDateIndex::TABLE)->where('archive_id',$originals[0]['id'])->delete();
         self::assertSame('INDEX_REFERENCE_REVIEW',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
+        $repair=app(\App\Services\TwseReferenceDateIndex::class)->repair($u->id,$source,0,2);
+        self::assertSame(1,$repair['repaired']);self::assertSame(2,$repair['checked']);self::assertNotNull($repair['next_after']);
+        self::assertSame(0,app(\App\Services\TwseReferenceDateIndex::class)->repair($u->id,$source,0,2)['repaired']);
+        self::assertSame('SCHEDULED_NO_TRADING',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
         $migration=require database_path('migrations/2026_12_06_142000_create_ii_twse_reference_date_index.php');
         $migration->down();$migration->up();
         self::assertSame($originals,DB::table('ii_official_market_reference_archives')->orderBy('id')->get()->map(fn($a)=>(array)$a)->all());
         self::assertSame('SCHEDULED_NO_TRADING',$planner->dispatchEvidence($u->id,'2330:2025-01-06',true)['status']);
         self::assertFalse($r['calendar_complete_verified']);self::assertFalse($r['predictive_admitted']);
+        Http::assertSentCount(1);$this->travelBack();
+    }
+
+    public function test_recovery_vetoes_known_identity_changes_and_missing_temporal_lineage():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        $d='2025-02-03';$id='2330:'.$d;$identity='2330@XTAI';
+        $raw=json_encode([['Date'=>'1140203','OpeningIndex'=>'1000','HighestIndex'=>'1020','LowestIndex'=>'990','ClosingIndex'=>'1001']],JSON_THROW_ON_ERROR);
+        $source=TwseIndexObservation::SOURCE;$rights=TwseIndexObservation::RIGHTS;
+        Http::preventStrayRequests();Http::fake([TwseIndexObservation::URL=>Http::response($raw)]);
+        $a=app(OfficialMarketReferenceArchive::class);$p=app(TaiwanMarketCoverage::class);
+        self::assertSame('STORED',$a->acquire($u->id,$source,'ALL',$rights)['status']);
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20250204','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $this->travel(1)->days();$cutoff=now('UTC')->toDateString();
+        self::assertSame([$id],$p->inspect($u->id,$identity,$d,$d,$cutoff)['recovery_candidates']);
+        $q=app(ExtendedHistoryQueue::class);$q->seed($u->id,Dated::SOURCE,[$id]);$q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
+        $ref=app(\App\Services\HistoricalMarketReferenceEvidence::class);
+        $common=['from'=>$d,'to'=>$d,'source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true,'subject'=>$identity];
+        $map=$common+['kind'=>'security_identity','rows'=>[['identity'=>$identity,'security_id'=>'FIXTURE:SECURITY','issuer_id'=>'FIXTURE:ISSUER','listing_status'=>'DELISTED']]];
+        $ref->import($u->id,json_encode($map,JSON_THROW_ON_ERROR));
+        self::assertSame([$id],$p->inspect($u->id,$identity,$d,$d,$cutoff)['recovery_candidates']);
+        self::assertSame('SECURITY_LISTING_REVIEW',$p->dispatchEvidence($u->id,$id,true)['status']);
+        $result=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('REVIEW_REQUIRED',$result['status']);self::assertSame('SECURITY_LISTING_REVIEW',$result['reason']);self::assertSame(0,$result['requests']);
+        $this->travel(1)->days();
+        $r=$p->inspect($u->id,$identity,$d,$d,now('UTC')->toDateString());
+        self::assertSame([],$r['recovery_candidates']);self::assertSame('SECURITY_LISTING_REVIEW',$r['identity_recovery_holds'][$d]['status']);
+        $map['rows'][0]['listing_status']='LISTED';$ref->import($u->id,json_encode($map,JSON_THROW_ON_ERROR));
+        self::assertSame('SECURITY_REFERENCE_CONFLICT',$p->dispatchEvidence($u->id,$id,true)['status']);
+        // Maintenance cannot invent temporal observations or alter originals.
+        $original=DB::table('ii_official_market_reference_archives')->where('source',$source)->first();
+        DB::table('ii_temporal_observations')->where(['source'=>$source,'domain'=>'REFERENCE'])->delete();
+        self::assertSame('INDEX_REFERENCE_REVIEW',$p->dispatchEvidence($u->id,$id,true)['status']);
+        $repair=app(\App\Services\TwseReferenceDateIndex::class)->repair($u->id,$source);
+        self::assertSame('REVIEW_REQUIRED',$repair['status']);self::assertSame('II_TWSE_DATE_INDEX_TEMPORAL_REQUIRED',$repair['review'][0]['reason']);
+        self::assertSame((array)$original,(array)DB::table('ii_official_market_reference_archives')->where('id',$original->id)->first());
+        self::assertDatabaseMissing('ii_temporal_observations',['source'=>$source,'domain'=>'REFERENCE']);
         Http::assertSentCount(1);$this->travelBack();
     }
 }

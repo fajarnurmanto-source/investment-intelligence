@@ -358,6 +358,17 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
 })->purpose('Manage durable zero-cost historical and reference acquisition');
 Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
 
+Artisan::command('ii:twse-reference-index {--user=} {--source=} {--after=0} {--limit=100}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $after=filter_var($this->option('after'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+  $limit=filter_var($this->option('limit'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]);
+  if(!$owner||$after===false||$limit===false)throw new \InvalidArgumentException('II_TWSE_DATE_INDEX_SCOPE');
+  $r=app(\App\Services\TwseReferenceDateIndex::class)->repair($owner,(string)$this->option('source'),$after,$limit);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return $r['status']==='REVIEW_REQUIRED'?1:0;
+ }catch(\Throwable){$this->error('II_TWSE_DATE_INDEX_REPAIR_FAILED');return 1;}
+})->purpose('Repair derived Taiwan reference date locators from verified local originals only');
+
 Artisan::command('ii:taiwan-coverage {identity} {--user=} {--from=} {--to=} {--as-of=} {--seed}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
