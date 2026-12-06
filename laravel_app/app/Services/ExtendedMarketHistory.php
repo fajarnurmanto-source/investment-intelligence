@@ -23,6 +23,7 @@ final class ExtendedMarketHistory
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_OWNER');
     }
     public static function spec(string $source,string $id):array{
+        if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::spec($id);
         if($source===EcbReferenceRates::SOURCE)return ['url'=>EcbReferenceRates::url($id),'max'=>EcbReferenceRates::MAX_BYTES];
         if($source==='BLS_CPI_RELEASE')return ['url'=>BlsCpiReleaseSource::url($id),'max'=>5000000];
         if($source==='IDX'){
@@ -34,6 +35,7 @@ final class ExtendedMarketHistory
     }
     public static function normalize(string $source,string $id,string $raw):array{
         $spec=self::spec($source,$id);
+        if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::normalize($id,$raw);
         if($source===EcbReferenceRates::SOURCE)return EcbReferenceRates::normalize($id,$raw);
         if($source==='BLS_CPI_RELEASE')return BlsCpiReleaseSource::normalize($id,$raw);
         if($raw===''||strlen($raw)>$spec['max']||!preg_match('//u',$raw)||isset($spec['blob'])&&!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_EXTENDED_ORIGINAL');
@@ -94,6 +96,7 @@ final class ExtendedMarketHistory
     }
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
+        if($source===FinMindDatedRecovery::SOURCE){if($refresh)throw new \InvalidArgumentException('II_FINMIND_DATED_REFRESH');return app(FinMindDatedRecovery::class)->acquire($owner,$id);}
         return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE',EcbReferenceRates::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
