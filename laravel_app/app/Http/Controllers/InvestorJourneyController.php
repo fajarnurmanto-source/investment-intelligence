@@ -39,7 +39,7 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -52,6 +52,10 @@ final class InvestorJourneyController extends Controller
                         $last=$s['rows'][array_key_last($s['rows'])];
                         return array_intersect_key($s,array_flip(['source','price_basis','currency','integrity','locally_observed_at','observations','first_date','last_date']))+['close'=>$last['close'],'last_source_sha256'=>$last['source_sha256']];
                     },$h['series'])];
+                    if(preg_match('/^[0-9]{4}@XTAI$/D',$selected)){
+                        try{$detail['market_comparison']=app(\App\Services\InvestorTaiwanMarketComparison::class)->inspect($owner,$h);}
+                        catch(\Throwable){$detail['errors'][]='Perbandingan indeks perlu diperiksa.';}
+                    }
                 }catch(\Throwable){$detail['errors'][]='Riwayat harga belum dapat diperiksa.';}
             }else $detail['errors'][]='Identitas kandidat belum didukung oleh pembaca riwayat terpadu.';
             // Only verified notices displayed in this dossier are selectable.
