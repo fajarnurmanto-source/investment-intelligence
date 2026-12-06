@@ -50,8 +50,9 @@ final class FinMindDatedRecovery
             $known=app(GlobalResearchWarehouse::class)->latestTaiwan($owner);
             if(!in_array($s['code'].'@XTAI',array_column($known['rows']??[],'identity'),true))return ['status'=>'UNVERIFIED_IDENTITY','requests'=>0];
             // Do not spend quota if official or existing alternate evidence is
-            // already visible at the current exclusive cutoff.
-            $r=app(TaiwanLocalHistory::class)->at($owner,$s['code'],$s['date'],$s['date'],now('UTC')->toDateString());
+            // already available locally, including content observed today. This is
+            // operational reuse only, not an admitted historical cutoff.
+            $r=app(TaiwanLocalHistory::class)->at($owner,$s['code'],$s['date'],$s['date'],now('UTC')->addDay()->toDateString());
             if($r['provider_errors'])return ['status'=>'REVIEW_REQUIRED','requests'=>0];
             foreach($r['provider_series'] as $v)if($v['rows'])return ['status'=>'LOCAL_COVERAGE_EXISTS','requests'=>0];
             DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addMinutes(5)]);
