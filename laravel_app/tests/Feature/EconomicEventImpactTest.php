@@ -111,8 +111,13 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertEqualsWithDelta(100*(204/188-1),$r['measurement']['raw_close_change_pct'],1e-8);
   self::assertSame($notice,$r['event']['sha256']);self::assertSame($sha,$r['event']['archive_sha256']);
   self::assertFalse($r['causal_attribution_verified']);self::assertFalse($r['predictive_admitted']);
-  $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI','event'=>$source.':'.$sha.':'.$notice,'price_source'=>'TWSE_DAILY'];
-  $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('TWSE · Issuer material fixture')
+  $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+  $selection=$source.':'.$sha.':'.$notice;
+  $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()
+     ->assertSee('Lokasi bursa')->assertSee('Issuer material fixture')
+     ->assertViewHas('detail',fn($d)=>$d['history']['as_of']==='2025-03-03'&&isset($d['reaction_events'][$selection],$d['reaction_sources']['TWSE_DAILY']));
+  $scope+=['event'=>$selection,'price_source'=>'TWSE_DAILY'];
+  $this->get(route('ii.investor',$scope))->assertOk()->assertSee('TWSE · Issuer material fixture')
      ->assertViewHas('detail',fn($d)=>$d['reaction']['status']==='RETROSPECTIVE_REACTION_ONLY'&&$d['reaction']['event']['sha256']===$notice);
   $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.reaction.event.archive_sha256',$sha);
   Http::assertSentCount(1);
