@@ -29,6 +29,24 @@ final class EconomicEventImpact
             if($accession!==null)throw new \InvalidArgumentException('II_IMPACT_EVENT_SCOPE');
             return $this->notice($owner,$source,$subject,$cutoff);
         }
+        if($source===TwseMaterialNotices::SOURCE){
+            if(!preg_match('/^[a-f0-9]{64}$/D',$subject)||!is_string($accession)||!preg_match('/^[a-f0-9]{64}$/D',$accession))throw new \InvalidArgumentException('II_IMPACT_MATERIAL_SCOPE');
+            $history=app(OfficialMarketReferenceArchive::class)->materialNoticeHistory($owner,$cutoff);
+            foreach($history['versions'] as $v){
+                if($v['source_sha256']!==$subject)continue;
+                if($v['acquired_at']>=$cutoff.' 00:00:00')throw new \RuntimeException('II_IMPACT_MATERIAL_CUTOFF');
+                foreach($v['rows'] as $row){
+                    if($row['notice_sha256']!==$accession)continue;
+                    if($row['speech_at_utc']>=$cutoff.' 00:00:00')return null;
+                    return ['source'=>$source,'subject'=>$subject,'kind'=>'SOURCE_REPORTED_ISSUER_NOTICE','category'=>'corporate',
+                        'title'=>mb_substr($row['title'],0,1000),'published_at'=>$this->utc($row['speech_at_utc']),'observed_at'=>$this->utc($v['acquired_at']),
+                        'sha256'=>$row['notice_sha256'],'archive_sha256'=>$v['source_sha256'],'source_url'=>$v['source_url'],
+                        'source_reported_identity'=>$row['identity'],'fact_date_reported'=>$row['fact_date_reported'],
+                        'issuer_id'=>null,'actual'=>null,'consensus'=>null,'surprise'=>null];
+                }
+            }
+            return null;
+        }
         if($source==='BLS_CPI_RELEASE'){
             if($accession!==null)throw new \InvalidArgumentException('II_IMPACT_EVENT_SCOPE');
             $r=app(ExtendedMarketHistory::class)->read($owner,$source,$subject,$cutoff);
@@ -105,6 +123,10 @@ final class EconomicEventImpact
             if($event['published_at']>=$cutoff.' 00:00:00'||$event['observed_at']>=$cutoff.' 00:00:00')return $finish($base+['status'=>'HOLD_EVENT_NOT_KNOWN']);
             $day=(new \DateTimeImmutable($event['published_at'],new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone($tz));
             $eventDay=$day->format('Y-m-d');$base['event_local_date']=$eventDay;$base['exchange_timezone']=$tz;
+            if($eventSource===TwseMaterialNotices::SOURCE){
+                if(($event['source_reported_identity']??null)!==$identity)return $finish($base+['status'=>'HOLD_ISSUER_LINK']);
+                $base['issuer_mapping_status']='SOURCE_REPORTED_CODE_ONLY';
+            }
             if($event['issuer_id']!==null){
                 $sc=app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$eventDay,$eventDay,$cutoff);
                 $expected='CIK:'.substr($event['issuer_id'],4);

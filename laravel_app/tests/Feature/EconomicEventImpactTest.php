@@ -75,4 +75,51 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertSame('FILING_METADATA_CANDIDATE',$r['event']['kind']);self::assertFalse($r['causal_attribution_verified']);
   Http::assertNothingSent();
  }
+
+ public function test_material_notice_exact_archive_cutoff_issuer_and_reaction():void{
+  $u=$this->owner();
+  $this->travelTo(now('UTC')->setDate(2025,3,1)->startOfDay());
+  $row=['出表日期'=>'1140215','發言日期'=>'1140215','發言時間'=>'94432','公司代號'=>'2330','公司名稱'=>'Fixture','主旨 '=>'Issuer material fixture','符合條款'=>'第51款','事實發生日'=>'1140214','說明'=>'Synthetic evidence only'];
+  $raw=json_encode([$row],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+  $source=\App\Services\TwseMaterialNotices::SOURCE;
+  Http::preventStrayRequests();Http::fake([\App\Services\TwseMaterialNotices::URL=>Http::response($raw)]);
+  $archive=app(\App\Services\OfficialMarketReferenceArchive::class);
+  $pilot=$archive->acquire($u->id,$source,'ALL',\App\Services\TwseMaterialNotices::RIGHTS);
+  self::assertSame('STORED',$pilot['status']);
+  $sha=$pilot['source_sha256'];
+  $notice=$archive->read($u->id,$source,'ALL')['rows'][0]['notice_sha256'];
+  $s=app(EconomicEventImpact::class);
+  self::assertSame('HOLD_NO_EVENT_AT_CUTOFF',$s->study($u->id,$source,$sha,'2330@XTAI','TWSE_DAILY','2025-03-01',3,accession:$notice)['status']);
+  for($i=0;$i<46;$i++){
+   $date=(new \DateTimeImmutable('2025-01-01'))->modify('+'.$i.' days')->format('Ymd');
+   $v=100+2*$i;
+   app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>$date,'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>(string)$v,'HighestPrice'=>(string)($v+1),'LowestPrice'=>(string)($v-1),'ClosingPrice'=>(string)$v,'TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+  }
+  $this->travel(1)->days();
+  $cutoff='2025-03-02';
+  $r=$s->study($u->id,$source,$sha,'2330@XTAI','TWSE_DAILY',$cutoff,3,accession:$notice);
+  self::assertSame('HOLD_INSUFFICIENT_WINDOW',$r['status']);self::assertNull($r['measurement']);
+  self::assertSame('SOURCE_REPORTED_CODE_ONLY',$r['issuer_mapping_status']);
+  self::assertSame('2025-02-15',$r['event_local_date']);
+  self::assertSame('2025-02-14',$r['event']['fact_date_reported']);
+  self::assertSame('HOLD_ISSUER_LINK',$s->study($u->id,$source,$sha,'2317@XTAI','TWSE_DAILY',$cutoff,3,accession:$notice)['status']);
+  self::assertSame('HOLD_NO_EVENT_AT_CUTOFF',$s->study($u->id,$source,$sha,'2330@XTAI','TWSE_DAILY',$cutoff,3,accession:str_repeat('a',64))['status']);
+  foreach([16=>200,17=>202,18=>204] as $day=>$v)app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'202502'.$day,'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>(string)$v,'HighestPrice'=>(string)($v+1),'LowestPrice'=>(string)($v-1),'ClosingPrice'=>(string)$v,'TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+  $this->travel(1)->days();
+  $r=$s->study($u->id,$source,$sha,'2330@XTAI','TWSE_DAILY','2025-03-03',3,accession:$notice);
+  self::assertSame('RETROSPECTIVE_REACTION_ONLY',$r['status']);
+  self::assertEqualsWithDelta(100*(204/188-1),$r['measurement']['raw_close_change_pct'],1e-8);
+  self::assertSame($notice,$r['event']['sha256']);self::assertSame($sha,$r['event']['archive_sha256']);
+  self::assertFalse($r['causal_attribution_verified']);self::assertFalse($r['predictive_admitted']);
+  $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+  $selection=$source.':'.$sha.':'.$notice;
+  $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()
+     ->assertSee('Lokasi bursa')->assertSee('Issuer material fixture')
+     ->assertViewHas('detail',fn($d)=>$d['history']['as_of']==='2025-03-03'&&isset($d['reaction_events'][$selection],$d['reaction_sources']['TWSE_DAILY']));
+  $scope+=['event'=>$selection,'price_source'=>'TWSE_DAILY'];
+  $this->get(route('ii.investor',$scope))->assertOk()->assertSee('TWSE · Issuer material fixture')
+     ->assertViewHas('detail',fn($d)=>$d['reaction']['status']==='RETROSPECTIVE_REACTION_ONLY'&&$d['reaction']['event']['sha256']===$notice);
+  $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.reaction.event.archive_sha256',$sha);
+  Http::assertSentCount(1);
+ }
 }
