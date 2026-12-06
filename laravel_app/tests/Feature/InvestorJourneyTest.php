@@ -93,4 +93,42 @@ final class InvestorJourneyTest extends TestCase
         self::assertDatabaseCount('ii_shadow_decision_events',0);
         Http::assertSentCount(1);
     }
+
+    public function test_real_dossier_export_is_owner_scoped_read_only_and_hash_checked():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        Http::preventStrayRequests();Http::fake();
+        $scope=['q'=>'2330','country_basis'=>'headquarters','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))
+            ->assertOk()->assertSee('Unduh dossier riset emiten (JSON)');
+        $response=$this->get(route('ii.investor',$scope+['export'=>'dossier']));
+        $response->assertOk()->assertHeader('Content-Type','application/json; charset=UTF-8')
+            ->assertHeader('Content-Disposition','attachment; filename="II_RESEARCH_2330_XTAI.json"')
+            ->assertHeader('Cache-Control','no-store, private')
+            ->assertJsonPath('contract','II_LOCAL_RESEARCH_DOSSIER_V1')
+            ->assertJsonPath('candidate.identity','2330@XTAI')
+            ->assertJsonPath('scope','LOCAL_PERSONAL_RESEARCH_ONLY')
+            ->assertJsonPath('snapshot_persisted',false)
+            ->assertJsonPath('expected_net_return',null)
+            ->assertJsonPath('decision','ABSTAIN')
+            ->assertJsonPath('valuation_admitted',false)
+            ->assertJsonPath('predictive_admitted',false)
+            ->assertJsonPath('model_training_admitted',false)
+            ->assertJsonPath('trading_authorized',false)
+            ->assertJsonPath('requests',0);
+        self::assertSame(hash('sha256',$response->getContent()),$response->headers->get('X-II-Content-SHA256'));
+        $report=json_decode($response->getContent(),true,64,JSON_THROW_ON_ERROR);
+        self::assertSame(['contract','generated_at_utc','scope','snapshot_persisted','candidate','evidence','limitations','decision','expected_net_return','valuation_admitted','predictive_admitted','model_training_admitted','trading_authorized','requests'],array_keys($report));
+        self::assertArrayHasKey('fundamentals',$report['evidence']);
+        self::assertArrayHasKey('market_comparison',$report['evidence']);
+        self::assertStringNotContainsString($u->email,$response->getContent());
+        $this->get(route('ii.investor',['export'=>'dossier']))->assertStatus(422);
+        $this->get(route('ii.investor',array_replace($scope,['identity'=>'AAPL@XNAS','export'=>'dossier'])))->assertStatus(422);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        self::assertDatabaseCount('ii_shadow_decision_events',0);
+        $other=User::factory()->create(['ii_research_role'=>'analyst']);
+        $this->actingAs($other)->get(route('ii.investor',$scope+['export'=>'dossier']))->assertForbidden();
+        Http::assertNothingSent();
+    }
 }
