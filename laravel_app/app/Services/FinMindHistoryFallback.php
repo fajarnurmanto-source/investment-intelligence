@@ -42,7 +42,8 @@ final class FinMindHistoryFallback
     if($raw===false||!hash_equals($old->source_sha256,hash('sha256',$raw))||count($this->normalize($raw,$code,$month))!==(int)$old->observations) throw new \RuntimeException('II_FINMIND_INTEGRITY');
     return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>(int)$old->observations];
    }
-   if((clone $t)->where('status','BLOCKED_COST')->exists()) return ['status'=>'BLOCKED_COST','requests'=>0];
+   $sharedStop=FinMindDatedRecovery::providerStop();
+   if($sharedStop)return ['status'=>$sharedStop==='BLOCKED_COST'?'BLOCKED_COST':'WAIT','requests'=>0];
    if((clone $t)->where('next_attempt_at','>',now('UTC'))->where(fn($q)=>$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA'])->orWhere(fn($s)=>$s->where($key)))->exists()) return ['status'=>'WAIT','requests'=>0];
    $end=(new \DateTimeImmutable($month.'-01'))->format('Y-m-t');
    $url=self::URL.'?dataset=TaiwanStockPrice&data_id='.$code.'&start_date='.$month.'-01&end_date='.$end;
