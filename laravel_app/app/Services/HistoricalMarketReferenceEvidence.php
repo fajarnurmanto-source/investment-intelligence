@@ -68,7 +68,18 @@ final class HistoricalMarketReferenceEvidence
         if(!is_array($p))throw new \InvalidArgumentException('II_REFERENCE_JSON');
         self::validate($p);
         $hash=hash('sha256',$raw);
-        $n=DB::table('ii_market_reference_evidence')->insertOrIgnore(['user_id'=>$owner,'kind'=>$p['kind'],'subject'=>$p['subject'],'from_date'=>$p['from'],'to_date'=>$p['to'],'sha256'=>$hash,'payload'=>$raw,'observed_at'=>now('UTC')]);
+        $n=DB::transaction(function()use($owner,$p,$hash,$raw){
+            $this->owner($owner);
+            $key=['user_id'=>$owner,'kind'=>$p['kind'],'subject'=>$p['subject'],'sha256'=>$hash];
+            $n=DB::table('ii_market_reference_evidence')->insertOrIgnore($key+['from_date'=>$p['from'],'to_date'=>$p['to'],'payload'=>$raw,'observed_at'=>now('UTC')]);
+            if($p['kind']==='identity'){
+                $a=DB::table('ii_market_reference_evidence')->where($key)->first();
+                if(!$a||$a->payload!==$raw||$a->from_date!==$p['from']||$a->to_date!==$p['to'])throw new \RuntimeException('II_REFERENCE_PARITY');
+                DB::table('ii_bulk_reference_link_index')->insertOrIgnore(['reference_id'=>$a->id,'mapped_identity'=>$p['rows'][0]['identity']]);
+                if(DB::table('ii_bulk_reference_link_index')->where('reference_id',$a->id)->value('mapped_identity')!==$p['rows'][0]['identity'])throw new \RuntimeException('II_REFERENCE_INDEX_CONFLICT');
+            }
+            return $n;
+        });
         return ['status'=>'OWNER_ATTESTED_REFERENCE','inserted'=>$n,'sha256'=>$hash,'requests'=>0,'predictive_admitted'=>false];
     }
     public function covering(int $owner,string $kind,string $subject,string $from,string $to,?string $asOf=null):array{
@@ -99,25 +110,22 @@ final class HistoricalMarketReferenceEvidence
         return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>$sources,'independent_verification'=>false];
     }
     /** Discover explicitly attested candidate links, never infer from symbols.
-     * Bound the scan by records and bytes; an incomplete scan cannot qualify a link. */
+     * The derived index is discovery only; reread every original candidate revision.
+     * Missing index coverage fails closed rather than silently losing identities. */
     public function bulkLinks(int $owner,string $identity,string $from,string $to,?string $asOf=null):array{
         $this->owner($owner);
         if(!self::validIdentity($identity)||!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&(!self::day($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
         $base=['status'=>'NO_ATTESTED_LINK','candidates'=>[],'examined'=>0,'requests'=>0,'historical_identity_verified'=>false];
-        $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>'identity'])->where('from_date','<=',$to)->where('to_date','>=',$from);
-        if($asOf!==null)$q->where('observed_at','<',$asOf.' 00:00:00');
-        $subjects=[];$bytes=0;
-        foreach($q->orderBy('id')->limit(101)->cursor() as $a){
-            $base['examined']++;
-            if($base['examined']>100||($bytes+=strlen($a->payload))>10000000)return array_replace($base,['status'=>'HOLD_MAPPING_SCAN_LIMIT']);
-            if(strlen($a->payload)>5000000||!hash_equals($a->sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_REFERENCE_INTEGRITY');
-            $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
-            if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
-            if($p['rows'][0]['identity']===$identity&&!BulkMarketArchive::spec($p['subject'])['is_index'])$subjects[$p['subject']]=true;
-        }
+        $q=DB::table('ii_market_reference_evidence as e')->leftJoin('ii_bulk_reference_link_index as i','i.reference_id','=','e.id')
+            ->where('e.user_id',$owner)->where('e.kind','identity')->where('e.from_date','<=',$to)->where('e.to_date','>=',$from);
+        if($asOf!==null)$q->where('e.observed_at','<',$asOf.' 00:00:00');
+        if((clone $q)->whereNull('i.reference_id')->exists())return array_replace($base,['status'=>'HOLD_MAPPING_INDEX_INCOMPLETE']);
+        $subjects=$q->where('i.mapped_identity',$identity)->distinct()->orderBy('e.subject')->limit(11)->pluck('e.subject')->all();
         if(count($subjects)>10)return array_replace($base,['status'=>'HOLD_MAPPING_SCAN_LIMIT']);
-        foreach(array_keys($subjects) as $subject){
+        foreach($subjects as $subject){
+            if(BulkMarketArchive::spec($subject)['is_index'])continue;
             $mapping=$this->covering($owner,'identity',$subject,$from,$to,$asOf);
+            $base['examined']+=count($mapping['sources']);
             $row=$mapping['rows'][0]??null;
             $base['candidates'][]=['candidate'=>$subject,'status'=>$mapping['status'],'mapping_matches'=>$row!==null&&$row['identity']===$identity&&$row['listing_status']==='LISTED','issuer_id'=>$row['issuer_id']??null,'sources'=>$mapping['sources']];
         }

@@ -91,7 +91,7 @@
 @forelse($detail['linked_bulk']['candidates'] as $link)
 <p><strong>{{ $link['candidate'] }}</strong> · {{ $link['observations'] }} observasi · {{ ['OWNER_ATTESTED_LINK_RESEARCH_ONLY'=>'Kaitan teratestasi untuk riset','HOLD_IDENTITY_OR_LIFECYCLE'=>'Kaitan identitas atau lifecycle ditahan','NO_LOCAL_SERIES'=>'Arsip belum tersedia','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi pada rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$link['status']]??'Perlu pemeriksaan' }}.</p>
 @if($link['source_sha256'])<p class="caption hash">{{ $link['source_sha256'] }}</p>@endif
-@empty<p class="caption">{{ $detail['linked_bulk']['status']==='HOLD_MAPPING_SCAN_LIMIT'?'Batas pemeriksaan kaitan tercapai; tidak ada promosi identitas.':'Belum ada kaitan kandidat yang diatestasi pada rentang ini.' }}</p>@endforelse
+@empty<p class="caption">{{ $detail['linked_bulk']['status']==='HOLD_MAPPING_INDEX_INCOMPLETE'?'Indeks referensi belum lengkap; pemeriksaan kaitan ditahan.':($detail['linked_bulk']['status']==='HOLD_MAPPING_SCAN_LIMIT'?'Batas pemeriksaan kaitan tercapai; tidak ada promosi identitas.':'Belum ada kaitan kandidat yang diatestasi pada rentang ini.') }}</p>@endforelse
 </details>
 @endif
 @if($detail['market_coverage'])

@@ -224,4 +224,40 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         Http::assertNothingSent();
         $this->travelBack();
     }
+
+    public function test_reverse_link_index_scales_and_missing_index_fails_closed():void
+    {
+        $u=$this->owner();$ref=app(HistoricalMarketReferenceEvidence::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-09-01 12:00:00','UTC'));
+        $common=['from'=>'2025-01-01','to'=>'2025-08-22','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        $other=$common+['kind'=>'identity','subject'=>'hsi/HK0700','rows'=>[['identity'=>'0700@XHKG','issuer_id'=>'FIXTURE:OTHER','listing_status'=>'LISTED']]];
+        for($i=0;$i<105;$i++){
+            $other['source_url']='https://example.test/reference/'.$i;
+            $ref->import($u->id,json_encode($other,JSON_THROW_ON_ERROR));
+        }
+        $target=$common+['kind'=>'identity','subject'=>'sp500/AAPL','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','listing_status'=>'LISTED']]];
+        $raw=json_encode($target,JSON_THROW_ON_ERROR);
+        $ref->import($u->id,$raw);
+        $read=fn()=>$ref->bulkLinks($u->id,'AAPL@XNAS',$common['from'],$common['to'],'2025-09-02');
+        $r=$read();
+        self::assertSame('ATTESTED_CANDIDATES_ONLY',$r['status']);
+        self::assertSame(1,$r['examined']);
+        self::assertTrue($r['candidates'][0]['mapping_matches']);
+        self::assertSame(106,DB::table('ii_bulk_reference_link_index')->count());
+        $id=DB::table('ii_market_reference_evidence')->where('sha256',hash('sha256',$raw))->value('id');
+        DB::table('ii_bulk_reference_link_index')->where('reference_id',$id)->delete();
+        self::assertSame('HOLD_MAPPING_INDEX_INCOMPLETE',$read()['status']);
+        self::assertSame(0,$ref->import($u->id,$raw)['inserted']);
+        self::assertTrue($read()['candidates'][0]['mapping_matches']);
+        // Exercise the additive migration's deterministic rebuild on the
+        // disposable SQLite test database, never against production.
+        $migration=require database_path('migrations/2026_12_06_110000_create_ii_bulk_reference_link_index.php');
+        $original=DB::table('ii_market_reference_evidence')->where('id',$id)->first();
+        $migration->down();$migration->up();
+        self::assertSame(106,DB::table('ii_bulk_reference_link_index')->count());
+        self::assertSame((array)$original,(array)DB::table('ii_market_reference_evidence')->where('id',$id)->first());
+        self::assertSame('ATTESTED_CANDIDATES_ONLY',$read()['status']);
+        self::assertSame('NO_ATTESTED_LINK',$ref->bulkLinks($u->id,'AAPL@XNAS',$common['from'],$common['to'],'2025-09-01')['status']);
+        $this->travelBack();
+    }
 }
