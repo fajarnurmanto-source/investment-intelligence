@@ -25,7 +25,7 @@ final class InvestorDossierExport
             'scope'=>'LOCAL_PERSONAL_RESEARCH_ONLY',
             'snapshot_persisted'=>$case!==null,
             'candidate'=>array_intersect_key($candidate,array_flip(['identity','name','reference_name','country_context','catalog_source'])),
-            'evidence'=>array_intersect_key($detail,array_flip(['history','market_comparison','fundamentals','reviewed_financials','economic','reaction','reaction_selection','errors'])),
+            'evidence'=>array_intersect_key($detail,array_flip(['history','market_comparison','fundamentals','reviewed_financials','economic','issuer_notices','reaction','reaction_selection','errors'])),
             'limitations'=>['Evaluated from local evidence at export time; not a frozen earlier screen.','Current financial/news evidence is distinct from historical price cutoff.','Source-specific rights still apply; not licensed for redistribution or model training.','Descriptive observations do not establish causal impact, historical identity, calendar completeness, adjusted returns or benchmark qualification.','No investment recommendation or trading authority.'],
             'decision'=>'ABSTAIN','expected_net_return'=>null,'valuation_admitted'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0,
         ];
