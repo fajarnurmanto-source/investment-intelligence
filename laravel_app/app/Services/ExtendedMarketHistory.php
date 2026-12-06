@@ -97,7 +97,7 @@ final class ExtendedMarketHistory
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
         if($source===FinMindDatedRecovery::SOURCE){if($refresh)throw new \InvalidArgumentException('II_FINMIND_DATED_REFRESH');return app(FinMindDatedRecovery::class)->acquire($owner,$id);}
-        return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE',EcbReferenceRates::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
+        return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE','FRED','IDX',EcbReferenceRates::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
             if($local&&($source==='IDX'||!$refresh))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];

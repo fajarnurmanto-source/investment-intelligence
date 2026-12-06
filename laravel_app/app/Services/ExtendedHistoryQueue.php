@@ -36,6 +36,7 @@ final class ExtendedHistoryQueue
         if($enabled&&(strlen($rights)<20||strlen($rights)>500))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_RIGHTS');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$enabled,$rights){
             $this->owner($owner);
+            if($enabled&&$source===EcbReferenceRates::SOURCE&&$rights!==EcbReferenceRates::RIGHTS)throw new \InvalidArgumentException('II_ECB_QUEUE_RIGHTS');
             if($enabled&&$source===FinMindDatedRecovery::SOURCE&&$rights!==FinMindDatedRecovery::RIGHTS)throw new \InvalidArgumentException('II_FINMIND_DATED_POLICY');
             if($enabled&&$this->isReference($source)&&$this->referencePilot($owner,$source)['rights_reference']!==$rights)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
             $key=['user_id'=>$owner,'source'=>$source];
@@ -46,6 +47,15 @@ final class ExtendedHistoryQueue
             return ['status'=>'CONFIGURED','enabled'=>$enabled,'requests'=>0];
         });
     }
+    private function ecbPilot(int $owner,string $id):array{
+        EcbReferenceRates::url($id);
+        $local=app(ExtendedMarketHistory::class)->read($owner,EcbReferenceRates::SOURCE,$id);
+        if(!$local||!($local['temporal_observation_recorded']??false)||$local['observations']<1||($local['metadata']['rights_reference']??null)!==EcbReferenceRates::RIGHTS)throw new \InvalidArgumentException('II_ECB_SERIES_PILOT_REQUIRED');
+        return $local;
+    }
+    private function extendedCostBlocked(string $source):bool{
+        return in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE],true)&&DB::table('ii_market_history_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists();
+    }
     public function seed(int $owner,string $source,?array $selected=null):array{
         $this->owner($owner);$this->source($source);
         if($this->isReference($source)){
@@ -55,6 +65,23 @@ final class ExtendedHistoryQueue
         }elseif($source===FinMindDatedRecovery::SOURCE){
             if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_FINMIND_DATED_SCOPE');
             $ids=array_values(array_unique($selected));
+        }elseif($source===EcbReferenceRates::SOURCE){
+            // The default seed stays at the three previously approved series.
+            // Explicit expansion does not make an untested currency a recurring job.
+            if($selected===null)$ids=EcbReferenceRates::BASE_CURRENCIES;
+            else{
+                if(!array_is_list($selected)||count($selected)<1||count($selected)>count(EcbReferenceRates::CURRENCIES))throw new \InvalidArgumentException('II_ECB_QUEUE_SELECTION');
+                $ids=[];
+                foreach($selected as $id){
+                    if(!is_string($id)||isset($ids[$id]))throw new \InvalidArgumentException('II_ECB_QUEUE_SELECTION');
+                    EcbReferenceRates::url($id);
+                    if(!in_array($id,EcbReferenceRates::BASE_CURRENCIES,true))$this->ecbPilot($owner,$id);
+                    $ids[$id]=$id;
+                }
+                $ids=array_values($ids);
+                $expanded=array_diff($ids,EcbReferenceRates::BASE_CURRENCIES);
+                if($expanded&&DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true])->where('rights_reference','<>',EcbReferenceRates::RIGHTS)->exists())throw new \InvalidArgumentException('II_ECB_QUEUE_RIGHTS');
+            }
         }elseif($source==='SEC_FACTS'){
             if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_SEC_QUEUE_SELECTION');
             $reference=app(OfficialMarketReferenceArchive::class)->read($owner,'SEC_TICKERS','ALL');
@@ -69,7 +96,7 @@ final class ExtendedHistoryQueue
             $ids=array_values($ids);
         }else{
             if($selected!==null)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SELECTION');
-            $ids=match($source){'FRED'=>array_keys(ExtendedMarketHistory::FRED),EcbReferenceRates::SOURCE=>EcbReferenceRates::CURRENCIES,default=>array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS)))};
+            $ids=match($source){'FRED'=>array_keys(ExtendedMarketHistory::FRED),default=>array_unique(array_merge(array_keys(app(IdxHistoricalCatalog::class)->entries()),array_keys(IdxHistoricalSnapshotSource::BLOBS)))};
         }
         sort($ids,SORT_STRING);$n=0;
         foreach(array_chunk($ids,100) as $chunk){
@@ -84,11 +111,12 @@ final class ExtendedHistoryQueue
             $this->owner($owner);
             $key=['user_id'=>$owner,'source'=>$source];$pol=DB::table('ii_extended_history_policies')->where($key);$p=$pol->first();
             if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
-            if($p->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
+            if($p->status==='BLOCKED_COST'||$this->extendedCostBlocked($source))return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             if($source===FinMindDatedRecovery::SOURCE)app(TaiwanMarketCoverage::class)->seedActive($owner);
             $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
+            if($source===EcbReferenceRates::SOURCE&&!in_array($j->identity,EcbReferenceRates::BASE_CURRENCIES,true)&&$p->rights_reference!==EcbReferenceRates::RIGHTS)return ['status'=>'HOLD_ECB_QUEUE_RIGHTS','requests'=>0];
             if($source==='SEC_FACTS'&&!filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL))return ['status'=>'HOLD_SEC_CONTACT_REQUIRED','requests'=>0];
             $job=DB::table('ii_extended_history_jobs')->where('id',$j->id)->where($key);
             // Pre-commit a retry lease and provider throttle before network I/O.
@@ -118,7 +146,14 @@ final class ExtendedHistoryQueue
                         $r=array_intersect_key($r,array_flip(['status','requests','source_sha256','period_count','reason','next_attempt_at','previous_status']));
                         $r['local_available']=$local!==null||$archive->read($owner,$j->identity,true)!==null;
                     }
-                }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,$source===EcbReferenceRates::SOURCE);
+                }elseif($source===EcbReferenceRates::SOURCE){
+                    $local=in_array($j->identity,EcbReferenceRates::BASE_CURRENCIES,true)?app(ExtendedMarketHistory::class)->read($owner,$source,$j->identity):$this->ecbPilot($owner,$j->identity);
+                    // A recent pilot/refresh is reusable, not a reason to
+                    // redownload the whole history on the next scheduler tick.
+                    if($local&&$local['acquired_at']>now('UTC')->subDay()->format('Y-m-d H:i:s')){
+                        $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
+                    }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
+                }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;
                 if($source===FinMindDatedRecovery::SOURCE&&$status==='LOCAL_COVERAGE_EXISTS'){
@@ -148,6 +183,6 @@ final class ExtendedHistoryQueue
     public function status(int $owner,string $source):array{
         $this->owner($owner);$this->source($source);$key=['user_id'=>$owner,'source'=>$source];
         $p=DB::table('ii_extended_history_policies')->where($key)->first();
-        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>$this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()?'BLOCKED_COST':($p->status??'DISABLED'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
+        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>($this->extendedCostBlocked($source)||($this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()))?'BLOCKED_COST':($p->status??'DISABLED'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
     }
 }

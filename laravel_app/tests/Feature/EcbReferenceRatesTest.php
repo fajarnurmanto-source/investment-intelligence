@@ -53,7 +53,7 @@ final class EcbReferenceRatesTest extends TestCase {
   $policy->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR')));
   foreach([
    new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR').'&extra=1'),
-   new \GuzzleHttp\Psr7\Request('GET',str_replace('D.IDR.','D.GBP.',EcbReferenceRates::url('IDR'))),
+   new \GuzzleHttp\Psr7\Request('GET',str_replace('D.IDR.','D.TWD.',EcbReferenceRates::url('IDR'))),
    new \GuzzleHttp\Psr7\Request('POST',EcbReferenceRates::url('IDR')),
    new \GuzzleHttp\Psr7\Request('GET',EcbReferenceRates::url('IDR'),['Authorization'=>'Bearer fixture'])
   ] as $request){
@@ -124,6 +124,54 @@ final class EcbReferenceRatesTest extends TestCase {
   self::assertFalse($bad['model_training_admitted']);
   self::assertFalse($bad['trading_authorized']);
   Http::assertSentCount(2);
+  $this->travelBack();
+ }
+
+ public function test_ecb_expansion_requires_exact_pilot_and_reuses_fresh_archive():void{
+  $u=$this->owner();$this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+  $q=app(ExtendedHistoryQueue::class);$a=app(ExtendedMarketHistory::class);
+  $raw=$this->csv('CNY','7.4200');$url=EcbReferenceRates::url('CNY');
+  Http::preventStrayRequests();Http::fake([$url=>Http::response($raw)]);
+  self::assertCount(15,EcbReferenceRates::CURRENCIES);
+  self::assertSame(3,$q->seed($u->id,'ECB_EXR')['inserted']);
+  self::assertSame(0,$q->seed($u->id,'ECB_EXR')['inserted']);
+  $denied=null;
+  try{$q->seed($u->id,'ECB_EXR',['USD','CNY']);}catch(\InvalidArgumentException $ex){$denied=$ex->getMessage();}
+  self::assertSame('II_ECB_SERIES_PILOT_REQUIRED',$denied);
+  self::assertDatabaseMissing('ii_extended_history_jobs',['user_id'=>$u->id,'source'=>'ECB_EXR','identity'=>'CNY']);
+  Http::assertNothingSent();
+  self::assertSame('STORED',$a->acquire($u->id,'ECB_EXR','CNY')['status']);
+  self::assertSame(1,$q->seed($u->id,'ECB_EXR',['CNY'])['inserted']);
+  self::assertSame('DISABLED',$q->tick($u->id,'ECB_EXR')['status']);
+  $denied=null;
+  try{$q->configure($u->id,'ECB_EXR',true,'Unqualified fixture rights for currency archives');}catch(\InvalidArgumentException $ex){$denied=$ex->getMessage();}
+  self::assertSame('II_ECB_QUEUE_RIGHTS',$denied);
+  // Isolate the new scope in this disposable test database.
+  DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'ECB_EXR'])->where('identity','<>','CNY')->delete();
+  $q->configure($u->id,'ECB_EXR',true,EcbReferenceRates::RIGHTS);
+  $r=$q->tick($u->id,'ECB_EXR');
+  self::assertSame('ALREADY_STORED',$r['status']);self::assertSame(0,$r['requests']);
+  self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+  $health=array_column(app(EcbSourceHealth::class)->inspect($u->id)['series'],null,'identity')['CNY'];
+  self::assertTrue($health['expanded_scope']);self::assertTrue($health['pilot_observed']);self::assertSame('STORED',$health['queue_status']);
+  self::assertNotNull($health['queue_next_at']);
+  $this->travel(1)->days();
+  $context=app(UnifiedHistoricalMarketData::class)->crossAssetOverview($u->id,'2025-01-06',['headquarters_country'=>'CN','listing_country'=>'HK']);
+  $series=array_column($context['series'],null,'identity');
+  self::assertSame('7.4200',$series['CNY']['value']);
+  self::assertSame(['HEADQUARTERS_CONTEXT_ONLY'],$series['CNY']['scopes']);
+  self::assertSame(['LISTING_CONTEXT_ONLY'],$series['HKD']['scopes']);
+  self::assertSame('NO_LOCAL_SERIES',$series['HKD']['status']);
+  self::assertArrayNotHasKey('TWD',$series);
+  Http::assertSentCount(1);
+  Http::swap(new \Illuminate\Http\Client\Factory());
+  Http::preventStrayRequests();Http::fake([$url=>Http::response('',402)]);
+  self::assertSame('BLOCKED_COST',$q->tick($u->id,'ECB_EXR')['status']);
+  self::assertSame('BLOCKED_COST',$q->status($u->id,'ECB_EXR')['provider_status']);
+  self::assertSame(0,$a->acquire($u->id,'ECB_EXR','HKD')['requests']);
+  self::assertSame(hash('sha256',$raw),$a->read($u->id,'ECB_EXR','CNY')['source_sha256']);
+  Http::assertSentCount(1);
   $this->travelBack();
  }
 }

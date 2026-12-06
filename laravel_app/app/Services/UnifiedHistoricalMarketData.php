@@ -282,7 +282,7 @@ final class UnifiedHistoricalMarketData
             $catalog[]=['source'=>'FRED','identity'=>$id,'kind'=>$kind,'units'=>$units,'country'=>$country,'name'=>$name,'global_context'=>in_array($id,['DGS10','DCOILWTICO'],true),'usage_scope'=>'RESTRICTED_RESEARCH_DISPLAY_ONLY','attribution'=>'FRED, Federal Reserve Bank of St. Louis'];
         }
         foreach(EcbReferenceRates::CURRENCIES as $id){
-            $catalog[]=['source'=>EcbReferenceRates::SOURCE,'identity'=>$id,'kind'=>'fx','units'=>$id.' per EUR','country'=>['USD'=>'US','IDR'=>'ID','JPY'=>'JP'][$id],'name'=>$id.' / EUR reference rate','global_context'=>false,'usage_scope'=>'INFORMATION_ONLY_NO_MODEL_ADMISSION','attribution'=>'Source: ECB statistics.'];
+            $catalog[]=['source'=>EcbReferenceRates::SOURCE,'identity'=>$id,'kind'=>'fx','units'=>$id.' per EUR','country'=>EcbReferenceRates::COUNTRIES[$id],'name'=>$id.' / EUR reference rate','global_context'=>false,'usage_scope'=>'INFORMATION_ONLY_NO_MODEL_ADMISSION','attribution'=>'Source: ECB statistics.'];
         }
         $roles=['headquarters_country'=>'HEADQUARTERS_CONTEXT_ONLY','domicile_country'=>'DOMICILE_CONTEXT_ONLY','listing_country'=>'LISTING_CONTEXT_ONLY'];
         $out=[];
