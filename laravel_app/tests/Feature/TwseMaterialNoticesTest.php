@@ -42,6 +42,12 @@ final class TwseMaterialNoticesTest extends TestCase
         $archive=app(OfficialMarketReferenceArchive::class);
         $queue=app(ExtendedHistoryQueue::class);
         self::assertFalse($queue->status($u->id,Notices::SOURCE)['enabled']);
+        self::assertSame(Notices::URL,OfficialMarketReferenceArchive::spec(Notices::SOURCE,'ALL'));
+        self::assertNull($archive->read($u->id,Notices::SOURCE,'ALL'));
+        self::assertSame('MISSING',app(Notices::class)->inspect($u->id,'2330@XTAI')['status']);
+        try{$archive->acquire($u->id,Notices::SOURCE,'ALL','Unverified source policy reference');self::fail('Wrong connector policy accepted');}
+        catch(\InvalidArgumentException $e){self::assertSame('II_TWSE_NOTICE_PILOT_SCOPE',$e->getMessage());}
+        Http::assertNothingSent();
         $pilot=$archive->acquire($u->id,Notices::SOURCE,'ALL',Notices::RIGHTS);
         self::assertSame('STORED',$pilot['status']);
         self::assertSame(hash('sha256',$raw),$pilot['source_sha256']);
