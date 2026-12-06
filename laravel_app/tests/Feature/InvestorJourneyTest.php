@@ -57,4 +57,40 @@ final class InvestorJourneyTest extends TestCase
         $this->get(route('ii.investor',$scope))->assertOk()->assertDontSee('Fixture policy notice')->assertSee('Fixture global notice')->assertSee('Sebagian sumber perlu diperiksa');
         Http::assertSentCount(2);
     }
+
+    public function test_selected_official_event_reaction_is_read_only_version_bound_and_noncausal():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
+        $day=$today->modify('-8 days');
+        $link='https://www.federalreserve.gov/newsevents/fixture.htm';
+        $xml='<rss><channel><item><title>Fixture reaction notice</title><link>'.$link.'</link><pubDate>'.$day->setTime(10,0)->format('D, d M Y H:i:s').' GMT</pubDate></item></channel></rss>';
+        $this->travelTo(\Carbon\CarbonImmutable::parse($today->modify('-1 day')->format('Y-m-d'),'UTC'));
+        Http::preventStrayRequests();
+        Http::fake([\App\Services\EconomicEventWarehouse::SOURCES['FED_MONETARY'][0]=>Http::response($xml)]);
+        self::assertSame('STORED',app(\App\Services\EconomicEventWarehouse::class)->acquire($u->id,'FED_MONETARY')['status']);
+        // Synthetic observations exercise the existing study contract, not actual exchange sessions.
+        for($i=0;$i<37;$i++){
+            $date=$today->modify('-40 days')->modify('+'.$i.' days')->format('Ymd');$v=100+$i;
+            $rows=[['Date'=>$date,'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>(string)$v,'HighestPrice'=>(string)($v+1),'LowestPrice'=>(string)($v-1),'ClosingPrice'=>(string)$v,'TradeVolume'=>'1000']];
+            app(\App\Services\GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+        }
+        $this->travelBack();
+        $key=hash('sha256',$link);
+        $notice=app(\App\Services\EconomicEventImpact::class)->notice($u->id,'FED_MONETARY',$key);
+        $selection='FED_MONETARY:'.$key.':'.$notice['sha256'];
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Uji perubahan harga di sekitar peristiwa')->assertSee('Periksa perubahan harga')->assertViewHas('detail',fn($d)=>isset($d['reaction_events'][$selection],$d['reaction_sources']['TWSE_DAILY'])&&$d['reaction']===null);
+        $this->get(route('ii.investor',$scope+['event'=>$selection,'price_source'=>'TWSE_DAILY']))
+            ->assertOk()->assertSee('perubahan harga penutupan teramati')->assertSee('Bukan total return atau abnormal return')
+            ->assertViewHas('detail',fn($d)=>$d['reaction']['status']==='RETROSPECTIVE_REACTION_ONLY'
+                &&abs($d['reaction']['measurement']['raw_close_change_pct']-100*(135/131-1))<1e-8
+                &&$d['reaction']['causal_attribution_verified']===false&&$d['reaction']['predictive_admitted']===false&&$d['reaction']['requests']===0);
+        $this->get(route('ii.investor',$scope+['event'=>'FED_MONETARY:'.$key.':'.str_repeat('0',64),'price_source'=>'TWSE_DAILY']))->assertStatus(422);
+        $this->get(route('ii.investor',$scope+['event'=>$selection,'price_source'=>'FINMIND']))->assertStatus(422);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        self::assertDatabaseCount('ii_shadow_decision_events',0);
+        Http::assertSentCount(1);
+    }
 }

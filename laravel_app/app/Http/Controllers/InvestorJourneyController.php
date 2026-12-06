@@ -25,6 +25,8 @@ final class InvestorJourneyController extends Controller
             'country'=>['nullable','string','max:7'],
             'page'=>['nullable','integer','min:1','max:1000'],
             'identity'=>['nullable','string','max:64'],
+            'event'=>['nullable','string','max:170','regex:/^[A-Z0-9_]+:[a-f0-9]{64}:[a-f0-9]{64}$/D'],
+            'price_source'=>['nullable','string','max:32'],
         ]);
         $q=trim($input['q']??'');$basis=$input['country_basis']??'headquarters';
         $country=$input['country']??'ALL';$page=(int)($input['page']??1);
@@ -33,10 +35,11 @@ final class InvestorJourneyController extends Controller
         try{$result=$catalog->countrySearch($owner,$q,$basis,$country,$page);}
         catch(\Throwable){$errors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
         $selected=$input['identity']??null;
+        abort_if((isset($input['event'])||isset($input['price_source']))&&($selected===null||$result===null),422);
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'economic'=>null,'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'fundamentals'=>[],'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -51,6 +54,37 @@ final class InvestorJourneyController extends Controller
                     },$h['series'])];
                 }catch(\Throwable){$detail['errors'][]='Riwayat harga belum dapat diperiksa.';}
             }else $detail['errors'][]='Identitas kandidat belum didukung oleh pembaca riwayat terpadu.';
+            // Only verified notices displayed in this dossier are selectable.
+            // Independent headline metadata remains contextual (no derived study).
+            foreach($detail['economic']['sources']??[] as $source){
+                if($source['provider']===\App\Services\EconomicEventWarehouse::INDEPENDENT)continue;
+                foreach($source['events'] as $event){
+                    $key=$source['provider'].':'.$event['subject'].':'.$event['sha256'];
+                    $detail['reaction_events'][$key]=['title'=>$event['title'],'published_at'=>$event['published_at'],'observed_at'=>$event['observed_at']];
+                }
+            }
+            foreach($detail['history']['series']??[] as $series){
+                if($series['integrity']==='RAW_HASH_VERIFIED'&&in_array($series['source'],\App\Services\PointInTimeFeatureStore::SOURCES,true))
+                    $detail['reaction_sources'][$series['source']]=$series['source'];
+            }
+            if(isset($input['event'])||isset($input['price_source'])){
+                abort_unless(isset($input['event'],$input['price_source'])&&isset($detail['reaction_events'][$input['event']],$detail['reaction_sources'][$input['price_source']]),422);
+                [$provider,$subject,$sha]=explode(':',$input['event']);
+                $detail['reaction_selection']=['event'=>$input['event'],'price_source'=>$input['price_source']];
+                try{
+                    $cutoff=$today->format('Y-m-d');
+                    $service=app(\App\Services\EconomicEventImpact::class);
+                    $notice=$service->notice($owner,$provider,$subject,$cutoff);
+                    if(!$notice||$notice['sha256']!==$sha){
+                        $detail['reaction']=['status'=>'HOLD_SELECTED_NOTICE_AT_CUTOFF','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];
+                    }else{
+                        $reaction=$service->study($owner,$provider,$subject,$selected,$input['price_source'],$cutoff,3);
+                        // Never present a different revision from the explicit user selection.
+                        $detail['reaction']=($reaction['event']['sha256']??null)===$sha
+                            ?$reaction:['status'=>'HOLD_SELECTED_NOTICE_AT_CUTOFF','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];
+                    }
+                }catch(\Throwable){$detail['reaction']=['status'=>'HOLD_REVIEW_REQUIRED','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];}
+            }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
                 foreach(['Laba rugi'=>TwseIncomeEvidence::class,'Neraca'=>TwseBalanceEvidence::class,'Pendapatan bulanan'=>TwseMonthlyRevenueEvidence::class] as $label=>$service){
                     try{
