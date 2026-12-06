@@ -39,14 +39,15 @@ final class InvestorResearchCasesTest extends TestCase
         $this->get(route('ii.cases.index'))->assertOk()->assertSee('Kasus riset emiten nyata')->assertSee('MODE DEMO SINTETIS');
         $this->get(route('ii.workspace'))->assertOk()->assertSee('Buka kasus riset emiten nyata tersimpan');
         $this->post(route('ii.investor.save-case'),array_replace($scope,['identity'=>'AAPL@XNAS','title'=>'Tidak valid']))->assertStatus(422);
-        $this->from(route('ii.investor',$scope))->post(route('ii.investor.save-case'),$scope+['title'=>'','thesis'=>''])->assertRedirect(route('ii.investor',$scope))->assertSessionHasErrors('title');
-        // Capture the flash message before the next request ages it out.
-        $validation=session('errors');
-        self::assertInstanceOf(\Illuminate\Support\ViewErrorBag::class,$validation);
-        $message=$validation->first('title');
-        self::assertNotSame('',$message);
-        $this->get(route('ii.investor',$scope))->assertOk()->assertSee('Simpan sebagai kasus riset')->assertSee($message)
-            ->assertViewHas('errors',fn($bag)=>$bag instanceof \Illuminate\Support\ViewErrorBag&&$bag->has('title'));
+        $this->post(route('ii.investor.save-case'),$scope+['title'=>'','thesis'=>'Pertanyaan tetap tersimpan di formulir'])
+            ->assertStatus(422)->assertSee('Simpan sebagai kasus riset')->assertSee('Judul penelitian wajib diisi.')
+            ->assertSee('Pertanyaan tetap tersimpan di formulir')
+            ->assertViewHas('caseErrors',fn($bag)=>$bag instanceof \Illuminate\Support\MessageBag&&$bag->has('title'))
+            ->assertViewHas('detail',fn($d)=>$d['candidate']['identity']==='2330@XTAI');
+        $this->post(route('ii.investor.save-case'),$scope+['title'=>'Judul sah','thesis'=>str_repeat('x',1001)])
+            ->assertStatus(422)->assertSee('Hipotesis maksimal 1000 karakter.')
+            ->assertViewHas('caseErrors',fn($bag)=>$bag->has('thesis'));
+        $this->get(route('ii.investor',$scope))->assertOk()->assertViewHas('caseErrors',fn($bag)=>$bag->isEmpty());
         self::assertDatabaseCount('ii_real_research_cases',1);
         self::assertDatabaseCount('ii_pit_feature_snapshots',0);
         self::assertDatabaseCount('ii_shadow_decision_events',0);
