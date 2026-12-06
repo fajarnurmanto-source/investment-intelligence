@@ -105,7 +105,9 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame(1,$overlap['pairs'][0]['reported_difference_dates']);
         self::assertSame(['close'],$overlap['pairs'][0]['examples'][0]['fields']);
         self::assertFalse($overlap['canonical_price_selected']);
-        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Perbandingan konsistensi antarseri')->assertSee('Ada perbedaan nilai yang dilaporkan');
+        // UI and readers must use the same application UTC clock. The test
+        // intentionally advances beyond the runner wall-clock date.
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Perbandingan konsistensi antarseri')->assertSee('Ada perbedaan nilai yang dilaporkan')->assertDontSee('Riwayat harga belum dapat diperiksa.');
         $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.history.overlap_review.status','REVIEW_REQUIRED');
         // No new source identity or dates may bypass the exact query policy.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));

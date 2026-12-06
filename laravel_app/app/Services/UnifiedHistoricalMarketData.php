@@ -20,7 +20,7 @@ final class UnifiedHistoricalMarketData
     {
         $this->owner($owner);
         if (!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)
-            || !self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')) throw new \InvalidArgumentException('II_HISTORY_SCOPE');
+            || !self::date($from)||!self::date($to)||$from>$to||$to>=now('UTC')->toDateString()) throw new \InvalidArgumentException('II_HISTORY_SCOPE');
         if($asOf!==null&&(!self::date($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
         [$code,$mic]=explode('@',$identity);
         $series=[];$issues=[];$sourceErrors=[];$excluded=[];
@@ -199,7 +199,7 @@ final class UnifiedHistoricalMarketData
     public function candidate(int $owner,string $candidate,string $from,string $to,?string $asOf=null):array
     {
         $this->owner($owner);
-        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_HISTORY_RANGE');
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=now('UTC')->toDateString())throw new \InvalidArgumentException('II_HISTORY_RANGE');
         if($asOf!==null&&(!self::date($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_HISTORY_CUTOFF');
         $spec=BulkMarketArchive::spec($candidate);
         $r=app(BulkMarketArchive::class)->read($owner,$candidate,$asOf);
@@ -222,7 +222,7 @@ final class UnifiedHistoricalMarketData
     public function linkedBulk(int $owner,string $identity,string $from,string $to,?string $asOf=null):array
     {
         $this->owner($owner);
-        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_HISTORY_RANGE');
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=now('UTC')->toDateString()||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_HISTORY_RANGE');
         $ref=app(HistoricalMarketReferenceEvidence::class);
         $links=$ref->bulkLinks($owner,$identity,$from,$to,$asOf);
         $security=$ref->securityContext($owner,$identity,$from,$to,$asOf);
@@ -296,7 +296,7 @@ final class UnifiedHistoricalMarketData
     public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null,string $source='FRED'):array
     {
         $this->owner($owner);
-        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=now('UTC')->toDateString()||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
         if(!in_array($source,['FRED',EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_CROSS_ASSET_SOURCE');
         $r=app(ExtendedMarketHistory::class)->read($owner,$source,$id,$asOf);
         if(!$r)return ['status'=>'NO_LOCAL_SERIES','source'=>$source,'identity'=>$id,'as_of'=>$asOf,'rows'=>[],'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];

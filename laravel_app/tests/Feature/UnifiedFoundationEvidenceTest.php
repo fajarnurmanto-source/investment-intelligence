@@ -290,4 +290,36 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertNull($s->securityContext($u->id,'AAPL@XNAS','2025-01-02','2025-01-08')['security_id']);
         $this->travelBack();
     }
+
+    public function test_cash_action_requires_currency_and_ordered_valid_price_rows():void
+    {
+        $u=$this->owner();$r=app(HistoricalMarketReferenceEvidence::class);$h=app(\App\Services\UnifiedHistoricalMarketData::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+        $raw='';
+        foreach([['2025-01-02',100],['2025-01-03',98]] as [$date,$price])$raw.=json_encode(['symbol'=>'AAPL','symbol_id'=>41,'timestamp'=>$date.'T00:00:00Z','open'=>$price,'high'=>$price,'low'=>$price,'close'=>$price,'volume'=>10000,'is_gap'=>false,'gap_fill_method'=>0],JSON_THROW_ON_ERROR)."\n";
+        DB::table('ii_mh_raw_archives')->insert(['user_id'=>$u->id,'source_sha256'=>hash('sha256',$raw),'raw_base64'=>base64_encode($raw),'source_url'=>\App\Services\MarketHistoryRawPilot::URL,'rights_reference'=>\App\Services\MarketHistoryRawPilot::RIGHTS,'symbol_id'=>41,'observations'=>2,'fetched_at'=>'2025-01-05 12:00:00']);
+        $common=['from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        foreach([
+            $common+['kind'=>'calendar','subject'=>'XNAS','rows'=>[['date'=>'2025-01-02'],['date'=>'2025-01-03']]],
+            $common+['kind'=>'security_identity','subject'=>'AAPL@XNAS','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','security_id'=>'FIXTURE:SECURITY','listing_status'=>'LISTED']]],
+            $common+['kind'=>'lifecycle','subject'=>'AAPL@XNAS','rows'=>[]],
+            $common+['kind'=>'actions','subject'=>'AAPL@XNAS','rows'=>[['date'=>'2025-01-03','type'=>'CASH_DIVIDEND','new_per_old'=>1,'cash_per_old'=>2,'currency'=>'USD']]],
+        ] as $p)$r->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        Http::fake();
+        $history=$h->read($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-06');
+        $review=$h->actionReview($u->id,$history);
+        self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$review['series'][0]['status']);
+        self::assertEqualsWithDelta(0,$review['series'][0]['owner_attested_compounded_return'],1e-12);
+        self::assertFalse($review['total_return_verified']);
+        $wrong=$history;$wrong['series'][0]['currency']='EUR';
+        self::assertSame('HOLD_CASH_CURRENCY',$h->actionReview($u->id,$wrong)['series'][0]['status']);
+        self::assertNull($h->actionReview($u->id,$wrong)['series'][0]['owner_attested_compounded_return']);
+        $prices=$history['series'][0]['rows'];
+        foreach([array_reverse($prices),[$prices[0],$prices[0]],[$prices[0],array_replace($prices[1],['close'=>'invalid'])],[$prices[0],array_replace($prices[1],['close'=>0])]] as $bad){
+            $reason=null;
+            try{$r->returns($u->id,'AAPL@XNAS',$bad);}catch(\InvalidArgumentException $e){$reason=$e->getMessage();}
+            self::assertSame('II_REFERENCE_RETURN_ROW',$reason);
+        }
+        Http::assertNothingSent();$this->travelBack();
+    }
 }

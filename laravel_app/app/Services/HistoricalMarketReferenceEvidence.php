@@ -22,7 +22,7 @@ final class HistoricalMarketReferenceEvidence
     }
     public static function validate(array $p):void{
         $kind=$p['kind']??null;$subject=$p['subject']??null;
-        if(!in_array($kind,['calendar','identity','security_identity','actions','lifecycle'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=gmdate('Y-m-d'))throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
+        if(!in_array($kind,['calendar','identity','security_identity','actions','lifecycle'],true)||!is_string($subject)||!self::day($p['from']??null)||!self::day($p['to']??null)||$p['from']>$p['to']||$p['to']>=now('UTC')->toDateString())throw new \InvalidArgumentException('II_REFERENCE_SCOPE');
         $url=$p['source_url']??null;$u=is_string($url)?parse_url($url):false;
         if(!$u||strlen($url)>1000||($u['scheme']??null)!=='https'||empty($u['host'])||isset($u['user'])||isset($u['pass'])||isset($u['port'])||preg_match('/[\x00-\x20\x7f]/',$url)||($p['rights_confirmed']??null)!==true||($p['coverage_attested']??null)!==true)throw new \InvalidArgumentException('II_REFERENCE_PROVENANCE');
         $rows=$p['rows']??null;
@@ -175,14 +175,22 @@ final class HistoricalMarketReferenceEvidence
     }
     public function returns(int $owner,string $identity,array $rows,?string $asOf=null):array{
         $this->owner($owner);
+        if(!self::validIdentity($identity)||!array_is_list($rows)||count($rows)>20000)throw new \InvalidArgumentException('II_REFERENCE_RETURN_SCOPE');
+        $previous='';
+        foreach($rows as $row){
+            if(!is_array($row)||!self::day($row['date']??null)||$row['date']<=$previous||$row['date']>=now('UTC')->toDateString()||
+                !is_numeric($row['close']??null)||!is_finite((float)$row['close'])||(float)$row['close']<=0)throw new \InvalidArgumentException('II_REFERENCE_RETURN_ROW');
+            $previous=$row['date'];
+        }
         if(count($rows)<2)return ['status'=>'INSUFFICIENT','rows'=>[],'predictive_admitted'=>false];
         $from=$rows[0]['date'];$to=$rows[array_key_last($rows)]['date'];
         if($asOf!==null&&(!self::day($asOf)||$to>=$asOf))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
         $p=$this->covering($owner,'actions',$identity,$from,$to,$asOf);
         $calendar=$this->covering($owner,'calendar',substr(strrchr($identity,'@'),1),$from,$to,$asOf);
-        if($p['rows']===null||$calendar['rows']===null||array_column($calendar['rows'],'date')!==array_column($rows,'date'))return ['status'=>'HOLD_MISSING_OR_CONFLICTING_COVERAGE','rows'=>[],'predictive_admitted'=>false];
+        if($p['rows']===null||$calendar['rows']===null||array_column($calendar['rows'],'date')!==array_column($rows,'date'))return ['status'=>'HOLD_MISSING_OR_CONFLICTING_COVERAGE','rows'=>[],'action_sources'=>$p['sources'],'calendar_sources'=>$calendar['sources'],'predictive_admitted'=>false,'trading_authorized'=>false];
         $actions=array_column($p['rows'],null,'date');$out=[];
-        foreach($actions as $date=>$a)if(!in_array($date,array_column($rows,'date'),true))return ['status'=>'HOLD_ACTION_SESSION','rows'=>[],'predictive_admitted'=>false];
+        $sessions=array_fill_keys(array_column($rows,'date'),true);
+        foreach($actions as $date=>$a)if(!isset($sessions[$date]))return ['status'=>'HOLD_ACTION_SESSION','rows'=>[],'action_sources'=>$p['sources'],'calendar_sources'=>$calendar['sources'],'predictive_admitted'=>false,'trading_authorized'=>false];
         for($i=1;$i<count($rows);$i++){
             $a=$actions[$rows[$i]['date']]??['type'=>'NONE','new_per_old'=>1,'cash_per_old'=>0];
             $unsupported=in_array($a['type'],['RIGHTS','MERGER','SPINOFF','DELISTING','OTHER'],true);
