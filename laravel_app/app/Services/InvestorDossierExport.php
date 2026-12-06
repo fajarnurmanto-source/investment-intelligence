@@ -29,6 +29,17 @@ final class InvestorDossierExport
             'limitations'=>['Evaluated from local evidence at export time; not a frozen earlier screen.','Current financial/news evidence is distinct from historical price cutoff.','Source-specific rights still apply; not licensed for redistribution or model training.','Descriptive observations do not establish causal impact, historical identity, calendar completeness, adjusted returns or benchmark qualification.','No investment recommendation or trading authority.'],
             'decision'=>'ABSTAIN','expected_net_return'=>null,'valuation_admitted'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0,
         ];
+        // FRED's research display-only values must not become a downstream
+        // exported dataset or a model-input snapshot. Retain provenance/status.
+        if(isset($report['evidence']['economic']['cross_asset']['series'])){
+            foreach($report['evidence']['economic']['cross_asset']['series'] as &$series){
+                if(($series['usage_scope']??null)==='RESTRICTED_RESEARCH_DISPLAY_ONLY'){
+                    $series['value']=null;
+                    $series['value_withheld_from_export']=true;
+                }
+            }
+            unset($series);
+        }
         if($case!==null){
             $report['case']=$case;
             $report['limitations'][0]='Frozen local evaluation saved at case creation; not a certified publication vintage or an independently signed record.';

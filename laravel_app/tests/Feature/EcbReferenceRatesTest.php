@@ -7,6 +7,11 @@ use App\Services\EcbSourceHealth;
 use App\Services\ExtendedMarketHistory;
 use App\Services\ExtendedHistoryQueue;
 use App\Services\ZeroCostAcquisitionPolicy;
+use App\Services\UnifiedHistoricalMarketData;
+use App\Services\InvestorEconomicContext;
+use App\Services\InvestorDossierExport;
+use App\Services\IntegratedProductReadiness;
+use App\Services\GlobalResearchWarehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -71,5 +76,54 @@ final class EcbReferenceRatesTest extends TestCase {
   self::assertSame('COOLDOWN',$q->tick($u->id,'ECB_EXR')['status']);
   self::assertNotNull(DB::table('ii_extended_history_jobs')->where('source','ECB_EXR')->where('identity','IDR')->value('next_at'));
   app(EcbSourceHealth::class)->inspect($u->id);Http::assertSentCount(1);
+ }
+
+ public function test_unified_cross_asset_context_preserves_scope_cutoff_and_export_rights():void{
+  $u=$this->owner();
+  $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+  $ecb=$this->csv('IDR','16000.1250');
+  $fred="observation_date,DEXTAUS\n2025-01-02,32.45\n2025-01-03,.\n";
+  Http::fake([EcbReferenceRates::url('IDR')=>Http::response($ecb),ExtendedMarketHistory::spec('FRED','DEXTAUS')['url']=>Http::response($fred)]);
+  $archive=app(ExtendedMarketHistory::class);
+  self::assertSame('STORED',$archive->acquire($u->id,EcbReferenceRates::SOURCE,'IDR')['status']);
+  self::assertSame('STORED',$archive->acquire($u->id,'FRED','DEXTAUS')['status']);
+  $daily=[['Date'=>'20250103','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']];
+  app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($daily,JSON_THROW_ON_ERROR));
+  $s=app(UnifiedHistoricalMarketData::class);
+  self::assertSame('NO_LOCAL_SERIES',$s->crossAsset($u->id,'IDR','2025-01-01','2025-01-04','2025-01-05',EcbReferenceRates::SOURCE)['status']);
+  $this->travel(1)->days();
+  $r=$s->crossAsset($u->id,'IDR','2025-01-01','2025-01-05','2025-01-06',EcbReferenceRates::SOURCE);
+  self::assertSame('16000.1250',$r['rows'][0]['value']);
+  self::assertSame(['2025-01-03'],$r['excluded_dates']);
+  self::assertSame('INFORMATION_ONLY_NO_MODEL_ADMISSION',$r['usage_scope']);
+  self::assertSame(hash('sha256',$ecb),$r['source_sha256']);
+  $tw=$s->crossAssetOverview($u->id,'2025-01-06',['headquarters_country'=>null,'domicile_country'=>null,'listing_country'=>'TW']);
+  $byId=array_column($tw['series'],null,'identity');
+  self::assertSame(['LISTING_CONTEXT_ONLY'],$byId['DEXTAUS']['scopes']);
+  self::assertSame(32.45,$byId['DEXTAUS']['value']);
+  self::assertArrayNotHasKey('IDR',$byId);
+  self::assertFalse($tw['operational_exposure_verified']);
+  $id=$s->crossAssetOverview($u->id,'2025-01-06',['headquarters_country'=>'ID','listing_country'=>'TW']);
+  $byId=array_column($id['series'],null,'identity');
+  self::assertSame(['HEADQUARTERS_CONTEXT_ONLY'],$byId['IDR']['scopes']);
+  self::assertSame('16000.1250',$byId['IDR']['value']);
+  $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+  $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Observasi lintas aset dan kurs referensi')->assertSee('32.45');
+  $export=$this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->json();
+  $fredExport=array_column($export['evidence']['economic']['cross_asset']['series'],null,'identity')['DEXTAUS'];
+  self::assertNull($fredExport['value']);self::assertTrue($fredExport['value_withheld_from_export']);
+  self::assertSame(hash('sha256',$fred),$fredExport['source_sha256']);
+  $readiness=app(IntegratedProductReadiness::class)->inspect($u->id);
+  self::assertArrayNotHasKey('value',array_column($readiness['cross_asset_coverage']['series'],null,'identity')['DEXTAUS']);
+  DB::table('ii_market_history_evidence')->where(['user_id'=>$u->id,'source'=>'ECB_EXR','identity'=>'IDR'])->update(['raw_bytes'=>1]);
+  $bad=$s->crossAssetOverview($u->id,'2025-01-06');
+  $byId=array_column($bad['series'],null,'identity');
+  self::assertSame('REVIEW_REQUIRED',$byId['IDR']['status']);
+  self::assertSame('LOCAL_REFERENCE_ONLY',$byId['DEXTAUS']['status']);
+  self::assertFalse($bad['model_training_admitted']);
+  self::assertFalse($bad['trading_authorized']);
+  Http::assertSentCount(2);
+  $this->travelBack();
  }
 }

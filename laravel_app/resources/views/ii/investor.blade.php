@@ -152,6 +152,20 @@
 @php($ec=$detail['economic'])
 <p class="caption">Konteks terbaru, bukan bagian dari cutoff historis harga. Kantor pusat: {{ \App\Services\IssuerCountryContext::label($ec['headquarters_country']) }}. Domisili: {{ \App\Services\IssuerCountryContext::label($ec['domicile_country']) }}. Bursa: {{ \App\Services\IssuerCountryContext::label($ec['listing_country']) }}.</p>
 @if($ec['country_sources'])<p>Rujukan ekonomi negara kantor pusat: <a href="{{ $ec['country_sources']['bank_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['bank'] }}</a> · <a href="{{ $ec['country_sources']['statistics_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['statistics'] }}</a>. Rujukan, bukan data yang sudah diakuisisi.</p>@endif
+@if(!empty($ec['cross_asset']))
+<details><summary>Observasi lintas aset dan kurs referensi</summary>
+<p class="caption">Arsip lokal sebelum cutoff {{ $ec['cross_asset']['as_of'] }} UTC, rentang {{ $ec['cross_asset']['from'] }}–{{ $ec['cross_asset']['to'] }}. Nilai sumber dipertahankan sesuai satuan; bukan kurs transaksi, konversi nilai saham atau paparan operasi emiten.</p>
+@foreach($ec['cross_asset']['series'] as $asset)
+<p><strong>{{ $asset['name'] }}</strong> · {{ $asset['source'] }}<br>
+@if($asset['status']==='LOCAL_REFERENCE_ONLY')
+{{ $asset['value'] }} {{ $asset['units'] }} · {{ $asset['latest_date'] }}<br><span class="caption">Diamati lokal {{ $asset['locally_observed_at'] }} UTC.</span>
+@else<span class="caption">{{ ['NO_LOCAL_SERIES'=>'Arsip belum tersedia pada cutoff','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi dalam rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan integritas'][$asset['status']]??'Belum tersedia' }}</span>
+@endif
+<br><span class="caption">{{ $asset['attribution'] }} · {{ implode(', ',array_map(fn($scope)=>['INTERNATIONAL_CONTEXT_ONLY'=>'Konteks internasional','HEADQUARTERS_CONTEXT_ONLY'=>'Konteks kantor pusat','DOMICILE_CONTEXT_ONLY'=>'Konteks domisili','LISTING_CONTEXT_ONLY'=>'Konteks bursa'][$scope]??$scope,$asset['scopes'])) }}. @if($asset['source']==='FRED') Hanya tampilan riset lokal; nilai tidak disertakan dalam ekspor. @endif</span></p>
+@if($asset['source_sha256'])<details><summary>Jejak sumber {{ $asset['identity'] }}</summary><p class="caption hash">{{ $asset['source_sha256'] }}</p><p class="caption hash">{{ $asset['source_url'] }}</p></details>@endif
+@endforeach
+</details>
+@endif
 <p>Berita makro di bawah belum memiliki keterkaitan emiten, paparan operasi, atau dampak harga yang terverifikasi. Berita berikut adalah konteks penelitian, bukan sinyal.</p>
 @foreach($ec['sources'] as $source)
 @if($source['events'])

@@ -180,18 +180,65 @@ final class UnifiedHistoricalMarketData
         $r['status']='RESEARCH_ONLY';return $r;
     }
     /** Cross-asset levels are never represented as equity OHLCV or vintages. */
-    public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null):array
+    public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null,string $source='FRED'):array
     {
         $this->owner($owner);
         if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
-        $r=app(ExtendedMarketHistory::class)->read($owner,'FRED',$id,$asOf);
-        if(!$r)return ['status'=>'NO_LOCAL_SERIES','identity'=>$id,'requests'=>0,'predictive_admitted'=>false];
+        if(!in_array($source,['FRED',EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_CROSS_ASSET_SOURCE');
+        $r=app(ExtendedMarketHistory::class)->read($owner,$source,$id,$asOf);
+        if(!$r)return ['status'=>'NO_LOCAL_SERIES','source'=>$source,'identity'=>$id,'as_of'=>$asOf,'rows'=>[],'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
         $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
         $r['excluded_dates']=array_values(array_filter($r['excluded_dates'],fn($day)=>$day>=$from&&$day<=$to));
         $r['archive_source_rows']=$r['source_rows'];unset($r['source_rows']);
         $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
         $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
         $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';$r['historical_vintage_verified']=false;return $r;
+    }
+    /** Source-specific local cross-asset context. No joining by currency name,
+     * conversion, exposure attribution, model features or synthetic prices. */
+    public function crossAssetOverview(int $owner,string $asOf,?array $countryContext=null):array
+    {
+        $this->owner($owner);
+        if(!self::date($asOf)||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
+        $cutoff=new \DateTimeImmutable($asOf,new \DateTimeZone('UTC'));
+        $from=$cutoff->modify('-120 days')->format('Y-m-d');$to=$cutoff->modify('-1 day')->format('Y-m-d');
+        $catalog=[];
+        foreach(ExtendedMarketHistory::FRED+ExtendedMarketHistory::MACRO as $id=>$meta){
+            [$kind,$units,$country,$name]=$meta;
+            $catalog[]=['source'=>'FRED','identity'=>$id,'kind'=>$kind,'units'=>$units,'country'=>$country,'name'=>$name,'global_context'=>in_array($id,['DGS10','DCOILWTICO'],true),'usage_scope'=>'RESTRICTED_RESEARCH_DISPLAY_ONLY','attribution'=>'FRED, Federal Reserve Bank of St. Louis'];
+        }
+        foreach(EcbReferenceRates::CURRENCIES as $id){
+            $catalog[]=['source'=>EcbReferenceRates::SOURCE,'identity'=>$id,'kind'=>'fx','units'=>$id.' per EUR','country'=>['USD'=>'US','IDR'=>'ID','JPY'=>'JP'][$id],'name'=>$id.' / EUR reference rate','global_context'=>false,'usage_scope'=>'INFORMATION_ONLY_NO_MODEL_ADMISSION','attribution'=>'Source: ECB statistics.'];
+        }
+        $roles=['headquarters_country'=>'HEADQUARTERS_CONTEXT_ONLY','domicile_country'=>'DOMICILE_CONTEXT_ONLY','listing_country'=>'LISTING_CONTEXT_ONLY'];
+        $out=[];
+        foreach($catalog as $spec){
+            $scopes=[];
+            if($spec['global_context'])$scopes[]='INTERNATIONAL_CONTEXT_ONLY';
+            foreach($roles as $field=>$scope)if(($countryContext[$field]??null)===$spec['country'])$scopes[]=$scope;
+            if($countryContext!==null&&!$scopes)continue;
+            $item=$spec+['scopes'=>$scopes,'status'=>'NO_LOCAL_SERIES','observations'=>0,'latest_date'=>null,'value'=>null,'observation_status'=>null,'source_sha256'=>null,'locally_observed_at'=>null,'source_url'=>ExtendedMarketHistory::spec($spec['source'],$spec['identity'])['url']];
+            try{
+                $data=$this->crossAsset($owner,$spec['identity'],$from,$to,$asOf,$spec['source']);
+                $item['status']=$data['status'];
+                $item['source_sha256']=$data['source_sha256']??null;
+                $item['locally_observed_at']=$data['acquired_at']??null;
+                $item['observations']=$data['observations']??0;
+                if($data['rows']){
+                    $last=$data['rows'][array_key_last($data['rows'])];
+                    $item['latest_date']=$last['date'];$item['value']=$last['value'];
+                    $item['observation_status']=$last['observation_status']??null;
+                    // Preserve the publisher's exact value; age is not a
+                    // certification of session freshness or publication vintage.
+                    $item['status']='LOCAL_REFERENCE_ONLY';
+                }
+            }catch(\Throwable $ex){
+                $item['status']='REVIEW_REQUIRED';
+                $item['reason']=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$ex->getMessage())?$ex->getMessage():'II_CROSS_ASSET_REVIEW_REQUIRED';
+            }
+            $out[]=$item;
+        }
+        return ['as_of'=>$asOf,'from'=>$from,'to'=>$to,'series'=>$out,'scope'=>$countryContext===null?'ALL_SUPPORTED_LOCAL_SERIES':'COUNTRY_CONTEXT_ONLY','operational_exposure_verified'=>false,'publication_vintage_verified'=>false,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
     /** Source-reported release time is distinct from the local observation
      * cutoff. Exact dated official release only, no nearest/current fallback. */
