@@ -59,6 +59,12 @@ final class InvestorTaiwanMarketComparisonTest extends TestCase
         $gap=$s->inspect($u->id,$read->read($u->id,'2317@XTAI',$start->format('Y-m-d'),$observed->format('Y-m-d'),$cutoff));
         self::assertSame('HOLD_UNMATCHED_OBSERVED_DATES',$gap['comparisons'][0]['status']);
         self::assertNull($gap['comparisons'][0]['measurement']);
+        self::assertSame('ISSUER_NOT_IN_DAILY_SOURCE',$gap['comparisons'][0]['daily_gap_diagnosis'][0]['status']);
+        $diagnostic=app(\App\Services\TaiwanLocalHistory::class);
+        self::assertSame('NO_LOCAL_DAILY_ARCHIVE',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->modify('+5 days')->format('Y-m-d'),$cutoff)['status']);
+        self::assertSame('OBSERVED_AFTER_CUTOFF',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->format('Y-m-d'),$observed->format('Y-m-d'))['status']);
+        self::assertSame('VALID_ROW_AVAILABLE',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->format('Y-m-d'),$cutoff)['status']);
+
         $prior=$s->inspect($u->id,$read->read($u->id,'2330@XTAI',$start->format('Y-m-d'),$observed->modify('-1 day')->format('Y-m-d'),$observed->format('Y-m-d')));
         self::assertSame('HOLD_NO_INDEX_AT_CUTOFF',$prior['status']);
         $scope=['q'=>'2330','country_basis'=>'headquarters','country'=>'TW','identity'=>'2330@XTAI'];
