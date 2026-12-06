@@ -60,9 +60,18 @@ final class AutonomousMarketDataTest extends TestCase
         $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Cakupan data dan kandidat pemulihan')->assertSee('Arsip harian belum tersedia');
         $q=app(ExtendedHistoryQueue::class);
         self::assertFalse($q->status($u->id,Dated::SOURCE)['enabled']);
-        self::assertSame(1,$q->seed($u->id,Dated::SOURCE,[$id])['inserted']);
+        self::assertSame('DISABLED_OR_BLOCKED',$planner->seedActive($u->id)['status']);
         self::assertSame('DISABLED',$q->tick($u->id,Dated::SOURCE)['status']);
+        $this->post(route('ii.investor.save-case'),$scope+['title'=>'Recovery fixture'])->assertRedirect();
         self::assertTrue($q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS)['enabled']);
+        // Explicit historical seed still works; automatic daily discovery must
+        // deduplicate its candidates, not reset the durable job.
+        self::assertSame(1,$q->seed($u->id,Dated::SOURCE,[$id])['inserted']);
+        $automatic=$planner->seedActive($u->id);
+        self::assertSame('PLANNED',$automatic['status']);
+        self::assertSame(1,$automatic['identities_examined']);
+        self::assertSame(0,$automatic['inserted']);
+        self::assertSame('ALREADY_PLANNED',$planner->seedActive($u->id)['status']);
         $r=$q->tick($u->id,Dated::SOURCE);
         self::assertSame('STORED',$r['status']);self::assertSame(1,$r['requests']);self::assertSame(hash('sha256',$raw),$r['source_sha256']);
         $local=app(ExtendedMarketHistory::class);
