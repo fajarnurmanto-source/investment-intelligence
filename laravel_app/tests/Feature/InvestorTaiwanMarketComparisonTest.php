@@ -36,6 +36,8 @@ final class InvestorTaiwanMarketComparisonTest extends TestCase
                 if((string)$code==='2317'&&$i===1)continue;
                 $rows[]=['Date'=>$day->format('Ymd'),'Code'=>(string)$code,'Name'=>'Fixture','OpeningPrice'=>(string)$p,'HighestPrice'=>(string)($p+1),'LowestPrice'=>(string)($p-1),'ClosingPrice'=>(string)$p,'TradeVolume'=>'1000'];
             }
+            // A malformed issuer row must be distinguishable from an absent issuer.
+            if($i===1)$rows[]=['Date'=>$day->format('Ymd'),'Code'=>'9999','Name'=>'Excluded fixture','OpeningPrice'=>'--','HighestPrice'=>'--','LowestPrice'=>'--','ClosingPrice'=>'--','TradeVolume'=>'0'];
             app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
         }
         // Simulated source shape only, not real market or calendar acceptance.
@@ -64,6 +66,14 @@ final class InvestorTaiwanMarketComparisonTest extends TestCase
         self::assertSame('NO_LOCAL_DAILY_ARCHIVE',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->modify('+5 days')->format('Y-m-d'),$cutoff)['status']);
         self::assertSame('OBSERVED_AFTER_CUTOFF',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->format('Y-m-d'),$observed->format('Y-m-d'))['status']);
         self::assertSame('VALID_ROW_AVAILABLE',$diagnostic->diagnoseDailyDate($u->id,'2330',$start->format('Y-m-d'),$cutoff)['status']);
+        $excludedDate=$start->modify('+1 day')->format('Y-m-d');
+        $excluded=$diagnostic->diagnoseDailyDate($u->id,'9999',$excludedDate,$cutoff);
+        self::assertSame('ROW_EXCLUDED_BY_VALIDATION',$excluded['status']);
+        $this->artisan('ii:twse-daily-diagnosis',['code'=>'9999','--user'=>$u->id,'--date'=>$excludedDate,'--as-of'=>$cutoff])
+            ->expectsOutput(json_encode($excluded,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR))->assertExitCode(0);
+        $this->artisan('ii:twse-daily-diagnosis',['code'=>'9999','--user'=>$u->id,'--date'=>$cutoff,'--as-of'=>$cutoff])
+            ->expectsOutput('II_TAIWAN_DAILY_DIAGNOSIS_FAILED')->assertExitCode(1);
+
 
         $prior=$s->inspect($u->id,$read->read($u->id,'2330@XTAI',$start->format('Y-m-d'),$observed->modify('-1 day')->format('Y-m-d'),$observed->format('Y-m-d')));
         self::assertSame('HOLD_NO_INDEX_AT_CUTOFF',$prior['status']);
