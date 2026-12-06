@@ -92,11 +92,13 @@ final class OfficialMarketReferenceArchive
   if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
   $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
   if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+  if($source==='TWSE_LISTINGS'&&$a->rights_reference!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
   return self::normalize($source,$subject,$raw)+['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_url'=>$url,'rights_reference'=>$a->rights_reference,'requests'=>0,'status'=>'OFFICIAL_SOURCE_OBSERVATION'];
  }
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($source==='TWSE_LISTINGS'&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
   if($source===TwseDailyIndexCloses::SOURCE&&$rights!==TwseDailyIndexCloses::RIGHTS)throw new \InvalidArgumentException('II_TWSE_INDEX_CLOSE_PILOT_SCOPE');
@@ -144,7 +146,7 @@ final class OfficialMarketReferenceArchive
     $next=$s==='BLOCKED_COST'?null:now('UTC')->addDay()->format('Y-m-d H:i:s');
     $q->update(['status'=>$s,'next_at'=>$next]);
     // Do not return/log arbitrary exception text, raw payloads, contact or credentials.
-    $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT','II_TWSE_INDEX_OPEN_SCHEMA','II_TWSE_INDEX_OPEN_DATE','II_TWSE_INDEX_OPEN_VALUE','II_TWSE_INDEX_OPEN_OHLC','II_TWSE_INDEX_CLOSE_SCHEMA','II_TWSE_INDEX_CLOSE_DATE','II_TWSE_INDEX_CLOSE_VALUE','II_TWSE_INDEX_CLOSE_DUPLICATE','II_TWSE_INDEX_CLOSE_SPECIAL_REVIEW','II_TWSE_INDEX_CLOSE_MISSING_TARGET','II_TWSE_NOTICE_SCHEMA','II_TWSE_NOTICE_DATE','II_TWSE_NOTICE_TIME','II_TWSE_NOTICE_IDENTITY','II_TWSE_NOTICE_TEXT','II_TWSE_SCHEDULE_SCHEMA','II_TWSE_SCHEDULE_ROW','II_TWSE_SCHEDULE_DATE','II_TWSE_SCHEDULE_WEEKDAY'];
+    $known=['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP','II_PUBLIC_TRANSPORT_SIZE','II_PUBLIC_TRANSPORT_TIMEOUT','II_PUBLIC_TRANSPORT_READ','II_PUBLIC_TRANSPORT_EMPTY','II_PUBLIC_TRANSPORT_HEADER','II_PUBLIC_TRANSPORT_BOUND','II_ZERO_COST_REQUEST_DENIED','II_ZERO_COST_PROVIDER_UNVERIFIED','II_OFFICIAL_REFERENCE_BYTES','II_OFFICIAL_REFERENCE_JSON','II_OFFICIAL_REFERENCE_EMPTY','II_TWSE_REVENUE_SCHEMA','II_TWSE_REVENUE_SCOPE','II_TWSE_REVENUE_DATE','II_TWSE_REVENUE_DUPLICATE','II_TWSE_REVENUE_DECIMAL','II_TWSE_REVENUE_MISSING_AMOUNT','II_TWSE_INDEX_OPEN_SCHEMA','II_TWSE_INDEX_OPEN_DATE','II_TWSE_INDEX_OPEN_VALUE','II_TWSE_INDEX_OPEN_OHLC','II_TWSE_INDEX_CLOSE_SCHEMA','II_TWSE_INDEX_CLOSE_DATE','II_TWSE_INDEX_CLOSE_VALUE','II_TWSE_INDEX_CLOSE_DUPLICATE','II_TWSE_INDEX_CLOSE_SPECIAL_REVIEW','II_TWSE_INDEX_CLOSE_MISSING_TARGET','II_TWSE_NOTICE_SCHEMA','II_TWSE_NOTICE_DATE','II_TWSE_NOTICE_TIME','II_TWSE_NOTICE_IDENTITY','II_TWSE_NOTICE_TEXT','II_TWSE_SCHEDULE_SCHEMA','II_TWSE_SCHEDULE_ROW','II_TWSE_SCHEDULE_DATE','II_TWSE_SCHEDULE_WEEKDAY','II_LIFECYCLE_LISTING_SCHEMA','II_LIFECYCLE_LISTING_DATE'];
     $reason=match(true){
      $e instanceof \Illuminate\Http\Client\ConnectionException=>'II_CONNECTION_FAILED',
      $e instanceof \JsonException=>'II_OFFICIAL_REFERENCE_JSON',
@@ -201,6 +203,7 @@ final class OfficialMarketReferenceArchive
    if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+   if($source==='TWSE_LISTINGS'&&$a->rights_reference!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
    if($source===TwseMaterialNotices::SOURCE&&$a->rights_reference!==TwseMaterialNotices::RIGHTS)throw new \RuntimeException('II_TWSE_NOTICE_LINEAGE');
    if($source===TwseDailyIndexCloses::SOURCE&&$a->rights_reference!==TwseDailyIndexCloses::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_CLOSE_RIGHTS');
    if($source===TwseIndexObservation::SOURCE&&$a->rights_reference!==TwseIndexObservation::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_HISTORY_RIGHTS');

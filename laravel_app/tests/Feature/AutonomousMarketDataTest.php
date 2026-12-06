@@ -3,6 +3,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\ExtendedHistoryQueue;
+use App\Services\CorporateLifecycleSources;
 use App\Services\ExtendedMarketHistory;
 use App\Services\FinMindDatedRecovery as Dated;
 use App\Services\FinMindHistoryFallback;
@@ -150,5 +151,54 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertFalse($reconciled['calendar_complete_verified']);
         self::assertFalse($reconciled['predictive_admitted']);
         Http::assertSentCount(2);
+    }
+
+    public function test_listing_report_preserves_source_dates_and_never_infers_historical_identity():void
+    {
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $today=now('UTC')->startOfDay();
+        $this->travelTo($today->copy()->subDay());
+        $date=now('UTC')->subDay()->toDateString();
+        $daily=[['Date'=>str_replace('-','',$date),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']];
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($daily,JSON_THROW_ON_ERROR));
+        $row=['Code'=>'2330','Company'=>'Listing fixture','ApplicationDate'=>'1000101','CommitteeDate'=>'','ApprovedDate'=>'1000201','AgreementDate'=>'','ListingDate'=>'1000301','ApprovedListingDate'=>'1000401','Note'=>''];
+        $older=array_replace($row,['Code'=>'9999','Company'=>'Incomplete fixture','ApplicationDate'=>'','ApprovedDate'=>'','ListingDate'=>'','ApprovedListingDate'=>'']);
+        $raw=json_encode([$row,$older],JSON_THROW_ON_ERROR);
+        $source='TWSE_LISTINGS';$rights=CorporateLifecycleSources::TWSE_RIGHTS[$source];
+        Http::fake([CorporateLifecycleSources::TWSE_LISTINGS=>Http::response($raw)]);
+        $archive=app(OfficialMarketReferenceArchive::class);
+        $denied=null;
+        try{$archive->acquire($u->id,$source,'ALL','Unverified rights cannot activate listing acquisition');}
+        catch(\InvalidArgumentException $e){$denied=$e->getMessage();}
+        self::assertSame('II_TWSE_LIFECYCLE_RIGHTS',$denied);
+        Http::assertNothingSent();
+        $q=app(ExtendedHistoryQueue::class);
+        self::assertFalse($q->status($u->id,$source)['enabled']);
+        $result=$archive->acquire($u->id,$source,'ALL',$rights);
+        self::assertSame('STORED',$result['status']);
+        self::assertSame(hash('sha256',$raw),$result['source_sha256']);
+        self::assertSame('MISSING',app(CorporateLifecycleSources::class)->inspectTaiwan($u->id,'2330@XTAI',now('UTC')->toDateString())['sources'][$source]['status']);
+        $this->travelBack();
+        $r=app(CorporateLifecycleSources::class)->inspectTaiwan($u->id,'2330@XTAI',$today->toDateString());
+        self::assertSame('SOURCE_REPORTED_ONLY',$r['sources'][$source]['status']);
+        $entry=$r['sources'][$source]['rows'][0];
+        self::assertSame('2011-03-01',$entry['row']['listing_date_field_reported']);
+        self::assertSame('2011-04-01',$entry['row']['approved_listing_date_field_reported']);
+        self::assertNull($entry['row']['effective_date']);
+        self::assertFalse($entry['row']['executed_verified']);
+        self::assertFalse($r['historical_identity_verified']);
+        self::assertSame(hash('sha256',$raw),$entry['archive_sha256']);
+        $missing=app(CorporateLifecycleSources::class)->inspectTaiwan($u->id,'9999@XTAI',$today->toDateString());
+        self::assertNull($missing['sources'][$source]['rows'][0]['row']['listing_date_field_reported']);
+        self::assertNull($missing['sources'][$source]['rows'][0]['row']['approved_listing_date_field_reported']);
+        $other=User::factory()->create(['ii_research_role'=>'analyst']);
+        self::assertSame('MISSING',app(CorporateLifecycleSources::class)->inspectTaiwan($other->id,'2330@XTAI',$today->toDateString())['sources'][$source]['status']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Riwayat pencatatan dan tindakan korporasi')->assertSee('2011-03-01')->assertSee('2011-04-01');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.issuer_lifecycle.sources.TWSE_LISTINGS.status','SOURCE_REPORTED_ONLY')->assertJsonPath('trading_authorized',false);
+        self::assertTrue($q->configure($u->id,$source,true,$rights)['enabled']);
+        Http::assertSentCount(1);
     }
 }

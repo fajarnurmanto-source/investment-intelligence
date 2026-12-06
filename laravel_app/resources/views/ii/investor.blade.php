@@ -78,6 +78,7 @@
 <details><summary>Cakupan data dan kandidat pemulihan</summary>
 <p class="caption">{{ count($coverage['observed_index_dates']) }} tanggal indeks teramati dalam {{ $coverage['index_versions_examined'] }} versi arsip; bukan kalender perdagangan lengkap. {{ count($coverage['uncovered_observed_dates']) }} tanggal belum tercakup oleh seri harga terverifikasi pada cutoff.</p>
 @if($coverage['index_conflicts'])<p>Versi indeks berbeda pada sebagian tanggal; perlu peninjauan.</p>@endif
+@if(!empty($coverage['index_reference_errors']))<p>Arsip indeks perlu diperiksa; pemulihan otomatis ditahan.</p>@endif
 @foreach($coverage['uncovered_observed_dates'] as $gap)<p>{{ $gap['date'] }} · {{ ['NO_LOCAL_DAILY_ARCHIVE'=>'Arsip harian belum tersedia','ISSUER_NOT_IN_DAILY_SOURCE'=>'Kode tidak ada pada sumber harian','ROW_EXCLUDED_BY_VALIDATION'=>'Baris tidak lolos validasi','OBSERVED_AFTER_CUTOFF'=>'Arsip baru diamati setelah cutoff','VALID_ROW_AVAILABLE'=>'Baris ada, pembaca perlu diperiksa','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$gap['daily_status']]??'Perlu pemeriksaan' }}</p>@endforeach
 <p class="caption">{{ count($coverage['recovery_candidates']) }} kandidat pemulihan melalui sumber alternatif yang gratis dan berkuota. Belum tentu tersedia; pemulihan terpisah dari seri resmi, tanpa backdating. Membuka halaman tidak melakukan akuisisi.</p>
 @if($coverage['calendar_notice'])<p class="caption">Jadwal resmi tercatat {{ $coverage['calendar_notice']['first_date'] }}–{{ $coverage['calendar_notice']['last_date'] }} ({{ $coverage['calendar_notice']['entries'] }} entri; bukan bukti kalender lengkap).</p>@endif
@@ -85,6 +86,27 @@
 @endif
 @else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
 </article>
+@if(!empty($detail['issuer_lifecycle']))
+<article><h3>Riwayat pencatatan dan tindakan korporasi</h3>
+<p class="caption">Bukti berdasarkan kode dalam maksimal lima observasi terakhir per sumber sebelum cutoff {{ $detail['issuer_lifecycle']['as_of'] }} UTC. Bukan verifikasi identitas historis, pelaksanaan tindakan, atau total return. Tidak menemukan catatan bukan berarti tidak ada kejadian.</p>
+@foreach($detail['issuer_lifecycle']['sources'] as $source=>$lifecycle)
+<details><summary>{{ ['TWSE_LISTINGS'=>'Pencatatan emiten','TWSE_DELISTINGS'=>'Penghapusan pencatatan','TWSE_ACTION_NOTICES'=>'Pengumuman aksi korporasi'][$source]??$source }} · {{ ['SOURCE_REPORTED_ONLY'=>'Bukti sumber tersedia','NO_MATCH_IN_BOUNDED_SAMPLE'=>'Tidak ditemukan dalam sampel','MISSING'=>'Arsip belum tersedia','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$lifecycle['status']]??'Perlu pemeriksaan' }}</summary>
+@foreach($lifecycle['rows'] as $entry)
+@php($lr=$entry['row'])
+<p><strong>{{ $lr['name'] }}</strong> · {{ ['LISTING_RECORD_REPORTED'=>'Catatan pencatatan','DELISTING_REPORTED'=>'Penghapusan pencatatan dilaporkan','DIVIDEND_NOTICE'=>'Pengumuman dividen','RIGHTS_NOTICE'=>'Pengumuman hak','COMBINED_NOTICE'=>'Pengumuman gabungan'][$lr['kind']]??'Bukti sumber' }}</p>
+@if($lr['kind']==='LISTING_RECORD_REPORTED')
+<p class="caption">Kolom ListingDate: {{ $lr['listing_date_field_reported']??'Tidak tersedia' }} · kolom ApprovedListingDate: {{ $lr['approved_listing_date_field_reported']??'Tidak tersedia' }}. Arti historis dan pelaksanaan belum terverifikasi.</p>
+@else
+<p class="caption">Tanggal menurut sumber: {{ $lr['effective_date']??$lr['announced_ex_date']??'Tidak tersedia' }}. Pelaksanaan belum terverifikasi.</p>
+@endif
+<p class="caption">Diamati lokal: {{ $entry['observed_at'] }} UTC</p><p class="caption hash">{{ $entry['archive_sha256'] }}</p>
+@endforeach
+<p class="caption">{{ $lifecycle['matched_distinct_rows'] }} catatan berbeda dalam {{ $lifecycle['versions_examined'] }} observasi diperiksa; maksimal lima ditampilkan.</p>
+<p class="caption"><a href="{{ $lifecycle['source_url'] }}" target="_blank" rel="noopener noreferrer">Sumber resmi TWSE</a></p>
+</details>
+@endforeach
+</article>
+@endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>
 @forelse($detail['fundamentals'] as $label=>$f)
 <p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>

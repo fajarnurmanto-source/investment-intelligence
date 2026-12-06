@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
  * fallback, no inference of official coverage from a stored file. */
 final class ExtendedHistoryQueue
 {
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
     public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE],true)?1:7;}
     private function isReference(string $source):bool{return in_array($source,self::REFERENCE_SOURCES,true);}
     private function referencePilot(int $owner,string $source,bool $continuing=false):array{

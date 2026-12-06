@@ -7,15 +7,18 @@ final class CorporateLifecycleSources
 {
  public const TWSE_ACTIONS='https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL';
  public const TWSE_DELISTINGS='https://openapi.twse.com.tw/v1/company/suspendListingCsvAndHtml';
+ public const TWSE_LISTINGS='https://openapi.twse.com.tw/v1/company/newlisting';
  public const TWSE_RIGHTS=[
   'TWSE_ACTION_NOTICES'=>'TWSE listed securities ex-dividend and ex-rights notices, free, Taiwan Open Government Data License 1.0; https://data.gov.tw/dataset/89748',
   'TWSE_DELISTINGS'=>'TWSE delisted company records, free, Taiwan Open Government Data License 1.0; https://data.gov.tw/dataset/11543',
+  'TWSE_LISTINGS'=>'TWSE recently listed companies, free, Taiwan Open Government Data License 1.0; https://data.gov.tw/en/datasets/11542',
  ];
- public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'];
+ public const SOURCES=['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'];
  public static function url(string $source,string $subject):?string{
   return match(true){
    $source==='TWSE_ACTION_NOTICES'&&$subject==='ALL'=>self::TWSE_ACTIONS,
    $source==='TWSE_DELISTINGS'&&$subject==='ALL'=>self::TWSE_DELISTINGS,
+   $source==='TWSE_LISTINGS'&&$subject==='ALL'=>self::TWSE_LISTINGS,
    $source==='SEC_SUBMISSIONS'&&preg_match('/^[0-9]{10}$/D',$subject)&&(int)$subject>0=>'https://data.sec.gov/submissions/CIK'.$subject.'.json',
    $source==='SEC_OLDER_SUBMISSIONS'&&preg_match('/^([0-9]{10})-([0-9]{3,6})$/D',$subject,$m)&&(int)$m[1]>0=>'https://data.sec.gov/submissions/CIK'.$m[1].'-submissions-'.$m[2].'.json',
    default=>null
@@ -28,6 +31,12 @@ final class CorporateLifecycleSources
  private static function roc(mixed $v,bool $slash):string{
   $pattern=$slash?'/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D':'/^([0-9]{3})([0-9]{2})([0-9]{2})$/D';
   if(!is_string($v)||!preg_match($pattern,$v,$m))throw new \RuntimeException('II_LIFECYCLE_ROC');
+  return self::day(sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]));
+ }
+ /** Keep both separately named source fields; neither verifies execution. */
+ private static function listingDateField(mixed $v):?string{
+  if($v==='')return null;
+  if(!is_string($v)||!preg_match('/^([0-9]{2,3})([0-9]{2})([0-9]{2})$/D',$v,$m))throw new \RuntimeException('II_LIFECYCLE_LISTING_DATE');
   return self::day(sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]));
  }
  private static function text(mixed $v,int $max=500):string{
@@ -56,6 +65,16 @@ final class CorporateLifecycleSources
    if($source==='TWSE_DELISTINGS'){
     foreach(['DelistingDate','Company','Code'] as $f)if(!array_key_exists($f,$r))throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
     $row=['kind'=>'DELISTING_REPORTED','effective_date'=>self::roc($r['DelistingDate'],true),'candidate_identity'=>self::code($r['Code']),'name'=>self::text($r['Company']),'consideration_cash_per_old'=>null,'consideration_currency'=>null,'successor_identity'=>null,'historical_security_id'=>null,'executed_verified'=>false];
+   }elseif($source==='TWSE_LISTINGS'){
+    foreach(['Code','Company','ApplicationDate','CommitteeDate','ApprovedDate','AgreementDate','ListingDate','ApprovedListingDate','Note'] as $f)if(!array_key_exists($f,$r))throw new \RuntimeException('II_LIFECYCLE_LISTING_SCHEMA');
+    $row=['kind'=>'LISTING_RECORD_REPORTED','candidate_identity'=>self::code($r['Code']),'name'=>self::text($r['Company']),
+      'application_date_reported'=>self::listingDateField($r['ApplicationDate']),
+      'committee_date_reported'=>self::listingDateField($r['CommitteeDate']),
+      'approved_date_reported'=>self::listingDateField($r['ApprovedDate']),
+      'agreement_date_reported'=>self::listingDateField($r['AgreementDate']),
+      'listing_date_field_reported'=>self::listingDateField($r['ListingDate']),
+      'approved_listing_date_field_reported'=>self::listingDateField($r['ApprovedListingDate']),
+      'note'=>self::text($r['Note'],2000),'effective_date'=>null,'historical_security_id'=>null,'executed_verified'=>false];
    }else{
     foreach(['Date','Code','Name','Exdividend','StockDividendRatio','SubscriptionRatio','SubscriptionPricePerShare','CashDividend','SharesOffered','SharesEmpOwner','SharesholderOwner','StockHoldingRatio'] as $f)if(!array_key_exists($f,$r))throw new \RuntimeException('II_LIFECYCLE_SCHEMA');
     $type=match($r['Exdividend']){'息'=>'DIVIDEND_NOTICE','權'=>'RIGHTS_NOTICE','權息'=>'COMBINED_NOTICE',default=>throw new \RuntimeException('II_LIFECYCLE_NOTICE_TYPE')};
@@ -66,6 +85,38 @@ final class CorporateLifecycleSources
    if(!isset($seen[$key])){$seen[$key]=true;$rows[]=$row;}
   }
   return $rows;
+ }
+ /** Bounded owner-local lifecycle evidence; never infer historical identity,
+  * listing intervals, terminal consideration or executed corporate actions. */
+ public function inspectTaiwan(int $owner,string $identity,string $asOf):array{
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)||!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
+  $archive=app(OfficialMarketReferenceArchive::class);$sources=[];
+  foreach(self::TWSE_RIGHTS as $source=>$rights){
+   $base=['source_url'=>self::url($source,'ALL'),'status'=>'MISSING','total_observations'=>0,'versions_examined'=>0,'matched_distinct_rows'=>0,'rows'=>[]];
+   try{
+    $history=$archive->lifecycleHistory($owner,$source,'ALL',$identity,$asOf);
+    $base['total_observations']=$history['total_observations'];
+    $base['versions_examined']=count($history['versions']);
+    $seen=[];$rows=[];
+    foreach($history['versions'] as $version){
+     if($version['rights_reference']!==$rights||!$version['temporal_observation_recorded'])throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
+     foreach($version['rows'] as $row){
+      $sha=hash('sha256',json_encode($row,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+      if(isset($seen[$sha]))continue;
+      $seen[$sha]=true;
+      if(count($rows)<5)$rows[]=['row'=>$row,'row_sha256'=>$sha,'archive_sha256'=>$version['source_sha256'],'observed_at'=>$version['acquired_at']];
+     }
+    }
+    $base['matched_distinct_rows']=count($seen);
+    $base['rows']=$rows;
+    $base['status']=$rows?'SOURCE_REPORTED_ONLY':($base['total_observations']?'NO_MATCH_IN_BOUNDED_SAMPLE':'MISSING');
+   }catch(\Throwable $e){
+    $base['status']='REVIEW_REQUIRED';
+    $base['reason']=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_LIFECYCLE_REVIEW_REQUIRED';
+   }
+   $sources[$source]=$base;
+  }
+  return ['identity'=>$identity,'as_of'=>$asOf,'sources'=>$sources,'historical_identity_verified'=>false,'corporate_action_coverage_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
  }
  private static function sec(string $cik,array $j):array{
   if(!isset($j['cik'])||(!is_int($j['cik'])&&!is_string($j['cik']))||!preg_match('/^[0-9]{1,10}$/D',(string)$j['cik'])||str_pad((string)$j['cik'],10,'0',STR_PAD_LEFT)!==$cik)throw new \RuntimeException('II_LIFECYCLE_CIK');

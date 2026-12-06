@@ -76,6 +76,12 @@ final class IntegratedProductReadiness
             if($r&&($r['rights_reference']!==TwseTradingSchedule::RIGHTS||!$r['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
             return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'calendar_complete_verified'=>false,'requests'=>0];
         });
+        $listings=$probe('twse_listings',function()use($owner){
+            $source='TWSE_LISTINGS';
+            $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
+            if($r&&($r['rights_reference']!==CorporateLifecycleSources::TWSE_RIGHTS[$source]||!$r['temporal_observation_recorded']))throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
+            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'automatic_acquisition_enabled'=>(bool)DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source])->value('enabled'),'historical_identity_verified'=>false,'requests'=>0];
+        });
         $caseMonitor=$probe('case_monitor',fn()=>app(InvestorCaseMonitorContinuity::class)->status($owner));
         $validation=$probe('validation',function()use($owner){
             $r=app(ScientificValidationReadiness::class)->inspect($owner);
@@ -106,7 +112,7 @@ final class IntegratedProductReadiness
         $r=['contract'=>'II_INTEGRATED_PRODUCT_READINESS_V1','status'=>'HOLD_FULL_PRODUCT_ACCEPTANCE',
             'inspection_scope'=>'LOCAL_READ_ONLY_COUNTS_AND_BOUNDED_PROBES_NOT_HOST_ATTESTATION','observed_at'=>now('UTC')->format('Y-m-d H:i:s'),
             'counts'=>$counts,'queues'=>$queues,'sec_contact_configured_in_process'=>$contact,'news'=>$news,'economic'=>$feeds,
-            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'twse_trading_schedule'=>$schedule,'case_monitor'=>$caseMonitor,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
+            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'twse_trading_schedule'=>$schedule,'twse_listings'=>$listings,'case_monitor'=>$caseMonitor,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $r+['report_sha256'=>hash('sha256',json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION))];
     }

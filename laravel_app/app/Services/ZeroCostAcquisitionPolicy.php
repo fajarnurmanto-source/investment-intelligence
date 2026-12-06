@@ -72,7 +72,7 @@ class ZeroCostAcquisitionPolicy
         if ($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&preg_match('/^dataset=TaiwanStockPrice&data_id=([0-9]{4})&start_date=([0-9]{4}-[0-9]{2}-[0-9]{2})&end_date=\2$/D',$query,$m)) {
             if (UnifiedHistoricalMarketData::date($m[2])&&$m[2]>='2010-01-01'&&$m[2]<now('UTC')->toDateString()) return;
         }
-        if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
+        if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS,CorporateLifecycleSources::TWSE_LISTINGS],true)) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/TAIEX/MI_5MINS_HIST'
