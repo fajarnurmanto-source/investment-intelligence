@@ -306,7 +306,7 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         $common=['from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
         $packages=[
             $common+['kind'=>'calendar','subject'=>'XNAS','rows'=>[['date'=>'2025-01-02'],['date'=>'2025-01-03']]],
-            $common+['kind'=>'security_identity','subject'=>'AAPL@XNAS','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','security_id'=>'FIXTURE:SECURITY','listing_status'=>'LISTED']]],
+            $common+['kind'=>'security_identity','subject'=>'AAPL@XNAS','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'LEI:529900D6BF99LW9R2E68','security_id'=>'ISIN:US0378331005','listing_status'=>'LISTED']]],
             $common+['kind'=>'lifecycle','subject'=>'AAPL@XNAS','rows'=>[]],
             $common+['kind'=>'actions','subject'=>'AAPL@XNAS','rows'=>[['date'=>'2025-01-03','type'=>'CASH_DIVIDEND','new_per_old'=>1,'cash_per_old'=>2,'currency'=>'USD']]],
         ];
@@ -332,6 +332,21 @@ final class UnifiedFoundationEvidenceTest extends TestCase
             try{$r->returns($u->id,'AAPL@XNAS',$bad);}catch(\InvalidArgumentException $e){$reason=$e->getMessage();}
             self::assertSame('II_REFERENCE_RETURN_ROW',$reason);
         }
+        // A newer source-reported issuer mismatch vetoes the calculation,
+        // without changing an earlier cutoff or asserting historical falsity.
+        $g=\App\Services\GleifIsinIssuerSource::class;
+        $lei='HWUPKR0MPOU8FGXBT394';
+        $response=json_encode(['meta'=>['pagination'=>['total'=>1]],'data'=>[['type'=>'lei-records','id'=>$lei,'attributes'=>['lei'=>$lei,'entity'=>['legalName'=>['name'=>'Fixture Apple'],'jurisdiction'=>'US-CA','status'=>'ACTIVE'],'registration'=>['status'=>'ISSUED']]]],'links'=>['next'=>null]],JSON_THROW_ON_ERROR);
+        $this->travel(2)->days();
+        Http::fake([$g::url('US0378331005')=>Http::response($response)]);
+        self::assertSame('STORED',app(\App\Services\OfficialMarketReferenceArchive::class)->acquire($u->id,$g::SOURCE,'US0378331005',$g::RIGHTS)['status']);
+        self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$h->actionReview($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-09')['series'][0]['status']);
+        $this->travel(1)->days();
+        $held=$h->actionReview($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-11')['series'][0];
+        self::assertSame('HOLD_ISSUER_RELATION_REVIEW',$held['status']);
+        self::assertSame('ATTESTED_ISSUER_DISAGREEMENT',$held['isin_issuer_evidence']['status']);
+        self::assertNull($held['owner_attested_compounded_return']);
+        Http::assertSentCount(1);
         // Corrupt the stored original after a successful read. The public
         // scoped action API must re-read and fail closed, never trust the old array.
         DB::table('ii_mh_raw_archives')->where('user_id',$u->id)->update(['raw_base64'=>base64_encode($raw.'corruption')]);
@@ -339,6 +354,6 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertSame('SOURCE_REVIEW_REQUIRED',$corrupt['status']);
         self::assertSame('II_MH_ARCHIVE_INTEGRITY',$corrupt['source_errors']['MARKET_HISTORY']);
         self::assertSame([],$corrupt['series']);
-        Http::assertNothingSent();$this->travelBack();
+        Http::assertSentCount(1);$this->travelBack();
     }
 }

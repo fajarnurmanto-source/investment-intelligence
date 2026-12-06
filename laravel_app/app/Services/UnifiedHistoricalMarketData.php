@@ -147,11 +147,7 @@ final class UnifiedHistoricalMarketData
         if($asOf!==null)$excluded['REFERENCE_CALENDAR']='REFERENCE_FIXTURE_CUTOFF_NOT_VERIFIED';
         $profiles=$attempt('ISSUER_COUNTRY',fn()=>app(IssuerCountryContext::class)->profiles($owner,$asOf??$to));
         $security=$attempt('SECURITY_IDENTITY',fn()=>app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$from,$to,$asOf));
-        $gleif=null;
-        if(is_string($security['security_id']??null)&&str_starts_with($security['security_id'],'ISIN:')){
-            $isin=substr($security['security_id'],5);
-            $gleif=$attempt('GLEIF_ISIN_LEI',fn()=>app(GleifIsinIssuerSource::class)->inspect($owner,$isin,$asOf,$security['issuer_id']??null));
-        }
+        $gleif=$security===null?null:$attempt('GLEIF_ISIN_LEI',fn()=>app(GleifIsinIssuerSource::class)->forMapping($owner,$security,$asOf));
         $official=null;
         // SEC is only issuer discovery, never a stable security identifier.
         if(in_array($mic,['XNAS','XNYS','XASE'],true))
@@ -266,7 +262,7 @@ final class UnifiedHistoricalMarketData
         $identity=$history['identity'];$asOf=$history['as_of'];
         $out=[];$ref=app(HistoricalMarketReferenceEvidence::class);
         foreach($history['series'] as $series){
-            $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[]];
+            $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[],'isin_issuer_evidence'=>null];
             if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
             if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
             if($history['source_errors']){$item['status']='HOLD_SOURCE_REVIEW';$out[]=$item;continue;}
@@ -277,6 +273,13 @@ final class UnifiedHistoricalMarketData
                 $item['lifecycle_sources']=array_column($security['lifecycle_evidence']['sources'],'sha256');
                 if($security['security_id']===null||$security['lifecycle_evidence']['status']!=='OWNER_ATTESTED_REFERENCE'||$security['lifecycle_evidence']['rows']!==[]){
                     $item['status']='HOLD_IDENTITY_OR_LIFECYCLE';$out[]=$item;continue;
+                }
+                // The exact series interval can have a narrower attestation
+                // than the overall request. Recheck its specific ISIN.
+                $gleif=app(GleifIsinIssuerSource::class)->forMapping($owner,$security,$asOf);
+                $item['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at']));
+                if(GleifIsinIssuerSource::requiresReview($gleif)){
+                    $item['status']='HOLD_ISSUER_RELATION_REVIEW';$out[]=$item;continue;
                 }
                 // Cash currency is explicitly required for any non-zero cash
                 // distribution; the legacy low-level calculator lacks this gate.

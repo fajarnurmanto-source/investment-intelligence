@@ -115,6 +115,11 @@ final class TaiwanMarketCoverage
             if(in_array($mapping['status'],['CONFLICT','PARTIAL_COVERAGE'],true)||in_array($life['status'],['CONFLICT','PARTIAL_COVERAGE'],true))$base['status']='SECURITY_REFERENCE_CONFLICT';
             elseif($mapping['status']==='OWNER_ATTESTED_REFERENCE'&&($mapping['rows'][0]['listing_status']??null)!=='LISTED')$base['status']='SECURITY_LISTING_REVIEW';
             elseif(!empty($life['rows']))$base['status']='SECURITY_LIFECYCLE_REVIEW';
+            elseif($mapping['status']==='OWNER_ATTESTED_REFERENCE'){
+                $gleif=app(GleifIsinIssuerSource::class)->forMapping($owner,$mapping['rows'][0],$asOf);
+                $base['isin_issuer_evidence']=$gleif===null?null:array_intersect_key($gleif,array_flip(['isin','status','source_sha256','observed_at']));
+                if(GleifIsinIssuerSource::requiresReview($gleif))$base['status']='SECURITY_ISSUER_RELATION_REVIEW';
+            }
         }catch(\Throwable){$base['status']='SECURITY_REFERENCE_REVIEW';}
         return $base;
     }

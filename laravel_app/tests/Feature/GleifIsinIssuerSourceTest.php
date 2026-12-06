@@ -57,6 +57,9 @@ final class GleifIsinIssuerSourceTest extends TestCase
         $partial=json_decode($raw,true);$partial['meta']['pagination']['total']=2;
         try{G::normalize($isin,$partial);self::fail('Partial page accepted');}catch(\RuntimeException $e){self::assertSame('II_GLEIF_RESPONSE_SCOPE',$e->getMessage());}
         self::assertSame([],G::normalize($isin,json_decode($make([]),true)));
+        self::assertTrue(G::requiresReview(['status'=>'AMBIGUOUS_ISSUER_RELATION']));
+        self::assertFalse(G::requiresReview(['status'=>'NO_MATCH_REPORTED']));
+        self::assertFalse(G::requiresReview(null));
         Http::assertSentCount(1);$this->travelBack();
     }
 }

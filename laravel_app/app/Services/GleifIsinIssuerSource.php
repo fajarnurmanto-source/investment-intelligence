@@ -59,6 +59,16 @@ final class GleifIsinIssuerSource
         ksort($out,SORT_STRING);
         return array_values($out);
     }
+    /** Read an explicitly attested ISIN only. A current disagreement is
+     * a review veto, not evidence that the historical attestation was false. */
+    public function forMapping(int $owner,array $mapping,?string $asOf=null):?array{
+        $id=$mapping['security_id']??null;
+        if(!is_string($id)||!str_starts_with($id,'ISIN:'))return null;
+        return $this->inspect($owner,substr($id,5),$asOf,$mapping['issuer_id']??null);
+    }
+    public static function requiresReview(?array $evidence):bool{
+        return in_array($evidence['status']??null,['AMBIGUOUS_ISSUER_RELATION','ATTESTED_ISSUER_DISAGREEMENT'],true);
+    }
     /** A caller's attested alias-to-ISIN is separate from the GLEIF relation.
      * Never create or change an attestation using a present-day lookup. */
     public function inspect(int $owner,string $isin,?string $asOf=null,?string $attestedIssuer=null):array{
@@ -68,7 +78,10 @@ final class GleifIsinIssuerSource
         if(!$r)return $base;
         if(!$r['temporal_observation_recorded']||$r['rights_reference']!==self::RIGHTS)throw new \RuntimeException('II_GLEIF_LINEAGE');
         $rows=$r['rows'];$status=match(count($rows)){0=>'NO_MATCH_REPORTED',1=>'CURRENT_ISSUER_RELATION_ONLY',default=>'AMBIGUOUS_ISSUER_RELATION'};
-        if(count($rows)===1&&is_string($attestedIssuer)&&str_starts_with($attestedIssuer,'LEI:')&&$attestedIssuer!=='LEI:'.$rows[0]['lei'])$status='ATTESTED_ISSUER_DISAGREEMENT';
+        if(is_string($attestedIssuer)&&str_starts_with($attestedIssuer,'LEI:')){
+            if(!self::leiValid(substr($attestedIssuer,4)))throw new \RuntimeException('II_GLEIF_ATTESTED_LEI');
+            if(count($rows)===1&&$attestedIssuer!=='LEI:'.$rows[0]['lei'])$status='ATTESTED_ISSUER_DISAGREEMENT';
+        }
         return array_replace($base,['status'=>$status,'rows'=>$rows,'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at']]);
     }
 }

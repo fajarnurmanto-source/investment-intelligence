@@ -99,7 +99,7 @@
 <p><strong>{{ $ar['source'] }}</strong> · {{ $ar['from'] }}–{{ $ar['to'] }}<br>
 @if($ar['owner_attested_compounded_return']!==null)
 {{ number_format(100*$ar['owner_attested_compounded_return'],2,',','.') }}% · perhitungan riset teratestasi, {{ $ar['calculated_transitions'] }} transisi
-@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
+@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_ISSUER_RELATION_REVIEW'=>'Relasi ISIN–LEI memerlukan pemeriksaan','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
 </p>
 @endforeach
 </details>
