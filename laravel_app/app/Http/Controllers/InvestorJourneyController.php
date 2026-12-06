@@ -108,7 +108,9 @@ final class InvestorJourneyController extends Controller
         }
         if($saving){
             abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
-            $id=app(\App\Services\InvestorResearchCases::class)->create($owner,$detail,$caseInput['title'],$caseInput['thesis']??'');
+            try{$id=app(\App\Services\InvestorResearchCases::class)->create($owner,$detail,$caseInput['title'],$caseInput['thesis']??'');}
+            catch(\InvalidArgumentException $e){if($e->getMessage()==='II_REAL_CASE_INPUT')abort(422,'Judul atau hipotesis tidak valid.');throw $e;}
+            catch(\RuntimeException $e){if($e->getMessage()==='II_REAL_CASE_CAPACITY')abort(409,'Batas 200 kasus tercapai. Kasus lama tidak dihapus otomatis.');throw $e;}
             return redirect()->route('ii.real-cases.show',['id'=>$id]);
         }
         if(($input['export']??null)==='dossier'){
