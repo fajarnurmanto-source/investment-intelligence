@@ -334,7 +334,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS'],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }
@@ -353,7 +353,22 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
 })->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
-Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+
+Artisan::command('ii:taiwan-coverage {identity} {--user=} {--from=} {--to=} {--as-of=} {--seed}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
+  $cutoff=(string)($this->option('as-of')?:now('UTC')->toDateString());
+  $r=app(\App\Services\TaiwanMarketCoverage::class)->inspect($owner,(string)$this->argument('identity'),
+      (string)($this->option('from')?:now('UTC')->subDays(30)->toDateString()),(string)($this->option('to')?:now('UTC')->subDay()->toDateString()),$cutoff);
+  if($this->option('seed')){
+   if($cutoff!==now('UTC')->toDateString())throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SEED_CURRENT_ONLY');
+   $r['seed']=$r['recovery_candidates']?app(\App\Services\ExtendedHistoryQueue::class)->seed($owner,\App\Services\FinMindDatedRecovery::SOURCE,$r['recovery_candidates']):['status'=>'NO_RECOVERY_CANDIDATES','requests'=>0];
+  }
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TAIWAN_COVERAGE_FAILED');return 1;}
+})->purpose('Inspect observed Taiwan market dates and optionally seed exact missing-date recovery jobs without acquisition');
 
 Artisan::command('ii:official-market-reference {action : acquire|read|issuer|compare-twse|lifecycle-history} {--user=} {--source=SEC_TICKERS} {--subject=ALL} {--identity=} {--as-of=} {--rights-reference=} {--refresh} {--page=1}',function(){
  try{
