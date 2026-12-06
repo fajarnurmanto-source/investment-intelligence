@@ -23,7 +23,7 @@
 <div class="field"><label for="investor-country">Negara</label><select id="investor-country" name="country"><option value="ALL" @selected($country==='ALL')>Semua negara</option><option value="UNKNOWN" @selected($country==='UNKNOWN')>Belum diketahui</option>@foreach($countryLabels+array_fill_keys(array_filter(array_unique(array_merge(array_keys($result['counts']??[]),[$country])),fn($c)=>!in_array($c,['UNKNOWN','ALL'],true)), '') as $code=>$label)<option value="{{ $code }}" @selected($country===$code)>{{ $label?:$code }}</option>@endforeach</select></div>
 <button type="submit">Cari kandidat</button>
 </form>
-<p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Negara yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
+<p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Untuk mencari saham yang tercatat di bursa suatu negara, pilih dasar negara Lokasi bursa. Negara kantor pusat atau domisili yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
 </section>
 @foreach($catalogErrors as $error)<p class="boundary">{{ $error }}</p>@endforeach
 <section class="panel" aria-labelledby="investor-list">
@@ -98,7 +98,7 @@
 @if($mn['events'])
 <p class="caption">{{ $mn['matched_notices'] }} pengumuman cocok berdasarkan kode emiten dalam {{ $mn['observations_examined'] }} observasi arsip terakhir; maksimal lima ditampilkan. Identitas sesuai laporan sumber, bukan bukti sebab-akibat.</p>
 @foreach($mn['events'] as $notice)
-<details><summary>{{ $notice['title'] }}</summary>
+<details @if($loop->first) open @endif><summary>{{ $notice['title'] }}</summary>
 <p class="caption">Waktu pengumuman menurut sumber: {{ $notice['speech_at_taipei'] }} Taipei ({{ $notice['speech_at_utc'] }} UTC). Tanggal kejadian: {{ $notice['fact_date_reported']??'Tidak tersedia' }}.</p>
 <p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ $notice['description_excerpt'] }}@if($notice['description_truncated']) … @endif</p>
 <p class="caption">Diamati lokal: {{ $notice['observed_at'] }} UTC · Hash arsip:</p><p class="caption hash">{{ $notice['archive_sha256'] }}</p>
@@ -170,7 +170,7 @@
 <p><strong>{{ number_format($m['raw_close_change_pct'],2,',','.') }}%</strong> perubahan harga penutupan teramati, {{ $m['anchor']['date'] }} sampai {{ $m['outcome']['date'] }}.</p>
 <p class="caption">Harga awal {{ $m['anchor']['close'] }}; harga akhir {{ $m['outcome']['close'] }} {{ $m['evidence']['currency'] }}. Bukan total return atau abnormal return, belum dikoreksi untuk aksi korporasi, peristiwa lain atau sesi perdagangan.</p>
 @else
-@php($holds=['HOLD_SELECTED_NOTICE_AT_CUTOFF'=>'Versi publikasi belum tersedia pada batas informasi penelitian.','HOLD_NO_EVENT_AT_CUTOFF'=>'Publikasi belum tersedia pada batas informasi penelitian.','HOLD_EVENT_NOT_KNOWN'=>'Publikasi belum diketahui pada batas informasi.','HOLD_POST_WINDOW_NOT_MATURE'=>'Periode sesudah peristiwa belum cukup.','HOLD_NO_PRICE_SERIES'=>'Seri harga belum tersedia.','HOLD_INSUFFICIENT_WINDOW'=>'Observasi belum mencukupi: diperlukan setidaknya 21 harga sebelum dan 3 harga sesudah tanggal peristiwa.','HOLD_STALE_ENDPOINT'=>'Tanggal harga terlalu jauh dari tanggal peristiwa.','HOLD_REVIEW_REQUIRED'=>'Bukti perlu diperiksa sebelum perubahan harga dihitung.'])
+@php($holds=['HOLD_SELECTED_NOTICE_AT_CUTOFF'=>'Versi publikasi belum tersedia pada batas informasi penelitian.','HOLD_NO_EVENT_AT_CUTOFF'=>'Publikasi belum tersedia pada batas informasi penelitian.','HOLD_EVENT_NOT_KNOWN'=>'Publikasi belum diketahui pada batas informasi.','HOLD_POST_WINDOW_NOT_MATURE'=>'Periode sesudah peristiwa belum cukup.','HOLD_NO_PRICE_SERIES'=>'Seri harga belum tersedia.','HOLD_ISSUER_LINK'=>'Kode emiten pada pengumuman tidak sesuai dengan saham yang dipilih.','HOLD_INSUFFICIENT_WINDOW'=>'Observasi belum mencukupi: diperlukan setidaknya 21 harga sebelum dan 3 harga sesudah tanggal peristiwa.','HOLD_STALE_ENDPOINT'=>'Tanggal harga terlalu jauh dari tanggal peristiwa.','HOLD_REVIEW_REQUIRED'=>'Bukti perlu diperiksa sebelum perubahan harga dihitung.'])
 <p class="boundary">{{ $holds[$r['status']]??'Pengukuran ditahan karena bukti belum memenuhi syarat.' }}</p>
 @endif
 <p class="caption">ABSTAIN · Tidak ada kesimpulan bahwa pengumuman menyebabkan perubahan harga atau menjadi sinyal investasi.</p>
