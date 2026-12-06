@@ -194,7 +194,18 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertNull($missing['sources'][$source]['rows'][0]['row']['listing_date_field_reported']);
         self::assertNull($missing['sources'][$source]['rows'][0]['row']['approved_listing_date_field_reported']);
         $other=User::factory()->create(['ii_research_role'=>'analyst']);
-        self::assertSame('MISSING',app(CorporateLifecycleSources::class)->inspectTaiwan($other->id,'2330@XTAI',$today->toDateString())['sources'][$source]['status']);
+        $unauthorized=null;
+        try{app(CorporateLifecycleSources::class)->inspectTaiwan($other->id,'2330@XTAI',$today->toDateString());}
+        catch(\InvalidArgumentException $e){$unauthorized=$e->getMessage();}
+        self::assertSame('II_LIFECYCLE_HISTORY_SCOPE',$unauthorized);
+        $badDate=null;
+        try{CorporateLifecycleSources::normalize($source,'ALL',[array_replace($row,['ApprovedListingDate'=>'1000230'])]);}
+        catch(\RuntimeException $e){$badDate=$e->getMessage();}
+        self::assertSame('II_LIFECYCLE_DATE',$badDate);
+        $badQuery=null;
+        try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',CorporateLifecycleSources::TWSE_LISTINGS.'?token=bad'));}
+        catch(\RuntimeException $e){$badQuery=$e->getMessage();}
+        self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$badQuery);
         $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
         $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Riwayat pencatatan dan tindakan korporasi')->assertSee('2011-03-01')->assertSee('2011-04-01');
         $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.issuer_lifecycle.sources.TWSE_LISTINGS.status','SOURCE_REPORTED_ONLY')->assertJsonPath('trading_authorized',false);
