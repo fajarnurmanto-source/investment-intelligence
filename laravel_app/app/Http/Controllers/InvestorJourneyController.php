@@ -68,7 +68,7 @@ final class InvestorJourneyController extends Controller
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
             // Exclusive local UTC cutoff; not a claim of original publication vintage.
-            $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
+            $today=\DateTimeImmutable::createFromInterface(now('UTC')->startOfDay());
             if(preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected)){
                 try{
                     $h=app(UnifiedHistoricalMarketData::class)->read($owner,$selected,$today->modify('-120 days')->format('Y-m-d'),$today->modify('-1 day')->format('Y-m-d'),$today->format('Y-m-d'));
