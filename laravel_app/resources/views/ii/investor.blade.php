@@ -46,6 +46,9 @@
 @if(!empty($detail['candidate']['reference_name'])&&$detail['candidate']['reference_name']!==$detail['candidate']['name'])<p class="caption">Nama pada katalog sumber: {{ $detail['candidate']['name'] }}</p>@endif
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
+<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
+<p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
+
 <div class="evidence">
 <article><h3>Harga historis</h3>
 @if($detail['history'])
@@ -91,6 +94,25 @@
 @if($ec['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa; hasil sumber lain tetap ditampilkan.</p>@endif
 @else<p>Konteks ekonomi lokal belum tersedia.</p>@endif
 <a href="{{ route('ii.macro.index') }}">Telusuri ekonomi makro</a></article>
+<article><h3>Perbandingan dengan indeks pasar Taiwan</h3>
+@if($detail['market_comparison'])
+@php($mc=$detail['market_comparison'])
+<p class="caption">TAIEX indeks harga (bukan indeks total return). Bandingkan perubahan penutupan pada tanggal teramati yang sama, per sumber saham, tanpa menyambung seri.</p>
+@forelse($mc['comparisons'] as $c)
+<p><strong>{{ $c['source']==='TWSE_MONTHLY'?'Harga harian dari arsip bulanan TWSE':'Harga harian dari publikasi harian TWSE' }}</strong></p>
+@if($c['status']==='DESCRIPTIVE_PRICE_COMPARISON_ONLY')
+@php($m=$c['measurement'])
+<p class="caption">{{ $m['from'] }} s.d. {{ $m['to'] }} · {{ $m['matched_observations'] }} tanggal teramati bersama</p>
+<dl><dt>Perubahan harga saham</dt><dd><strong>{{ number_format($m['stock_close_change_pct'],2,',','.') }}%</strong></dd><dt>Perubahan indeks harga TAIEX</dt><dd><strong>{{ number_format($m['index_close_change_pct'],2,',','.') }}%</strong></dd><dt>Selisih perubahan</dt><dd><strong>{{ number_format($m['difference_pp'],2,',','.') }} poin persentase</strong></dd></dl>
+<details><summary>Jejak tanggal dan harga</summary><p>Saham: {{ $m['stock_start'] }} → {{ $m['stock_end'] }} TWD; indeks: {{ $m['index_start'] }} → {{ $m['index_end'] }} poin.</p><p class="caption">{{ implode(', ',$c['matched_dates']) }}</p><p class="caption hash">Arsip saham awal: {{ $m['stock_start_sha256'] }}<br>Arsip saham akhir: {{ $m['stock_end_sha256'] }}</p></details>
+@elseif($c['status']==='HOLD_UNMATCHED_OBSERVED_DATES')
+<p class="caption">Tanggal di dalam rentang tidak cocok; perbandingan ditahan.</p>
+@else<p class="caption">Belum ada minimal dua tanggal harga yang sama.</p>@endif
+@empty<p>Belum tersedia kombinasi harga saham dan indeks yang dapat diperiksa pada batas informasi ini.</p>@endforelse
+@if($mc['index_evidence'])<details><summary>Jejak indeks resmi</summary><p class="caption">Cutoff UTC: {{ $mc['as_of'] }} · diamati {{ $mc['index_evidence']['acquired_at'] }} UTC.</p><p class="caption hash">{{ $mc['index_evidence']['source_sha256'] }}</p><p class="caption hash">{{ $mc['index_evidence']['source_url'] }}</p></details>@endif
+<p class="caption">Perbandingan deskriptif, bukan abnormal return atau benchmark tervalidasi. Dividen, aksi korporasi, kelengkapan sesi dan kesesuaian benchmark belum diverifikasi.</p>
+@else<p>Perbandingan indeks resmi belum tersedia untuk identitas ini.</p>@endif
+</article>
 <article><h3>Keputusan dan risiko</h3><p>Belum ada expected net return, probabilitas, atau alokasi yang tervalidasi. Jangan menyamakan data tersedia dengan peluang investasi.</p><a href="{{ route('ii.product-readiness') }}">Lihat kesiapan penelitian</a></article>
 </div>
 

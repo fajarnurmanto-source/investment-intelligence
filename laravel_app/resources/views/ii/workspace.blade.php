@@ -29,6 +29,10 @@
 <p class="eyebrow">Riset saya</p>
 <h1>Tinjau riset</h1>
 <p class="lead">Pelajari perusahaan simulasi, periksa sumber dan catat temuan selama sesi penelitian.</p>
+@if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id()))
+<p><a class="button" href="{{ route('ii.investor') }}">Riset emiten nyata melalui Investor Mode</a></p>
+<p class="caption">Dossier emiten nyata dapat diunduh dari hasil pencarian; latihan simulasi di bawah tetap terpisah.</p>
+@endif
 
 <nav class="research-workspace-links" aria-label="Tautan terkait workspace reviewer">
     <a href="{{ route('ii.dashboard') }}">← Dashboard</a>
