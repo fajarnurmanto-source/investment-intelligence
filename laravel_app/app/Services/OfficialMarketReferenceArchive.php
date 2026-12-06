@@ -106,8 +106,8 @@ final class OfficialMarketReferenceArchive
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
-  if($source===OpenFigiPairSource::SOURCE&&($rights!==OpenFigiPairSource::RIGHTS||$refresh))throw new \InvalidArgumentException('II_OPENFIGI_PILOT_SCOPE');
-  if($source===GleifIsinIssuerSource::SOURCE&&($rights!==GleifIsinIssuerSource::RIGHTS||$refresh))throw new \InvalidArgumentException('II_GLEIF_PILOT_SCOPE');
+  if($source===OpenFigiPairSource::SOURCE&&$rights!==OpenFigiPairSource::RIGHTS)throw new \InvalidArgumentException('II_OPENFIGI_PILOT_SCOPE');
+  if($source===GleifIsinIssuerSource::SOURCE&&$rights!==GleifIsinIssuerSource::RIGHTS)throw new \InvalidArgumentException('II_GLEIF_PILOT_SCOPE');
   if($source==='TWSE_LISTINGS'&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
@@ -126,6 +126,12 @@ final class OfficialMarketReferenceArchive
    $q=DB::table('ii_official_market_reference_runs')->where('source',$source);$old=$q->first();
    if($old&&$old->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
    $local=$this->read($owner,$source,$subject);
+   if($refresh&&in_array($source,ExtendedHistoryQueue::IDENTITY_SOURCES,true)){
+    $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true,'rights_reference'=>$rights])->first();
+    $job=DB::table('ii_extended_history_jobs')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$subject])->whereIn('status',['QUEUED','PENDING','STORED','RETRY'])->exists();
+    if(!$policy||$policy->status==='BLOCKED_COST'||!$job||!$local||!$local['temporal_observation_recorded']||$local['rights_reference']!==$rights)throw new \InvalidArgumentException('II_IDENTITY_REFERENCE_REFRESH_SCOPE');
+    if($local['acquired_at']>now('UTC')->subDays(ExtendedHistoryQueue::IDENTITY_INTERVAL_DAYS)->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
+   }
    $lifecycle=isset(CorporateLifecycleSources::TWSE_RIGHTS[$source]);
    $notices=$source===TwseMaterialNotices::SOURCE;
    if(($source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices||$source===TwseTradingSchedule::SOURCE)&&$refresh){
