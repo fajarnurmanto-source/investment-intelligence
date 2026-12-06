@@ -89,6 +89,12 @@ final class UnifiedHistoricalMarketData
             }
             }
         }
+        if($mic==='XTAI'&&preg_match('/^[0-9]{4}$/D',$code)){
+            $attempt(FinMindDatedRecovery::SOURCE,function()use($owner,$code,$from,$to,$asOf,$append){
+                $r=app(FinMindDatedRecovery::class)->series($owner,$code,$from,$to,$asOf);
+                if($r['rows'])$append(FinMindDatedRecovery::SOURCE,'SOURCE_REPORTED_UNVERIFIED','TWD',$r['rows'],null,'RAW_HASH_VERIFIED',$r['locally_observed_at']);
+            });
+        }
         if($mic==='XIDX'){
             if(preg_match('/^[A-Z0-9]{4}$/D',$code)&&(isset(IdxHistoricalSnapshotSource::BLOBS[$code])||isset(app(IdxHistoricalCatalog::class)->entries()[$code]))){
                 $attempt('IDX_FULL_ARCHIVE',function()use($owner,$code,$append,&$issues,$asOf){
