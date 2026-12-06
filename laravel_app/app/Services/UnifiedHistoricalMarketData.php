@@ -147,6 +147,11 @@ final class UnifiedHistoricalMarketData
         if($asOf!==null)$excluded['REFERENCE_CALENDAR']='REFERENCE_FIXTURE_CUTOFF_NOT_VERIFIED';
         $profiles=$attempt('ISSUER_COUNTRY',fn()=>app(IssuerCountryContext::class)->profiles($owner,$asOf??$to));
         $security=$attempt('SECURITY_IDENTITY',fn()=>app(HistoricalMarketReferenceEvidence::class)->securityContext($owner,$identity,$from,$to,$asOf));
+        $gleif=null;
+        if(is_string($security['security_id']??null)&&str_starts_with($security['security_id'],'ISIN:')){
+            $isin=substr($security['security_id'],5);
+            $gleif=$attempt('GLEIF_ISIN_LEI',fn()=>app(GleifIsinIssuerSource::class)->inspect($owner,$isin,$asOf,$security['issuer_id']??null));
+        }
         $official=null;
         // SEC is only issuer discovery, never a stable security identifier.
         if(in_array($mic,['XNAS','XNYS','XASE'],true))
@@ -155,7 +160,7 @@ final class UnifiedHistoricalMarketData
         $country['historical_security_link_verified']=false;
         $issuerProfile=$attempt('ISSUER_PROFILE',fn()=>app(IssuerReferenceProfiles::class)->inspect($owner,$identity,$asOf));
         $overlap=$this->overlapReview($series);
-        $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'isin_issuer_evidence'=>$gleif,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
         if($includeActionReview)$history['action_review']=$attempt('ACTION_REVIEW',fn()=>$this->reviewActions($owner,$history));
         return $history;
     }

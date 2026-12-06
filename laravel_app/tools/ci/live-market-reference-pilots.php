@@ -95,4 +95,14 @@ if($result['status']!=='STORED'){
     $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>end($r['rows'])['date'],'missing_dates'=>array_keys($missing),'missing_observations'=>$r['missing_observations'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
     $continuity($source,\App\Services\BlsCpiSeriesSource::RIGHTS,[$id],$r['source_sha256']);
 }
+// Documentation example ISIN, not inferred from a ticker or an owner case.
+$source=\App\Services\GleifIsinIssuerSource::SOURCE;$id='DE000ST8MPP0';$rights=\App\Services\GleifIsinIssuerSource::RIGHTS;
+$result=$archive->acquire($owner,$source,$id,$rights);
+if($result['status']!=='STORED'){
+    $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','failure_stage','next_at'])));
+}else{
+    $r=app(\App\Services\GleifIsinIssuerSource::class)->inspect($owner,$id);
+    if($r['source_sha256']!==$result['source_sha256']||$r['historical_identity_verified']!==false||$archive->read($owner,$source,$id,now('UTC')->toDateString())!==null||$archive->acquire($owner,$source,$id,$rights)['requests']!==0)throw new RuntimeException('II_LIVE_GLEIF_PARITY');
+    $receipt($source.':'.$id,$r['rows']?'SOURCE_ARCHIVE_VERIFIED':'EMPTY_NO_MAPPING_ADMISSION',['observations'=>count($r['rows']),'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['observed_at'],'mapping_status'=>$r['status'],'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

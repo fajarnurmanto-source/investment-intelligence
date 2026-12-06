@@ -83,6 +83,15 @@
 @endforeach
 </details>
 @endif
+@if(!empty($detail['history']['isin_issuer_evidence']))
+@php($gleif=$detail['history']['isin_issuer_evidence'])
+<details><summary>Pemetaan ISIN dan LEI emiten</summary>
+<p>ISIN {{ $gleif['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip pemetaan belum tersedia','NO_MATCH_REPORTED'=>'Tidak ada hasil menurut sumber','CURRENT_ISSUER_RELATION_ONLY'=>'Relasi emiten saat diamati','AMBIGUOUS_ISSUER_RELATION'=>'Lebih dari satu kandidat emiten','ATTESTED_ISSUER_DISAGREEMENT'=>'Berbeda dengan identitas emiten yang diatestasi'][$gleif['status']]??'Perlu pemeriksaan' }}</p>
+<p class="caption">Kaitan ticker–ISIN berasal dari atestasi pemilik; GLEIF melaporkan relasi ISIN–LEI saat diamati, bukan bukti riwayat pencatatan atau kesinambungan sekuritas.</p>
+@foreach($gleif['rows'] as $row)<p>{{ $row['legal_name'] }} · LEI {{ $row['lei'] }}<br><span class="caption">{{ $row['legal_jurisdiction_reported'] }} · {{ $row['entity_status_reported'] }} · {{ $row['registration_status_reported'] }}</span></p>@endforeach
+@if($gleif['source_sha256'])<p class="caption">Diamati {{ $gleif['observed_at'] }} UTC · {{ $gleif['rights_reference'] }}</p><p class="caption hash">{{ $gleif['source_sha256'] }}</p>@endif
+</details>
+@endif
 @if(!empty($detail['historical_action_review']['series']))
 <details><summary>Pemeriksaan penyesuaian historis per seri</summary>
 <p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>

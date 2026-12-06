@@ -15,6 +15,7 @@ final class OfficialMarketReferenceArchive
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_OWNER');
  }
  public static function spec(string $source,string $subject):string{
+  if($source===GleifIsinIssuerSource::SOURCE)return GleifIsinIssuerSource::url($subject);
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
@@ -34,7 +35,9 @@ final class OfficialMarketReferenceArchive
   if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
-  if($source===TwseIncomeEvidence::SOURCE){
+  if($source===GleifIsinIssuerSource::SOURCE){
+   $rows=GleifIsinIssuerSource::normalize($subject,$j);
+  }elseif($source===TwseIncomeEvidence::SOURCE){
    $rows=TwseIncomeEvidence::normalize($j);
   }elseif($source===TwseBalanceEvidence::SOURCE){
    $rows=TwseBalanceEvidence::normalize($j);
@@ -81,7 +84,7 @@ final class OfficialMarketReferenceArchive
     $rows[]=['date'=>$d,'open'=>$v[0],'high'=>$v[1],'low'=>$v[2],'close'=>$v[3]];
    }
   }
-  if(!$rows&&!in_array($source,['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_OLDER_SUBMISSIONS',TwseMaterialNotices::SOURCE],true))throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
+  if(!$rows&&!in_array($source,['TWSE_ACTION_NOTICES','TWSE_DELISTINGS','SEC_OLDER_SUBMISSIONS',TwseMaterialNotices::SOURCE,GleifIsinIssuerSource::SOURCE],true))throw new \RuntimeException('II_OFFICIAL_REFERENCE_EMPTY');
   return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'corporate_action_coverage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
  }
  public function read(int $owner,string $source,string $subject,?string $asOf=null):?array{
@@ -93,11 +96,13 @@ final class OfficialMarketReferenceArchive
   $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
   if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
   if($source==='TWSE_LISTINGS'&&$a->rights_reference!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
+  if($source===GleifIsinIssuerSource::SOURCE&&$a->rights_reference!==GleifIsinIssuerSource::RIGHTS)throw new \RuntimeException('II_GLEIF_LINEAGE');
   return self::normalize($source,$subject,$raw)+['acquired_at'=>$obs['observed_at'],'content_first_acquired_at'=>$a->acquired_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'source_url'=>$url,'rights_reference'=>$a->rights_reference,'requests'=>0,'status'=>'OFFICIAL_SOURCE_OBSERVATION'];
  }
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($source===GleifIsinIssuerSource::SOURCE&&($rights!==GleifIsinIssuerSource::RIGHTS||$refresh))throw new \InvalidArgumentException('II_GLEIF_PILOT_SCOPE');
   if($source==='TWSE_LISTINGS'&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($refresh&&isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
@@ -155,7 +160,7 @@ final class OfficialMarketReferenceArchive
     $reason=match(true){
      $e instanceof \Illuminate\Http\Client\ConnectionException=>'II_CONNECTION_FAILED',
      $e instanceof \JsonException=>'II_OFFICIAL_REFERENCE_JSON',
-     in_array($e->getMessage(),$known,true)=>$e->getMessage(),
+     in_array($e->getMessage(),$known,true)||preg_match('/^II_GLEIF_[A-Z0-9_]{1,80}$/D',$e->getMessage())=>$e->getMessage(),
      default=>'II_OFFICIAL_REFERENCE_REVIEW_REQUIRED'
     };
     \Illuminate\Support\Facades\Log::warning('II_OFFICIAL_REFERENCE_ATTEMPT_FAILED',['source'=>$source,'stage'=>$stage,'reason'=>$reason,'status'=>$s,'next_at'=>$next]);

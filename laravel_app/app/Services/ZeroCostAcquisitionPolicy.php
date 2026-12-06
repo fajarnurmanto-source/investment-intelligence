@@ -48,6 +48,7 @@ class ZeroCostAcquisitionPolicy
         if ($host==='www.bls.gov'&&$query===''&&preg_match('#^/news\.release/archives/cpi_(\d{2})(\d{2})(\d{4})\.htm$#D',$path,$m)
             && UnifiedHistoricalMarketData::date($m[3].'-'.$m[1].'-'.$m[2]) && $m[3].'-'.$m[1].'-'.$m[2]>='2015-01-01' && $m[3].'-'.$m[1].'-'.$m[2]<gmdate('Y-m-d'))return;
         foreach(array_keys(BlsCpiSeriesSource::SERIES) as $id)if((string)$uri===BlsCpiSeriesSource::url($id))return;
+        if(GleifIsinIssuerSource::allowed((string)$uri))return;
         if ((string)$uri===MarketHistoryRawPilot::URL) return;
         if ((string)$uri===TwseDailySource::URL) return;
         if ($host==='data-api.ecb.europa.eu') {
