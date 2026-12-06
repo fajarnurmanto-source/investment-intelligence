@@ -358,4 +358,43 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertSame([],$corrupt['series']);
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_provider_deferral_does_not_spend_attempt_or_delay_a_day():void
+    {
+        $u=$this->owner();$q=app(ExtendedHistoryQueue::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        $q->seed($u->id,'FRED');
+        $q->configure($u->id,'FRED',true,'Owner fixture authorization for individual research');
+        $id=DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'FRED'])->orderBy('id')->value('identity');
+        $until='2025-03-05 12:17:00';
+        DB::table('ii_market_history_runs')->insert(['user_id'=>$u->id,'source'=>'FRED','identity'=>$id,'status'=>'WAIT_QUOTA','next_at'=>$until]);
+        Http::preventStrayRequests();Http::fake();
+        self::assertSame($until,$q->status($u->id,'FRED')['provider_network_not_before']);
+        $r=$q->tick($u->id,'FRED');
+        self::assertSame('COOLDOWN',$r['status']);self::assertSame(0,$r['requests']);self::assertSame($until,$r['next_at']);
+        $job=DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'FRED','identity'=>$id])->first();
+        self::assertSame(0,(int)$job->attempts);self::assertSame($until,$job->next_at);
+        self::assertSame($until,$q->status($u->id,'FRED')['network_not_before']);
+        Http::assertNothingSent();
+        $this->travel(18)->minutes();
+        self::assertNull($q->status($u->id,'FRED')['provider_network_not_before']);
+        self::assertNull($q->status($u->id,'FRED')['network_not_before']);
+        $this->travelBack();
+    }
+
+    public function test_reconciliation_row_budget_fails_closed_without_erasing_originals():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        $rows=[];$day=new \DateTimeImmutable('1960-01-01');
+        for($i=0;$i<20000;$i++){$rows[]=['date'=>$day->format('Y-m-d')];$day=$day->modify('+1 day');}
+        $package=['kind'=>'calendar','subject'=>'XNAS','from'=>$rows[0]['date'],'to'=>end($rows)['date'],'rights_confirmed'=>true,'coverage_attested'=>true,'rows'=>$rows];
+        foreach([1,2,3] as $i)$s->import($u->id,json_encode($package+['source_url'=>'https://example.test/calendar/'.$i],JSON_THROW_ON_ERROR));
+        try{$s->covering($u->id,'calendar','XNAS',$package['from'],$package['to']);self::fail('Row budget silently truncated');}
+        catch(\RuntimeException $e){self::assertSame('II_REFERENCE_RECONCILIATION_ROW_LIMIT',$e->getMessage());}
+        $r=$s->covering($u->id,'calendar','XNAS',$package['from'],$rows[1]['date']);
+        self::assertSame('OWNER_ATTESTED_REFERENCE',$r['status']);self::assertCount(2,$r['rows']);self::assertCount(3,$r['sources']);
+        self::assertSame(3,DB::table('ii_market_reference_evidence')->where(['user_id'=>$u->id,'kind'=>'calendar'])->count());
+        $this->travelBack();
+    }
 }

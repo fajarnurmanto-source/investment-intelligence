@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
  * No inferred corporate actions, delisting values or ticker continuity. */
 final class HistoricalMarketReferenceEvidence
 {
+    public const MAX_RECONCILIATION_ROWS=40000;
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_REFERENCE_OWNER');
     }
@@ -87,13 +88,16 @@ final class HistoricalMarketReferenceEvidence
         if(!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&!self::day($asOf)))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
         $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>$kind,'subject'=>$subject])->where('from_date','<=',$to)->where('to_date','>=',$from);
         if($asOf!==null)$q->where('observed_at','<',$asOf.' 00:00:00');
-        $results=[];$bytes=0;
+        $results=[];$bytes=0;$rowCount=0;
         foreach($q->orderByDesc('id')->limit(101)->cursor() as $a){
             if(count($results)>=100||($bytes+=strlen($a->payload))>20000000)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');
             if(strlen($a->payload)>5000000||!hash_equals($a->sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_REFERENCE_INTEGRITY');
             $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
             if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
             $rows=in_array($p['kind'],['identity','security_identity'],true)?$p['rows']:array_values(array_filter($p['rows'],fn($r)=>$r['date']>=$from&&$r['date']<=$to));
+            // JSON expansion costs substantially more RAM than stored bytes.
+            // Never truncate older overlapping rows to fit the memory budget.
+            if(($rowCount+=count($rows))>self::MAX_RECONCILIATION_ROWS)throw new \RuntimeException('II_REFERENCE_RECONCILIATION_ROW_LIMIT');
             $results[]=['rows'=>$rows,'from'=>$p['from'],'to'=>$p['to'],'source_url'=>$p['source_url'],'sha256'=>$a->sha256,'observed_at'=>$a->observed_at];
         }
         if(count($results)>100)throw new \RuntimeException('II_REFERENCE_TOO_MANY_VERSIONS');

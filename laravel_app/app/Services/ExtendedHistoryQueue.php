@@ -155,6 +155,35 @@ final class ExtendedHistoryQueue
     private function extendedCostBlocked(string $source):bool{
         return in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)&&DB::table('ii_market_history_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists();
     }
+    /** Read the same durable provider gates used by acquisition. This is a
+     * network restriction, not a reason to skip verified local reuse. */
+    private function providerGate(string $source,?int $owner=null,?string $id=null):array{
+        $queries=[];
+        if($this->isReference($source)||$this->isIdentityReference($source)){
+            $queries[]=[DB::table('ii_official_market_reference_runs')->where('source',$source),'next_at',null];
+        }elseif($source==='SEC_FACTS'){
+            $queries[]=[DB::table('ii_sec_fundamental_limits')->where('provider','SEC'),'next_attempt_at',null];
+        }elseif($source===FinMindDatedRecovery::SOURCE){
+            $states=['PENDING','STORED','WAIT_QUOTA','ACCESS_DENIED'];
+            $queries[]=[DB::table('ii_finmind_history_receipts'),'next_attempt_at',$states];
+            $queries[]=[DB::table('ii_market_history_runs')->where('source',$source),'next_at',$states];
+        }elseif(in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)){
+            $queries[]=[DB::table('ii_market_history_runs')->where('source',$source),'next_at',$source===BlsCpiSeriesSource::SOURCE?null:['WAIT_QUOTA','ACCESS_DENIED','PENDING']];
+        }
+        $blocked=false;$until=null;$now=now('UTC')->format('Y-m-d H:i:s');
+        foreach($queries as [$query,$column,$states]){
+            $blocked=$blocked||(clone $query)->where('status','BLOCKED_COST')->exists();
+            $wait=(clone $query)->where($column,'>',$now);
+            if($states!==null)$wait->whereIn('status',$states);
+            $next=$wait->max($column);
+            if(is_string($next)&&($until===null||$next>$until))$until=$next;
+        }
+        if($owner!==null&&$id!==null&&in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,FinMindDatedRecovery::SOURCE],true)){
+            $next=DB::table('ii_market_history_runs')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$id])->where('next_at','>',$now)->max('next_at');
+            if(is_string($next)&&($until===null||$next>$until))$until=$next;
+        }
+        return ['blocked_cost'=>$blocked,'network_not_before'=>$blocked?null:$until];
+    }
     public function seed(int $owner,string $source,?array $selected=null):array{
         $this->owner($owner);$this->source($source);
         if($this->isIdentityReference($source))throw new \InvalidArgumentException('II_IDENTITY_VERIFIED_ACTIVATION_REQUIRED');
@@ -213,7 +242,7 @@ final class ExtendedHistoryQueue
             $this->owner($owner);
             $key=['user_id'=>$owner,'source'=>$source];$pol=DB::table('ii_extended_history_policies')->where($key);$p=$pol->first();
             if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
-            if($p->status==='BLOCKED_COST'||$this->extendedCostBlocked($source)||$this->identityCostBlocked($source))return ['status'=>'BLOCKED_COST','requests'=>0];
+            if($p->status==='BLOCKED_COST'||$this->providerGate($source)['blocked_cost'])return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             if($source===FinMindDatedRecovery::SOURCE)app(TaiwanMarketCoverage::class)->seedActive($owner);
             $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source)||$this->isIdentityReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
@@ -285,6 +314,14 @@ final class ExtendedHistoryQueue
                 }elseif($status==='BLOCKED_COST'){
                     $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);
                     $job->update(['status'=>'BLOCKED_COST','attempts'=>$attempts,'next_at'=>null]);
+                }elseif(in_array($status,['COOLDOWN','WAIT'],true)&&$requests===0){
+                    // A provider deferral is not a failed acquisition. Use
+                    // the actual persisted barrier, with the scheduler's
+                    // five-minute minimum to avoid immediate busy looping.
+                    $gate=$this->providerGate($source,$owner,$j->identity);
+                    $next=max(now('UTC')->addMinutes(5)->format('Y-m-d H:i:s'),$gate['network_not_before']??'');
+                    $job->update(['status'=>'RETRY','attempts'=>(int)$j->attempts,'next_at'=>$next]);
+                    $r['next_at']=$next;
                 }else{
                     $terminal=$attempts>=7;
                     $job->update(['status'=>$terminal?'REVIEW_REQUIRED':'RETRY','attempts'=>$attempts,'next_at'=>$terminal?null:now('UTC')->addDay()]);
@@ -301,6 +338,11 @@ final class ExtendedHistoryQueue
     public function status(int $owner,string $source):array{
         $this->owner($owner);$this->source($source);$key=['user_id'=>$owner,'source'=>$source];
         $p=DB::table('ii_extended_history_policies')->where($key)->first();
-        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>($this->identityCostBlocked($source)||$this->extendedCostBlocked($source)||($this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()))?'BLOCKED_COST':($p->status??'DISABLED'),'policy_next_at'=>$p->next_at??null,'next_due_at'=>DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',['QUEUED','RETRY','PENDING','STORED'])->whereNotNull('next_at')->min('next_at'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
+        $gate=$this->providerGate($source);
+        $blocked=$gate['blocked_cost']||($p->status??null)==='BLOCKED_COST';
+        $now=now('UTC')->format('Y-m-d H:i:s');
+        $policyWait=($p->next_at??null)>$now?$p->next_at:null;
+        $networkNotBefore=$blocked?null:max($gate['network_not_before']??'',$policyWait??'');
+        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>$blocked?'BLOCKED_COST':($p->status??'DISABLED'),'provider_network_not_before'=>$gate['network_not_before'],'network_not_before'=>$networkNotBefore?:null,'policy_next_at'=>$p->next_at??null,'next_due_at'=>DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',['QUEUED','RETRY','PENDING','STORED'])->whereNotNull('next_at')->min('next_at'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
     }
 }
