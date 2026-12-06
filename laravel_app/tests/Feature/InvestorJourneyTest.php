@@ -18,7 +18,7 @@ final class InvestorJourneyTest extends TestCase
         Http::preventStrayRequests();Http::fake();
         $this->actingAs($u)->get(route('ii.dashboard'))->assertOk()->assertSee('Investor Mode')->assertSee(route('ii.investor'));
         $scope=['q'=>'2330','country_basis'=>'headquarters','country'=>'TW'];
-        $this->get(route('ii.investor',$scope))->assertOk()->assertSee('2330@XTAI')->assertSee('Periksa bukti')->assertSee('ABSTAIN')->assertViewHas('result',fn($r)=>$r['total']===1&&$r['requests']===0);
+        $this->get(route('ii.investor',$scope))->assertOk()->assertSee('2330@XTAI')->assertSee('Periksa bukti')->assertSee('ABSTAIN')->assertSee('Daftar kandidat pada halaman ini')->assertViewHas('result',fn($r)=>$r['total']===1&&$r['requests']===0);
         $this->get(route('ii.investor',$scope+['identity'=>'2330@XTAI']))->assertOk()->assertSee('Fundamental emiten')->assertSee('Harga historis')->assertSee('Ekonomi dan berita')->assertSee('ABSTAIN')
             ->assertViewHas('detail',fn($d)=>$d['candidate']['identity']==='2330@XTAI'&&$d['expected_net_return']===null&&$d['predictive_admitted']===false&&$d['trading_authorized']===false)
             ->assertHeader('Cache-Control','no-store, private');

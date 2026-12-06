@@ -115,6 +115,9 @@ final class EconomicEventImpactTest extends TestCase {
   $selection=$source.':'.$sha.':'.$notice;
   $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()
      ->assertSee('Lokasi bursa')->assertSee('Issuer material fixture')
+     ->assertSee('Tampilkan kembali daftar kandidat')->assertSee('Navigasi bukti emiten')->assertSee('Periksa reaksi harga untuk pengumuman ini')
+     ->assertSee('class="notice-text"',false)->assertSee('href="#reaction"',false)
+     ->assertSee('id="candidate-list"',false)->assertDontSee('id="candidate-list" open',false)
      ->assertViewHas('detail',fn($d)=>$d['history']['as_of']==='2025-03-03'&&isset($d['reaction_events'][$selection],$d['reaction_sources']['TWSE_DAILY']));
   $scope+=['event'=>$selection,'price_source'=>'TWSE_DAILY'];
   $this->get(route('ii.investor',$scope))->assertOk()->assertSee('TWSE · Issuer material fixture')
