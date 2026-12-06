@@ -93,6 +93,9 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame([], $planner->inspect($u->id,'2330@XTAI',$d0,$d2,$newCutoff)['recovery_candidates']);
         self::assertSame('LOCAL_COVERAGE_EXISTS',$local->acquire($u->id,Dated::SOURCE,'2330:'.$d0)['status']);
         self::assertSame('NO_OVERLAP',$h['overlap_review']['pairs'][0]['status']);
+        $action=app(UnifiedHistoricalMarketData::class)->actionReview($u->id,'2330@XTAI',$d0,$d2,$newCutoff);
+        self::assertSame('HOLD_PRICE_BASIS',$action['series'][0]['status']);
+        self::assertFalse($action['total_return_verified']);
         // A later official archive disagrees with the existing dated alternate.
         // Both originals remain visible, with the earlier cutoff unchanged.
         app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>str_replace('-','',$d1),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'101','HighestPrice'=>'104','LowestPrice'=>'100','ClosingPrice'=>'102','TradeVolume'=>'2000']],JSON_THROW_ON_ERROR));

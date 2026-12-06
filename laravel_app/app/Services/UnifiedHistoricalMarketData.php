@@ -16,7 +16,7 @@ final class UnifiedHistoricalMarketData
     {
         if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_HISTORY_OWNER');
     }
-    public function read(int $owner,string $identity,string $from,string $to,?string $asOf=null): array
+    public function read(int $owner,string $identity,string $from,string $to,?string $asOf=null,bool $includeActionReview=false): array
     {
         $this->owner($owner);
         if (!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)
@@ -155,7 +155,9 @@ final class UnifiedHistoricalMarketData
         $country['historical_security_link_verified']=false;
         $issuerProfile=$attempt('ISSUER_PROFILE',fn()=>app(IssuerReferenceProfiles::class)->inspect($owner,$identity,$asOf));
         $overlap=$this->overlapReview($series);
-        return ['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        if($includeActionReview)$history['action_review']=$attempt('ACTION_REVIEW',fn()=>$this->reviewActions($owner,$history));
+        return $history;
     }
     /** Diagnostic only. Compare reported values on shared dates, without
      * implying that matching currency/basis labels prove economic comparability.
@@ -246,7 +248,14 @@ final class UnifiedHistoricalMarketData
     /** Apply the existing cash-aware math ONLY to an original, unadjusted source
      * with complete owner-attested identity, lifecycle, session and action inputs.
      * This is descriptive research, not certified total return or training data. */
-    public function actionReview(int $owner,array $history):array
+    public function actionReview(int $owner,string $identity,string $from,string $to,?string $asOf=null):array
+    {
+        $history=$this->read($owner,$identity,$from,$to,$asOf,true);
+        return $history['action_review']??['identity'=>$identity,'as_of'=>$asOf,'status'=>'REVIEW_REQUIRED','series'=>[],'historical_identity_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+    /** Private by construction: only this reader can provide price rows,
+     * integrity, currency, basis and overlap claims to the calculator. */
+    private function reviewActions(int $owner,array $history):array
     {
         $this->owner($owner);
         $identity=$history['identity'];$asOf=$history['as_of'];
@@ -255,6 +264,7 @@ final class UnifiedHistoricalMarketData
             $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[]];
             if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
             if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
+            if($history['source_errors']){$item['status']='HOLD_SOURCE_REVIEW';$out[]=$item;continue;}
             if(in_array($series['source'],$history['overlap_review']['review_sources']??[],true)){$item['status']='HOLD_REPORTED_PRICE_DISAGREEMENT';$out[]=$item;continue;}
             try{
                 $security=$ref->securityContext($owner,$identity,$item['from'],$item['to'],$asOf);
@@ -290,7 +300,7 @@ final class UnifiedHistoricalMarketData
             }catch(\Throwable){$item['status']='REVIEW_REQUIRED';}
             $out[]=$item;
         }
-        return ['identity'=>$identity,'as_of'=>$asOf,'series'=>$out,'historical_identity_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        return ['identity'=>$identity,'as_of'=>$asOf,'status'=>$history['source_errors']?'SOURCE_REVIEW_REQUIRED':($out?'RESEARCH_ONLY':'NO_LOCAL_SERIES'),'source_errors'=>$history['source_errors'],'series'=>$out,'historical_identity_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
     /** Cross-asset levels are never represented as equity OHLCV or vintages. */
     public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null,string $source='FRED'):array

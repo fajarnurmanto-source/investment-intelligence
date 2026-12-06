@@ -71,13 +71,13 @@ final class InvestorJourneyController extends Controller
             $today=\DateTimeImmutable::createFromInterface(now('UTC')->startOfDay());
             if(preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected)){
                 try{
-                    $h=app(UnifiedHistoricalMarketData::class)->read($owner,$selected,$today->modify('-120 days')->format('Y-m-d'),$today->modify('-1 day')->format('Y-m-d'),$today->format('Y-m-d'));
+                    $h=app(UnifiedHistoricalMarketData::class)->read($owner,$selected,$today->modify('-120 days')->format('Y-m-d'),$today->modify('-1 day')->format('Y-m-d'),$today->format('Y-m-d'),true);
                     $detail['history']=['from'=>$h['from'],'to'=>$h['to'],'as_of'=>$h['as_of'],'status'=>$h['status'],'source_errors'=>array_keys($h['source_errors']),'overlap_review'=>$h['overlap_review'],'series'=>array_map(function($s){
                         $last=$s['rows'][array_key_last($s['rows'])];
                         return array_intersect_key($s,array_flip(['source','price_basis','currency','integrity','locally_observed_at','observations','first_date','last_date']))+['close'=>$last['close'],'last_source_sha256'=>$last['source_sha256']];
                     },$h['series'])];
-                    try{$detail['historical_action_review']=app(UnifiedHistoricalMarketData::class)->actionReview($owner,$h);}
-                    catch(\Throwable){$detail['errors'][]='Penyesuaian historis perlu diperiksa.';}
+                    $detail['historical_action_review']=$h['action_review']??null;
+                    if($detail['historical_action_review']===null)$detail['errors'][]='Penyesuaian historis perlu diperiksa.';
                     // Pinned constituent data ends in Aug 2025; expose a
                     // separate historical sample rather than imply recent prices.
                     $end=min($h['to'],'2025-08-22');

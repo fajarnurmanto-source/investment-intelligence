@@ -237,7 +237,7 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked
    'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),(string)$this->option('source')),
    'linked-bulk'=>$s->linkedBulk($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
-   'action-review'=>$s->actionReview($owner,$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'))),
+   'action-review'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
    'universe'=>$r->universe($owner,(string)$this->option('to')),
