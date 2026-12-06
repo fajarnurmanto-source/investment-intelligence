@@ -48,16 +48,16 @@
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
 <p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
 <p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
-<details class="panel" @if($errors->hasAny(['title','thesis'])) open @endif><summary>Simpan sebagai kasus riset</summary>
+<details class="panel" @if($caseErrors->isNotEmpty()) open @endif><summary>Simpan sebagai kasus riset</summary>
 <p class="caption">Simpan evaluasi lokal terbaru beserta hipotesis Anda. Hasil tidak diperbarui diam-diam; kasus bukan rekomendasi investasi.</p>
 <form method="POST" action="{{ route('ii.investor.save-case') }}">
 @csrf
 @foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
-<div class="field"><label for="case-title">Judul penelitian</label><input id="case-title" name="title" required maxlength="120" value="{{ old('title', 'Riset '.$detail['candidate']['identity']) }}"></div>
-<div class="field"><label for="case-thesis">Hipotesis atau pertanyaan penelitian (opsional)</label><textarea id="case-thesis" name="thesis" maxlength="1000" rows="3">{{ old('thesis') }}</textarea></div>
+<div class="field"><label for="case-title">Judul penelitian</label><input id="case-title" name="title" required maxlength="120" value="{{ $caseForm['title']??('Riset '.$detail['candidate']['identity']) }}"></div>
+<div class="field"><label for="case-thesis">Hipotesis atau pertanyaan penelitian (opsional)</label><textarea id="case-thesis" name="thesis" maxlength="1000" rows="3">{{ $caseForm['thesis']??'' }}</textarea></div>
 <button type="submit">Simpan kasus riset</button>
 </form>
-@if($errors->any())<p class="error">{{ $errors->first() }}</p>@endif
+@foreach($caseErrors->all() as $message)<p class="error" role="alert">{{ $message }}</p>@endforeach
 <p><a href="{{ route('ii.real-cases.index') }}">Buka kasus riset emiten nyata</a></p>
 </details>
 
