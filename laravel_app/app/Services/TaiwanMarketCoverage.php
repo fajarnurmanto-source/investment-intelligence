@@ -7,16 +7,19 @@ use Illuminate\Support\Facades\DB;
  * A plan is not a request. Only explicitly enabled queue jobs may acquire. */
 final class TaiwanMarketCoverage
 {
-    public function inspect(int $owner,string $identity,string $from,string $to,string $asOf):array
+    public function inspect(int $owner,string $identity,string $from,string $to,string $asOf,?array $verifiedHistory=null):array
     {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^([0-9]{4})@XTAI$/D',$identity,$m)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||!UnifiedHistoricalMarketData::date($asOf)||$from>$to||$to>=$asOf||$asOf>now('UTC')->toDateString()||(new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>120)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
-        $h=app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$asOf);
+        $h=$verifiedHistory??app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$asOf);
+        if($h['identity']!==$identity||$h['from']!==$from||$h['to']!==$to||$h['as_of']!==$asOf)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
         $archive=app(OfficialMarketReferenceArchive::class);
         $index=[];$errors=[];
         // Retain observed index dates from archived vintages across month rollover.
         // At most 50 recent observations; incomplete history remains explicit.
+        $versionsExamined=0;$totalVersions=0;
         for($page=1;$page<=10;$page++){
             $r=$archive->indexHistory($owner,$asOf,$page);
+            $totalVersions=$r['total_observations'];$versionsExamined+=count($r['versions']);
             foreach($r['versions'] as $v){
                 if(!($v['temporal_observation_recorded']??false))continue;
                 foreach($v['rows'] as $row){
@@ -47,6 +50,6 @@ final class TaiwanMarketCoverage
         }
         $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
         if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_conflicts'=>$errors,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 }
