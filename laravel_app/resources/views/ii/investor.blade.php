@@ -46,6 +46,9 @@
 @if(!empty($detail['candidate']['reference_name'])&&$detail['candidate']['reference_name']!==$detail['candidate']['name'])<p class="caption">Nama pada katalog sumber: {{ $detail['candidate']['name'] }}</p>@endif
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
+<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
+<p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
+
 <div class="evidence">
 <article><h3>Harga historis</h3>
 @if($detail['history'])
