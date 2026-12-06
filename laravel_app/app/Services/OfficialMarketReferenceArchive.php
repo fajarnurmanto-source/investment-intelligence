@@ -19,7 +19,7 @@ final class OfficialMarketReferenceArchive
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
-  if($source===TwseMaterialNotices::SOURCE&&($rights!==TwseMaterialNotices::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
+  if($source===TwseMaterialNotices::SOURCE&&$rights!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&$subject==='ALL')return TwseMonthlyRevenueEvidence::URL;
   if($source===TwseIndexObservation::SOURCE&&$subject==='ALL')return TwseIndexObservation::URL;
   if($source===TwseDailyIndexCloses::SOURCE&&$subject==='ALL')return TwseDailyIndexCloses::URL;
@@ -111,9 +111,10 @@ final class OfficialMarketReferenceArchive
    if($old&&$old->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
    $local=$this->read($owner,$source,$subject);
    $lifecycle=isset(CorporateLifecycleSources::TWSE_RIGHTS[$source]);
-   if(($source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle)&&$refresh){
+   $notices=$source===TwseMaterialNotices::SOURCE;
+   if(($source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices)&&$refresh){
     $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true,'rights_reference'=>$rights])->first();
-    if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||(!$lifecycle&&$local['observations']<1)||$local['rights_reference']!==$rights)throw new \InvalidArgumentException(match($source){TwseDailyIndexCloses::SOURCE=>'II_TWSE_INDEX_CLOSE_PILOT_SCOPE',TwseIndexObservation::SOURCE=>'II_TWSE_INDEX_OPEN_PILOT_SCOPE',TwseBalanceEvidence::SOURCE=>'II_TWSE_BALANCE_PILOT_SCOPE',default=>'II_TWSE_LIFECYCLE_PILOT_SCOPE'});
+    if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||(!$lifecycle&&!$notices&&$local['observations']<1)||$local['rights_reference']!==$rights)throw new \InvalidArgumentException(match($source){TwseDailyIndexCloses::SOURCE=>'II_TWSE_INDEX_CLOSE_PILOT_SCOPE',TwseIndexObservation::SOURCE=>'II_TWSE_INDEX_OPEN_PILOT_SCOPE',TwseBalanceEvidence::SOURCE=>'II_TWSE_BALANCE_PILOT_SCOPE',default=>'II_TWSE_LIFECYCLE_PILOT_SCOPE'});
     if($local['acquired_at']>now('UTC')->subDays(ExtendedHistoryQueue::referenceIntervalDays($source))->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
    }
    if($local&&!$refresh)return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
@@ -182,6 +183,11 @@ final class OfficialMarketReferenceArchive
   if($page<1||$page>10000||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_INDEX_HISTORY_SCOPE');
   return $this->referenceHistory($owner,TwseDailyIndexCloses::SOURCE,'ALL',null,$asOf,$page)+['as_of'=>$asOf,'calendar_complete_verified'=>false,'benchmark_verified'=>false,'security_total_return_verified'=>false,'model_training_admitted'=>false];
  }
+ public function materialNoticeHistory(int $owner,?string $asOf=null,int $page=1):array{
+  $this->owner($owner);
+  if($page<1||$page>10000||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_NOTICE_SCOPE');
+  return $this->referenceHistory($owner,TwseMaterialNotices::SOURCE,'ALL',null,$asOf,$page);
+ }
  private function referenceHistory(int $owner,string $source,string $subject,?string $identity,?string $asOf,int $page):array{
   $url=self::spec($source,$subject);
   $history=app(TemporalEvidence::class)->history($owner,'REFERENCE',$source,$subject,$asOf,$page,5);
@@ -191,6 +197,7 @@ final class OfficialMarketReferenceArchive
    if(!$a)throw new \RuntimeException('II_TEMPORAL_CONTENT_MISSING');
    $raw=MarketHistoryCompression::decode($a->compressed_base64,self::MAX_BYTES);
    if(strlen($raw)!==(int)$a->raw_bytes||!hash_equals($a->sha256,hash('sha256',$raw))||$a->source_url!==$url||trim($a->rights_reference)==='')throw new \RuntimeException('II_OFFICIAL_REFERENCE_INTEGRITY');
+   if($source===TwseMaterialNotices::SOURCE&&$a->rights_reference!==TwseMaterialNotices::RIGHTS)throw new \RuntimeException('II_TWSE_NOTICE_LINEAGE');
    if($source===TwseDailyIndexCloses::SOURCE&&$a->rights_reference!==TwseDailyIndexCloses::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_CLOSE_RIGHTS');
    if($source===TwseIndexObservation::SOURCE&&$a->rights_reference!==TwseIndexObservation::RIGHTS)throw new \RuntimeException('II_TWSE_INDEX_HISTORY_RIGHTS');
    if($source===TwseBalanceEvidence::SOURCE&&$a->rights_reference!==TwseBalanceEvidence::RIGHTS)throw new \RuntimeException('II_TWSE_BALANCE_HISTORY_RIGHTS');
