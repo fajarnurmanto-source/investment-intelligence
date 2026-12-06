@@ -774,6 +774,30 @@ Artisan::command('ii:shadow-continuity {action : enable|disable|status|tick|sche
 Schedule::command('ii:shadow-continuity scheduled')->everyThirtyMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_shadow_continuity_policies'));
 
 
+Artisan::command('ii:case-monitor {action : enable|disable|status|tick|scheduled|history} {--user=} {--case=}',function(){
+ try{
+  $s=app(\App\Services\InvestorCaseMonitorContinuity::class);$a=$this->argument('action');
+  if($a==='scheduled'){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_case_monitor_policies')->where('enabled',true)->pluck('user_id') as $owner){
+    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->tick((int)$owner,'SCHEDULED_COMMAND'),JSON_THROW_ON_ERROR));
+   }
+   return 0;
+  }
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_CASE_MONITOR_OWNER');
+  $r=match($a){
+   'enable'=>$s->configure($owner,true),
+   'disable'=>$s->configure($owner,false),
+   'status'=>$s->status($owner),
+   'tick'=>$s->tick($owner),
+   'history'=>$s->history($owner,(string)$this->option('case')),
+   default=>throw new \InvalidArgumentException('II_CASE_MONITOR_ACTION')
+  };
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_CASE_MONITOR_FAILED');return 1;}
+})->purpose('Opt-in daily local saved-case evidence checks and immutable receipt history');
+Schedule::command('ii:case-monitor scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_case_monitor_policies'));
+
 Artisan::command('ii:product-readiness {--user=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
