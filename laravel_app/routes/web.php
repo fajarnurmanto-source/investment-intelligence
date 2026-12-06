@@ -37,6 +37,10 @@ Route::prefix('ii')->name('ii.')->group(function (): void {
 
         Route::get('/dashboard', [ProductDashboardController::class, 'index'])->name('dashboard');
         Route::get('/investor', [\App\Http\Controllers\InvestorJourneyController::class,'index'])->name('investor');
+        Route::post('/investor/save-case', [\App\Http\Controllers\InvestorJourneyController::class,'index'])->middleware('throttle:6,1')->name('investor.save-case');
+        Route::get('/real-cases', [\App\Http\Controllers\InvestorResearchCasesController::class,'index'])->name('real-cases.index');
+        Route::get('/real-cases/{id}', [\App\Http\Controllers\InvestorResearchCasesController::class,'show'])->name('real-cases.show');
+        Route::get('/real-cases/{id}/download', [\App\Http\Controllers\InvestorResearchCasesController::class,'download'])->name('real-cases.download');
         Route::get('/product-readiness', [\App\Http\Controllers\ProductReadinessController::class,'index'])->name('product-readiness');
         // Local-user BYOK; no provider key or market payload leaves this device.
         Route::get('/data-sources', [LocalByokController::class, 'index'])->name('byok.index');
