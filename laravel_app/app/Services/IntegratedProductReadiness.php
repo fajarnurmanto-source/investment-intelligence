@@ -19,7 +19,7 @@ final class IntegratedProductReadiness
             $counts[$table]=$probe($table,fn()=>DB::table($table)->where('user_id',$owner)->count());
         }
         $queues=[];
-        foreach(array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS',FinMindDatedRecovery::SOURCE],ExtendedHistoryQueue::REFERENCE_SOURCES) as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
+        foreach(array_merge(['IDX','FRED','ECB_EXR',BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],ExtendedHistoryQueue::REFERENCE_SOURCES) as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
         $twseCycle=$probe('twse_daily_cycle',fn()=>app(TwseAcquisitionCycle::class)->status($owner));
         $twsePlan=$probe('twse_research_plan',fn()=>app(TwseResearchContinuity::class)->status($owner));
         $contact=filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL)!==false;

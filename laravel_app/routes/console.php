@@ -336,7 +336,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR',\App\Services\BlsCpiSeriesSource::SOURCE,'SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }
@@ -355,7 +355,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
-})->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
+})->purpose('Manage durable zero-cost historical and reference acquisition');
 Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
 
 Artisan::command('ii:taiwan-coverage {identity} {--user=} {--from=} {--to=} {--as-of=} {--seed}',function(){

@@ -93,5 +93,6 @@ if($result['status']!=='STORED'){
     if(array_intersect(array_keys($missing),array_column($r['rows'],'date')))throw new RuntimeException('II_LIVE_BLS_MISSING_PARITY');
     if($r['rows'][0]['date']<'2025-10-01'&&end($r['rows'])['date']>'2025-10-01'&&!isset($missing['2025-10-01']))throw new RuntimeException('II_LIVE_BLS_KNOWN_GAP_UNVERIFIED');
     $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>end($r['rows'])['date'],'missing_dates'=>array_keys($missing),'missing_observations'=>$r['missing_observations'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+    $continuity($source,\App\Services\BlsCpiSeriesSource::RIGHTS,[$id],$r['source_sha256']);
 }
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

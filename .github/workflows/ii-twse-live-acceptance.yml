@@ -1,5 +1,11 @@
 name: II TWSE Live Acceptance
 on:
+  workflow_dispatch:
+    inputs:
+      probe_bls_archive:
+        description: 'Explicitly recheck BLS archived release after access review and cooldown'
+        type: boolean
+        default: false
   pull_request:
     branches: [development]
     paths:
@@ -21,6 +27,7 @@ jobs:
       CACHE_STORE: array
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
+      II_PROBE_BLS_ARCHIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_bls_archive }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:
@@ -38,8 +45,13 @@ jobs:
           grep -qx 'II_TWSE_LIVE_STORAGE=PASS' "$tmp/receipt"
           grep -qx 'II_TWSE_RECENCY=PASS' "$tmp/receipt"
 
-          # One direct official archive request. Never retry or work around an access denial.
-          php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $owner=(int)Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->value("user_id"); $s=app(App\Services\ExtendedMarketHistory::class); $a=$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12"); if ($a["status"]!=="STORED"){echo "II_BLS_LIVE_ACCEPTANCE=NOT_VERIFIED ".json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;}else{$r=app(App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,"2025-02-12","2025-02-13"); if ($r["status"]!=="RESEARCH_ONLY"||$r["rows"][0]["cpi_u_mom_sa_pct"]!==0.5||$r["rows"][0]["cpi_u_yoy_nsa_pct"]!==3.0||$r["rows"][0]["published_at"]!=="2025-02-12 13:30:00"||$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12")["requests"]!==0)throw new RuntimeException("II_BLS_LIVE_PARITY"); echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;echo "II_BLS_LIVE_ACCEPTANCE=PASS".PHP_EOL;}'
+          # The archive has repeatedly denied CI. Disposable databases must not
+          # bypass provider cooldown on every PR revision. Explicit recheck only.
+          if [ "${II_PROBE_BLS_ARCHIVE}" = "true" ]; then
+            php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $owner=(int)Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->value("user_id"); $s=app(App\Services\ExtendedMarketHistory::class); $a=$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12"); if ($a["status"]!=="STORED"){echo "II_BLS_LIVE_ACCEPTANCE=NOT_VERIFIED ".json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;}else{$r=app(App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,"2025-02-12","2025-02-13"); if ($r["status"]!=="RESEARCH_ONLY"||$r["rows"][0]["cpi_u_mom_sa_pct"]!==0.5||$r["rows"][0]["cpi_u_yoy_nsa_pct"]!==3.0||$r["rows"][0]["published_at"]!=="2025-02-12 13:30:00"||$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12")["requests"]!==0)throw new RuntimeException("II_BLS_LIVE_PARITY"); echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;echo "II_BLS_LIVE_ACCEPTANCE=PASS".PHP_EOL;}'
+          else
+            echo 'II_BLS_LIVE_ACCEPTANCE=NOT_RUN_ACCESS_HOLD'
+          fi
 
           # PR151: bounded real-source pilot on the same disposable SQLite.
           # Any provider denial is a hold, not a request to retry or bypass.

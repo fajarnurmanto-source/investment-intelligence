@@ -26,7 +26,7 @@ final class ExtendedHistoryQueue
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
     }
     private function source(string $source):void{
-        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],self::REFERENCE_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
+        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],self::REFERENCE_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
     }
     private function lock(int $owner,string $source){
         return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
@@ -36,6 +36,7 @@ final class ExtendedHistoryQueue
         if($enabled&&(strlen($rights)<20||strlen($rights)>500))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_RIGHTS');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$enabled,$rights){
             $this->owner($owner);
+            if($enabled&&$source===BlsCpiSeriesSource::SOURCE)throw new \InvalidArgumentException('II_BLS_VERIFIED_ACTIVATION_REQUIRED');
             if($enabled&&$source===EcbReferenceRates::SOURCE&&$rights!==EcbReferenceRates::RIGHTS)throw new \InvalidArgumentException('II_ECB_QUEUE_RIGHTS');
             if($enabled&&$source===FinMindDatedRecovery::SOURCE&&$rights!==FinMindDatedRecovery::RIGHTS)throw new \InvalidArgumentException('II_FINMIND_DATED_POLICY');
             if($enabled&&$this->isReference($source)&&$this->referencePilot($owner,$source)['rights_reference']!==$rights)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
@@ -52,7 +53,7 @@ final class ExtendedHistoryQueue
      * A disabled policy must not revive unselected existing jobs. */
     public function activateVerified(int $owner,string $source,string $rights,?array $selected=null):array{
         $this->owner($owner);$this->source($source);
-        if(!in_array($source,['TWSE_LISTINGS',TwseTradingSchedule::SOURCE,EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SOURCE');
+        if(!in_array($source,['TWSE_LISTINGS',TwseTradingSchedule::SOURCE,EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SOURCE');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$rights,$selected){
             $this->owner($owner);
             return DB::transaction(function()use($owner,$source,$rights,$selected){
@@ -67,6 +68,9 @@ final class ExtendedHistoryQueue
                         $this->ecbPilot($owner,$id);
                     }
                     $ids=$selected;
+                }elseif($source===BlsCpiSeriesSource::SOURCE){
+                    if($rights!==BlsCpiSeriesSource::RIGHTS)throw new \InvalidArgumentException('II_BLS_QUEUE_RIGHTS');
+                    $ids=$this->blsSelection($owner,$selected);
                 }else{
                     if($selected!==null||$this->referencePilot($owner,$source)['rights_reference']!==$rights)throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SCOPE');
                     $ids=['ALL'];
@@ -86,8 +90,23 @@ final class ExtendedHistoryQueue
         if(!$local||!($local['temporal_observation_recorded']??false)||$local['observations']<1||($local['metadata']['rights_reference']??null)!==EcbReferenceRates::RIGHTS)throw new \InvalidArgumentException('II_ECB_SERIES_PILOT_REQUIRED');
         return $local;
     }
+    private function blsPilot(int $owner,string $id):array{
+        BlsCpiSeriesSource::url($id);
+        $local=app(ExtendedMarketHistory::class)->read($owner,BlsCpiSeriesSource::SOURCE,$id);
+        if(!$local||!($local['temporal_observation_recorded']??false)||$local['observations']<1||($local['rights_reference']??null)!==BlsCpiSeriesSource::RIGHTS)throw new \InvalidArgumentException('II_BLS_SERIES_PILOT_REQUIRED');
+        return $local;
+    }
+    private function blsSelection(int $owner,?array $selected):array{
+        if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>count(BlsCpiSeriesSource::SERIES))throw new \InvalidArgumentException('II_BLS_QUEUE_SELECTION');
+        $ids=[];
+        foreach($selected as $id){
+            if(!is_string($id)||isset($ids[$id]))throw new \InvalidArgumentException('II_BLS_QUEUE_SELECTION');
+            $this->blsPilot($owner,$id);$ids[$id]=$id;
+        }
+        return array_values($ids);
+    }
     private function extendedCostBlocked(string $source):bool{
-        return in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE],true)&&DB::table('ii_market_history_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists();
+        return in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)&&DB::table('ii_market_history_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists();
     }
     public function seed(int $owner,string $source,?array $selected=null):array{
         $this->owner($owner);$this->source($source);
@@ -115,6 +134,8 @@ final class ExtendedHistoryQueue
                 $expanded=array_diff($ids,EcbReferenceRates::BASE_CURRENCIES);
                 if($expanded&&DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true])->where('rights_reference','<>',EcbReferenceRates::RIGHTS)->exists())throw new \InvalidArgumentException('II_ECB_QUEUE_RIGHTS');
             }
+        }elseif($source===BlsCpiSeriesSource::SOURCE){
+            $ids=$this->blsSelection($owner,$selected);
         }elseif($source==='SEC_FACTS'){
             if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_SEC_QUEUE_SELECTION');
             $reference=app(OfficialMarketReferenceArchive::class)->read($owner,'SEC_TICKERS','ALL');
@@ -147,9 +168,10 @@ final class ExtendedHistoryQueue
             if($p->status==='BLOCKED_COST'||$this->extendedCostBlocked($source))return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             if($source===FinMindDatedRecovery::SOURCE)app(TaiwanMarketCoverage::class)->seedActive($owner);
-            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
+            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
             if($source===EcbReferenceRates::SOURCE&&!in_array($j->identity,EcbReferenceRates::BASE_CURRENCIES,true)&&$p->rights_reference!==EcbReferenceRates::RIGHTS)return ['status'=>'HOLD_ECB_QUEUE_RIGHTS','requests'=>0];
+            if($source===BlsCpiSeriesSource::SOURCE&&$p->rights_reference!==BlsCpiSeriesSource::RIGHTS)return ['status'=>'HOLD_BLS_QUEUE_RIGHTS','requests'=>0];
             if($source==='SEC_FACTS'&&!filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL))return ['status'=>'HOLD_SEC_CONTACT_REQUIRED','requests'=>0];
             $job=DB::table('ii_extended_history_jobs')->where('id',$j->id)->where($key);
             // Pre-commit a retry lease and provider throttle before network I/O.
@@ -186,6 +208,13 @@ final class ExtendedHistoryQueue
                     if($local&&$local['acquired_at']>now('UTC')->subDay()->format('Y-m-d H:i:s')){
                         $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
                     }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
+                }elseif($source===BlsCpiSeriesSource::SOURCE){
+                    $local=$this->blsPilot($owner,$j->identity);
+                    // Monthly CPI, including later revisions: weekly refresh is
+                    // sufficient for research context, never a release-time claim.
+                    if($local['acquired_at']>now('UTC')->subDays(7)->format('Y-m-d H:i:s')){
+                        $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
+                    }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
                 }elseif($source===FinMindDatedRecovery::SOURCE){
                     $r=app(FinMindDatedRecovery::class)->acquire($owner,$j->identity,true);
                 }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
@@ -197,7 +226,7 @@ final class ExtendedHistoryQueue
                 }elseif($source===FinMindDatedRecovery::SOURCE&&$status==='REVIEW_REQUIRED'){
                     $job->update(['status'=>'REVIEW_REQUIRED','attempts'=>$attempts,'next_at'=>null]);
                 }elseif(in_array($status,['STORED','ALREADY_STORED'],true)){
-                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?0:$attempts,'next_at'=>$this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),'SEC_FACTS'=>now('UTC')->addDays(7),default=>null}]);
+                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?0:$attempts,'next_at'=>$this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),BlsCpiSeriesSource::SOURCE,'SEC_FACTS'=>now('UTC')->addDays(7),default=>null}]);
                     $pol->update(['status'=>'READY']);
                 }elseif($status==='BLOCKED_COST'){
                     $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);

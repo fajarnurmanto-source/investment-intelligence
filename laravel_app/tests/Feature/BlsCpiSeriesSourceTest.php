@@ -97,4 +97,49 @@ final class BlsCpiSeriesSourceTest extends TestCase
         self::assertSame(0,$s->acquire($u->id,B::SOURCE,$id)['requests']);
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_verified_continuity_reuses_original_then_refreshes_and_preserves_cost_stop():void{
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-12-20 12:00:00','UTC'));
+        $id='CUUR0000SA0';$other='CUSR0000SA0';
+        $raw=json_encode(['status'=>'REQUEST_SUCCEEDED','message'=>[],'Results'=>['series'=>[['seriesID'=>$id,'data'=>[['year'=>'2025','period'=>'M11','value'=>'324.900','footnotes'=>[[]]]]]]]],JSON_THROW_ON_ERROR);
+        $revised=str_replace('324.900','324.901',$raw);
+        Http::preventStrayRequests();Http::fake([B::url($id)=>Http::sequence()->push($raw)->push($revised)->push('',402)]);
+        $a=app(ExtendedMarketHistory::class);$q=app(\App\Services\ExtendedHistoryQueue::class);
+        $reject=function(callable $f,string $expected){
+            $reason=null;try{$f();}catch(\InvalidArgumentException $e){$reason=$e->getMessage();}
+            self::assertSame($expected,$reason);
+        };
+        $reject(fn()=>$q->activateVerified($u->id,B::SOURCE,B::RIGHTS,[$id]),'II_BLS_SERIES_PILOT_REQUIRED');
+        self::assertFalse($q->status($u->id,B::SOURCE)['enabled']);
+        Http::assertNothingSent();
+        self::assertSame('STORED',$a->acquire($u->id,B::SOURCE,$id)['status']);
+        $reject(fn()=>$q->activateVerified($u->id,B::SOURCE,B::RIGHTS,[$id,$other]),'II_BLS_SERIES_PILOT_REQUIRED');
+        $reject(fn()=>$q->configure($u->id,B::SOURCE,true,B::RIGHTS),'II_BLS_VERIFIED_ACTIVATION_REQUIRED');
+        $reject(fn()=>$q->activateVerified($u->id,B::SOURCE,'Incorrect rights reference',[$id]),'II_BLS_QUEUE_RIGHTS');
+        self::assertSame([], $q->status($u->id,B::SOURCE)['jobs']);
+        $r=$q->activateVerified($u->id,B::SOURCE,B::RIGHTS,[$id]);
+        self::assertSame('VERIFIED_SCOPE_ACTIVATED',$r['status']);self::assertSame(1,$r['inserted']);self::assertSame(0,$r['requests']);
+        $r=$q->tick($u->id,B::SOURCE);
+        self::assertSame('ALREADY_STORED',$r['status']);self::assertSame(0,$r['requests']);
+        self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        self::assertSame('2025-12-27 12:00:00',$q->status($u->id,B::SOURCE)['next_due_at']);
+        $this->travel(6)->days();
+        self::assertSame('IDLE',$q->tick($u->id,B::SOURCE)['status']);
+        $this->travel(1)->days();
+        $r=$q->tick($u->id,B::SOURCE);
+        self::assertSame('STORED',$r['status']);self::assertSame(hash('sha256',$revised),$r['source_sha256']);
+        self::assertSame(hash('sha256',$raw),$a->read($u->id,B::SOURCE,$id,'2025-12-27')['source_sha256']);
+        self::assertSame(hash('sha256',$revised),$a->read($u->id,B::SOURCE,$id)['source_sha256']);
+        self::assertSame(2,DB::table('ii_market_history_evidence')->where('source',B::SOURCE)->count());
+        $this->travel(7)->days();
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,B::SOURCE)['status']);
+        $q->configure($u->id,B::SOURCE,false);
+        self::assertSame('BLOCKED_COST',$q->activateVerified($u->id,B::SOURCE,B::RIGHTS,[$id])['status']);
+        self::assertFalse($q->status($u->id,B::SOURCE)['enabled']);
+        self::assertSame('BLOCKED_COST',$q->status($u->id,B::SOURCE)['provider_status']);
+        self::assertSame(hash('sha256',$revised),$a->read($u->id,B::SOURCE,$id)['source_sha256']);
+        Http::assertSentCount(3);$this->travelBack();
+    }
 }
