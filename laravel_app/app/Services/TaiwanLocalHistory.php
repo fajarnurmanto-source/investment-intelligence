@@ -111,4 +111,30 @@ final class TaiwanLocalHistory
   });
   return ['provider_series'=>$out,'provider_errors'=>$errors,'partial'=>!empty($errors),'publication_vintage_verified'=>false,'requests'=>0,'predictive_admitted'=>false];
  }
+
+ /** Diagnose a single observed-index date without acquisition or changing cutoff. */
+ public function diagnoseDailyDate(int $owner,string $code,string $date,string $asOf):array {
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($date)||!UnifiedHistoricalMarketData::date($asOf)||$date>=$asOf||$asOf>gmdate('Y-m-d'))throw new \InvalidArgumentException('II_TAIWAN_DAILY_DIAGNOSIS_SCOPE');
+  $scope=['user_id'=>$owner,'source'=>'TWSE_DAILY_OPEN_DATA','identity'=>'MARKET@XTAI','last_date'=>$date];
+  $base=['date'=>$date,'status'=>'REVIEW_REQUIRED','source_sha256'=>null,'observed_at'=>null,'requests'=>0];
+  try{
+   $obs=app(TemporalEvidence::class)->latest($owner,'MARKET','TWSE_DAILY_OPEN_DATA',$date,$asOf);
+   if(!$obs){
+    $latest=app(TemporalEvidence::class)->latest($owner,'MARKET','TWSE_DAILY_OPEN_DATA',$date);
+    if($latest)return array_replace($base,['status'=>'OBSERVED_AFTER_CUTOFF','observed_at'=>$latest['observed_at']]);
+    // An existing archive without temporal lineage is not an absent archive.
+    if(DB::table('ii_global_price_archives')->where($scope)->exists())return $base;
+    return array_replace($base,['status'=>'NO_LOCAL_DAILY_ARCHIVE']);
+   }
+   $a=DB::table('ii_global_price_archives')->where($scope+['source_sha256'=>$obs['content_sha256']])->first();
+   if(!$a||$a->rights_reference!==TwseDailySource::RIGHTS||!hash_equals($a->payload_sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_TAIWAN_DAILY_INTEGRITY');
+   $raw=json_decode($a->payload,true,32,JSON_THROW_ON_ERROR)['raw'];
+   $r=app(TwseDailySource::class)->normalize($raw);
+   if(!hash_equals($a->source_sha256,$r['source_sha256'])||$r['date']!==$date||count($r['rows'])!==(int)$a->observations)throw new \RuntimeException('II_TAIWAN_DAILY_COUNT');
+   $sourceRows=json_decode($raw,true,24,JSON_THROW_ON_ERROR);
+   $present=in_array($code,array_column($sourceRows,'Code'),true);
+   $valid=in_array($code.'@XTAI',array_column($r['rows'],'identity'),true);
+   return array_replace($base,['status'=>$valid?'VALID_ROW_AVAILABLE':($present?'ROW_EXCLUDED_BY_VALIDATION':'ISSUER_NOT_IN_DAILY_SOURCE'),'source_sha256'=>$a->source_sha256,'observed_at'=>$obs['observed_at']]);
+  }catch(\Throwable){return $base;}
+ }
 }

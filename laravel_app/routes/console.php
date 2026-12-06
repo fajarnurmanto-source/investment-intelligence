@@ -382,6 +382,15 @@ Artisan::command('ii:taiex-history {--user=} {--as-of=} {--page=1}',function(){
  }catch(\Throwable){$this->error('II_TWSE_INDEX_HISTORY_FAILED');return 1;}
 })->purpose('Read local official TAIEX price-index snapshots; no benchmark or total-return admission');
 
+Artisan::command('ii:twse-daily-diagnosis {code} {--user=} {--date=} {--as-of=}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TAIWAN_DAILY_DIAGNOSIS_SCOPE');
+  $r=app(\App\Services\TaiwanLocalHistory::class)->diagnoseDailyDate($owner,(string)$this->argument('code'),(string)$this->option('date'),(string)$this->option('as-of'));
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
+ }catch(\Throwable){$this->error('II_TAIWAN_DAILY_DIAGNOSIS_FAILED');return 1;}
+})->purpose('Diagnose missing local TWSE price observations at a fixed cutoff without acquiring data');
+
 Artisan::command('ii:temporal-evidence {--user=} {--domain=} {--source=} {--subject=} {--as-of=} {--page=1}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);

@@ -25,7 +25,7 @@ final class InvestorTaiwanMarketComparison
         if(count($index)<2)return $base+['status'=>'HOLD_INSUFFICIENT_INDEX_DATES'];
         foreach($history['series'] as $s){
             if(!in_array($s['source'],['TWSE_DAILY','TWSE_MONTHLY'],true)||$s['integrity']!=='RAW_HASH_VERIFIED'||$s['price_basis']!=='SOURCE_REPORTED_UNVERIFIED'||$s['currency']!=='TWD')continue;
-            $c=['source'=>$s['source'],'stock_basis'=>$s['price_basis'],'index_basis'=>'PRICE_INDEX_POINTS','matched_dates'=>[],'missing_index_dates'=>[],'stock_only_dates'=>[],'measurement'=>null];
+            $c=['source'=>$s['source'],'stock_basis'=>$s['price_basis'],'index_basis'=>'PRICE_INDEX_POINTS','matched_dates'=>[],'missing_index_dates'=>[],'stock_only_dates'=>[],'daily_gap_diagnosis'=>[],'measurement'=>null];
             $stock=[];
             foreach($s['rows'] as $r){
                 if(!is_string($r['locally_observed_at']??null)||$r['locally_observed_at']>=$cutoff.' 00:00:00'||!preg_match('/^[a-f0-9]{64}$/D',(string)($r['source_sha256']??''))||!is_numeric($r['close']??null)||!is_finite((float)$r['close'])||$r['close']<=0||isset($stock[$r['date']]))throw new \RuntimeException('II_INVESTOR_COMPARISON_ROW_LINEAGE');
@@ -39,6 +39,9 @@ final class InvestorTaiwanMarketComparison
             $within=fn($d)=>$d>=$first&&$d<=$last;
             $c['missing_index_dates']=array_values(array_diff(array_filter(array_keys($index),$within),$dates));
             $c['stock_only_dates']=array_values(array_diff(array_filter(array_keys($stock),$within),$dates));
+            if($s['source']==='TWSE_DAILY')foreach($c['missing_index_dates'] as $date){
+                $c['daily_gap_diagnosis'][]=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,substr($identity,0,4),$date,$cutoff);
+            }
             if($c['missing_index_dates']||$c['stock_only_dates']){$base['comparisons'][]=$c+['status'=>'HOLD_UNMATCHED_OBSERVED_DATES'];continue;}
             $sp=100*((float)$stock[$last]['close']/(float)$stock[$first]['close']-1);
             $ip=100*($index[$last]/$index[$first]-1);

@@ -25,7 +25,7 @@
 </form>
 <p class="caption">Negara kantor pusat, domisili hukum, dan lokasi bursa berbeda. Negara yang belum diketahui tidak diasumsikan. Sektor, horizon, modal dan risiko akan digunakan setelah fitur terkait terintegrasi; belum memengaruhi hasil ini.</p>
 </section>
-@foreach($errors as $error)<p class="boundary">{{ $error }}</p>@endforeach
+@foreach($catalogErrors as $error)<p class="boundary">{{ $error }}</p>@endforeach
 <section class="panel" aria-labelledby="investor-list">
 <h2 id="investor-list">2. Kandidat untuk diteliti</h2>
 @if($result!==null)
@@ -48,6 +48,18 @@
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
 <p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
 <p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
+<details class="panel" @if($caseErrors->isNotEmpty()) open @endif><summary>Simpan sebagai kasus riset</summary>
+<p class="caption">Simpan evaluasi lokal terbaru beserta hipotesis Anda. Hasil tidak diperbarui diam-diam; kasus bukan rekomendasi investasi.</p>
+<form method="POST" action="{{ route('ii.investor.save-case') }}">
+@csrf
+@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+<div class="field"><label for="case-title">Judul penelitian</label><input id="case-title" name="title" required maxlength="120" value="{{ $caseForm['title']??('Riset '.$detail['candidate']['identity']) }}"></div>
+<div class="field"><label for="case-thesis">Hipotesis atau pertanyaan penelitian (opsional)</label><textarea id="case-thesis" name="thesis" maxlength="1000" rows="3">{{ $caseForm['thesis']??'' }}</textarea></div>
+<button type="submit">Simpan kasus riset</button>
+</form>
+@foreach($caseErrors->all() as $message)<p class="error" role="alert">{{ $message }}</p>@endforeach
+<p><a href="{{ route('ii.real-cases.index') }}">Buka kasus riset emiten nyata</a></p>
+</details>
 
 <div class="evidence">
 <article><h3>Harga historis</h3>
@@ -107,6 +119,13 @@
 <details><summary>Jejak tanggal dan harga</summary><p>Saham: {{ $m['stock_start'] }} → {{ $m['stock_end'] }} TWD; indeks: {{ $m['index_start'] }} → {{ $m['index_end'] }} poin.</p><p class="caption">{{ implode(', ',$c['matched_dates']) }}</p><p class="caption hash">Arsip saham awal: {{ $m['stock_start_sha256'] }}<br>Arsip saham akhir: {{ $m['stock_end_sha256'] }}</p></details>
 @elseif($c['status']==='HOLD_UNMATCHED_OBSERVED_DATES')
 <p class="caption">Tanggal di dalam rentang tidak cocok; perbandingan ditahan.</p>
+@if($c['missing_index_dates'])<p class="caption">Tanggal indeks tanpa harga saham: {{ implode(', ',$c['missing_index_dates']) }}.</p>@endif
+@if($c['stock_only_dates'])<p class="caption">Tanggal harga saham tanpa indeks: {{ implode(', ',$c['stock_only_dates']) }}.</p>@endif
+@foreach($c['daily_gap_diagnosis']??[] as $gap)
+@php($gapLabels=['NO_LOCAL_DAILY_ARCHIVE'=>'Arsip harian belum tersimpan','OBSERVED_AFTER_CUTOFF'=>'Arsip baru diketahui setelah cutoff','ISSUER_NOT_IN_DAILY_SOURCE'=>'Saham tidak terdapat pada publikasi sumber','ROW_EXCLUDED_BY_VALIDATION'=>'Baris sumber tidak lolos pemeriksaan harga','VALID_ROW_AVAILABLE'=>'Baris tersedia; perlu pemeriksaan pembaca riwayat','REVIEW_REQUIRED'=>'Integritas arsip perlu diperiksa'])
+<p class="caption">{{ $gap['date'] }}: {{ $gapLabels[$gap['status']]??'Perlu pemeriksaan' }}.</p>
+@endforeach
+<p class="caption">Tidak mengisi tanggal kosong dengan harga perkiraan. Publikasi harian terbaru tidak dapat menggantikan arsip historis tanggal yang hilang.</p>
 @else<p class="caption">Belum ada minimal dua tanggal harga yang sama.</p>@endif
 @empty<p>Belum tersedia kombinasi harga saham dan indeks yang dapat diperiksa pada batas informasi ini.</p>@endforelse
 @if($mc['index_evidence'])<details><summary>Jejak indeks resmi</summary><p class="caption">Cutoff UTC: {{ $mc['as_of'] }} · diamati {{ $mc['index_evidence']['acquired_at'] }} UTC.</p><p class="caption hash">{{ $mc['index_evidence']['source_sha256'] }}</p><p class="caption hash">{{ $mc['index_evidence']['source_url'] }}</p></details>@endif

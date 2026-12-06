@@ -29,12 +29,35 @@ final class InvestorJourneyController extends Controller
             'price_source'=>['nullable','string','max:32'],
             'export'=>['nullable','in:dossier'],
         ]);
+        $saving=$request->isMethod('post');
+        // Render invalid case forms in the same response, rather than relying
+        // on session flash surviving a second request. Never save invalid input.
+        $caseInput=null;$caseErrors=new \Illuminate\Support\MessageBag();$caseForm=[];
+        if($saving){
+            $validator=\Illuminate\Support\Facades\Validator::make($request->only(['title','thesis']),[
+                'title'=>'required|string|max:120','thesis'=>'nullable|string|max:1000',
+            ],[
+                'title.required'=>'Judul penelitian wajib diisi.',
+                'title.string'=>'Judul penelitian harus berupa teks.',
+                'title.max'=>'Judul penelitian maksimal 120 karakter.',
+                'thesis.string'=>'Hipotesis harus berupa teks.',
+                'thesis.max'=>'Hipotesis maksimal 1000 karakter.',
+            ]);
+            if($validator->fails()){
+                $caseErrors=$validator->errors();
+                foreach(['title'=>120,'thesis'=>1000] as $field=>$limit){
+                    $value=$request->input($field);
+                    $caseForm[$field]=is_string($value)&&mb_strlen($value)<=$limit?$value:'';
+                }
+            }else $caseInput=$validator->validated();
+        }
+        abort_if($saving&&isset($input['export']),422);
         $q=trim($input['q']??'');$basis=$input['country_basis']??'headquarters';
         $country=$input['country']??'ALL';$page=(int)($input['page']??1);
         abort_unless(IssuerCountryContext::validFilter($basis,$country)&&strlen($q)<=128&&preg_match('//u',$q),422);
-        $result=null;$detail=null;$errors=[];
+        $result=null;$detail=null;$catalogErrors=[];
         try{$result=$catalog->countrySearch($owner,$q,$basis,$country,$page);}
-        catch(\Throwable){$errors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
+        catch(\Throwable){$catalogErrors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
         $selected=$input['identity']??null;
         abort_if((isset($input['event'])||isset($input['price_source']))&&($selected===null||$result===null),422);
         if($result!==null&&$selected!==null){
@@ -103,13 +126,23 @@ final class InvestorJourneyController extends Controller
                 try{$detail['reviewed_financials']=app(\App\Services\InvestorReviewedFinancials::class)->inspect($financialEvidence['Laba rugi']??[],$financialEvidence['Neraca']??[]);}catch(\Throwable){$detail['errors'][]='Dasar laporan keuangan perlu diperiksa.';}
             }
         }
+        if($saving){
+            abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
+        }
+        if($saving&&$caseErrors->isEmpty()){
+            try{$id=app(\App\Services\InvestorResearchCases::class)->create($owner,$detail,$caseInput['title'],$caseInput['thesis']??'');}
+            catch(\InvalidArgumentException $e){if($e->getMessage()==='II_REAL_CASE_INPUT')abort(422,'Judul atau hipotesis tidak valid.');throw $e;}
+            catch(\RuntimeException $e){if($e->getMessage()==='II_REAL_CASE_CAPACITY')abort(409,'Batas 200 kasus tercapai. Kasus lama tidak dihapus otomatis.');throw $e;}
+            return redirect()->route('ii.real-cases.show',['id'=>$id]);
+        }
         if(($input['export']??null)==='dossier'){
             abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
             return app(\App\Services\InvestorDossierExport::class)->response($owner,$detail);
         }
         return response()->view('ii.investor',[
-            'q'=>$q,'basis'=>$basis,'country'=>$country,'page'=>$page,'result'=>$result,'detail'=>$detail,'errors'=>$errors,
+            'q'=>$q,'basis'=>$basis,'country'=>$country,'page'=>$page,'result'=>$result,'detail'=>$detail,'catalogErrors'=>$catalogErrors,
             'countryLabels'=>IssuerCountryContext::LABELS,'basisLabels'=>IssuerCountryContext::BASIS,
-        ])->header('Cache-Control','private, no-store')->header('X-Content-Type-Options','nosniff');
+            'caseErrors'=>$caseErrors,'caseForm'=>$caseForm,
+        ],$caseErrors->isNotEmpty()?422:200)->header('Cache-Control','private, no-store')->header('X-Content-Type-Options','nosniff');
     }
 }
