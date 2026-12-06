@@ -121,9 +121,12 @@ final class ExtendedMarketHistory
             $key=['user_id'=>$owner,'source'=>$source,'identity'=>$id];$q=DB::table('ii_market_history_runs')->where($key);$run=$q->first();
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
             DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addDay()]);
+            $stage='TRANSPORT';
             try{
                 $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['max']);
+                $stage='NORMALIZATION';
                 $r=self::normalize($source,$id,$raw);
+                $stage='PERSISTENCE';
                 DB::transaction(function()use($key,$spec,$raw,$r){
                     $observed=now('UTC')->format('Y-m-d H:i:s');
                     DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>$observed]);
@@ -134,7 +137,11 @@ final class ExtendedMarketHistory
             }catch(\Throwable $e){
                 $status=in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED'],true)?$e->getMessage():'RETRY';
                 $q->update(['status'=>$status,'next_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay()]);
-                return ['status'=>$status,'requests'=>1,'local_available'=>$local!==null,'reason'=>preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():$status];
+                $reason=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():$status;
+                $httpStatus=$stage==='TRANSPORT'&&in_array($e->getMessage(),['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP'],true)&&is_int($e->getCode())&&$e->getCode()>=100&&$e->getCode()<=599?$e->getCode():null;
+                $diagnostic=['source'=>$source,'failure_stage'=>$stage,'reason'=>$reason,'http_status'=>$httpStatus,'status'=>$status,'next_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay()->format('Y-m-d H:i:s')];
+                \Illuminate\Support\Facades\Log::warning('II_EXTENDED_ACQUISITION_FAILED',$diagnostic);
+                return $diagnostic+['requests'=>1,'local_available'=>$local!==null];
             }
         });
     }

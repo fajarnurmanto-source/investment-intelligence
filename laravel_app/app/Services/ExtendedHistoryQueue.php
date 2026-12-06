@@ -153,6 +153,8 @@ final class ExtendedHistoryQueue
                     if($local&&$local['acquired_at']>now('UTC')->subDay()->format('Y-m-d H:i:s')){
                         $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
                     }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
+                }elseif($source===FinMindDatedRecovery::SOURCE){
+                    $r=app(FinMindDatedRecovery::class)->acquire($owner,$j->identity,true);
                 }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;

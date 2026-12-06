@@ -35,11 +35,11 @@ final class FinMindDatedRecovery
             (clone $dated)->whereIn('status',['PENDING','STORED','WAIT_QUOTA','ACCESS_DENIED'])->where('next_at','>',now('UTC'))->exists())return 'COOLDOWN';
         return null;
     }
-    public function acquire(int $owner,string $id):array
+    public function acquire(int $owner,string $id,bool $requireObserved=false):array
     {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FINMIND_DATED_OWNER');
         $s=self::spec($id);
-        return Cache::lock('ii-finmind-history-global',120)->block(2,function()use($owner,$id,$s){
+        return Cache::lock('ii-finmind-history-global',120)->block(2,function()use($owner,$id,$s,$requireObserved){
             if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FINMIND_DATED_OWNER');
             $archive=app(ExtendedMarketHistory::class);
             if($local=$archive->read($owner,self::SOURCE,$id))return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>1,'source_sha256'=>$local['source_sha256']];
@@ -55,6 +55,11 @@ final class FinMindDatedRecovery
             $r=app(TaiwanLocalHistory::class)->at($owner,$s['code'],$s['date'],$s['date'],now('UTC')->addDay()->toDateString());
             if($r['provider_errors'])return ['status'=>'REVIEW_REQUIRED','requests'=>0];
             foreach($r['provider_series'] as $v)if($v['rows'])return ['status'=>'LOCAL_COVERAGE_EXISTS','requests'=>0];
+            // Local absence is not proof of a trading session. Recheck the
+            // current reference originals before spending any provider quota.
+            try{$eligibility=app(TaiwanMarketCoverage::class)->dispatchEvidence($owner,$id,$requireObserved);}
+            catch(\Throwable){return ['status'=>'REVIEW_REQUIRED','reason'=>'II_TAIWAN_DISPATCH_REFERENCE_REVIEW','requests'=>0];}
+            if($eligibility['status']!=='ELIGIBLE')return ['status'=>'REVIEW_REQUIRED','reason'=>$eligibility['status'],'requests'=>0];
             DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>now('UTC')->addMinutes(5)]);
             try{
                 $raw=app(GlobalProviderTransport::class)->publicBytes($s['url'],$s['max']);

@@ -13,6 +13,32 @@ final class TaiwanMarketCoverage
         $h=$verifiedHistory??app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$asOf);
         if($h['identity']!==$identity||$h['from']!==$from||$h['to']!==$to||$h['as_of']!==$asOf)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
         $archive=app(OfficialMarketReferenceArchive::class);
+        [$index,$errors,$referenceErrors,$referenceCoverage,$versionsExamined,$totalVersions]=$this->indexEvidence($owner,$from,$to,$asOf);
+        $coverage=[];$available=[];
+        foreach($h['series'] as $s){
+            if($s['integrity']!=='RAW_HASH_VERIFIED')continue;
+            foreach($s['rows'] as $row)$available[$row['date']][]=$s['source'];
+            $coverage[]=['source'=>$s['source'],'observations'=>$s['observations'],'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'missing_observed_index_dates'=>array_values(array_diff(array_keys($index),array_column($s['rows'],'date')))];
+        }
+        $gaps=[];$jobs=[];
+        foreach($index as $date=>$v){
+            if(isset($errors[$date]))continue;
+            if(isset($available[$date]))continue; // Any verified local source before cutoff: do not spend quota.
+            $diagnosis=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,$m[1],$date,$asOf);
+            $status=$diagnosis['status'];
+            $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
+            if(!$h['source_errors']&&!$referenceErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
+        }
+        $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
+        if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+
+    /** A bounded local scan, shared by historical planning and operational dispatch.
+     * Null cutoff means currently observed originals; not a historical vintage. */
+    private function indexEvidence(int $owner,string $from,string $to,?string $asOf):array
+    {
+        $archive=app(OfficialMarketReferenceArchive::class);
         $index=[];$errors=[];$referenceErrors=[];$referenceCoverage=[];
         // Both official index sources already have independent immutable archive
         // versions. Reuse them locally; neither is a complete security calendar.
@@ -52,24 +78,28 @@ final class TaiwanMarketCoverage
             $versionsExamined+=$examined;$totalVersions+=$total;
         }
         ksort($index);
-        $coverage=[];$available=[];
-        foreach($h['series'] as $s){
-            if($s['integrity']!=='RAW_HASH_VERIFIED')continue;
-            foreach($s['rows'] as $row)$available[$row['date']][]=$s['source'];
-            $coverage[]=['source'=>$s['source'],'observations'=>$s['observations'],'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'missing_observed_index_dates'=>array_values(array_diff(array_keys($index),array_column($s['rows'],'date')))];
+        return [$index,$errors,$referenceErrors,$referenceCoverage,$versionsExamined,$totalVersions];
+    }
+    /** Recheck queued recovery using current originals, including observations
+     * received after planning. Manual explicit acquisitions may lack an observed
+     * index date, but no acquisition may override a known conflict or corrupt source. */
+    public function dispatchEvidence(int $owner,string $identity,bool $requireObserved):array
+    {
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
+        $spec=FinMindDatedRecovery::spec($identity);$date=$spec['date'];
+        [$index,$conflicts,$errors]=$this->indexEvidence($owner,$date,$date,null);
+        $status='ELIGIBLE';
+        if($errors)$status='INDEX_REFERENCE_REVIEW';
+        elseif(isset($conflicts[$date]))$status='INDEX_VERSION_CONFLICT';
+        else{
+            $schedule=app(OfficialMarketReferenceArchive::class)->read($owner,TwseTradingSchedule::SOURCE,'ALL');
+            if($schedule){
+                if($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded'])$status='SCHEDULE_REFERENCE_REVIEW';
+                foreach($schedule['rows'] as $row)if($row['date']===$date&&$row['kind']==='SCHEDULED_NO_TRADING')$status='SCHEDULED_NO_TRADING';
+            }
+            if($status==='ELIGIBLE'&&$requireObserved&&!isset($index[$date]))$status='OBSERVED_INDEX_DATE_REQUIRED';
         }
-        $gaps=[];$jobs=[];
-        foreach($index as $date=>$v){
-            if(isset($errors[$date]))continue;
-            if(isset($available[$date]))continue; // Any verified local source before cutoff: do not spend quota.
-            $diagnosis=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,$m[1],$date,$asOf);
-            $status=$diagnosis['status'];
-            $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
-            if(!$h['source_errors']&&!$referenceErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
-        }
-        $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
-        if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['status'=>$status,'date'=>$date,'requests'=>0,'historical_identity_verified'=>false];
     }
 
     /** Seed from an explicitly enabled prospective research plan and a bounded

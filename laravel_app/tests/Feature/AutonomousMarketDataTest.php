@@ -141,12 +141,24 @@ final class AutonomousMarketDataTest extends TestCase
         $initial=$planner->inspect($u->id,'2330@XTAI',$d0,$d1,now('UTC')->toDateString());
         self::assertSame([$d1],$initial['observed_index_dates']);
         self::assertSame(['2330:'.$d1],$initial['recovery_candidates']);
+        // Seed from the first observation, then introduce a contradictory
+        // source before dispatch on the same UTC day.
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>str_replace('-','',$d0),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $q=app(ExtendedHistoryQueue::class);
+        $q->seed($u->id,Dated::SOURCE,['2330:'.$d1]);
+        $q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
         self::assertSame('STORED',$archive->acquire($u->id,TwseIndexObservation::SOURCE,'ALL',TwseIndexObservation::RIGHTS)['status']);
+        $dispatch=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('REVIEW_REQUIRED',$dispatch['status']);
+        self::assertSame('INDEX_VERSION_CONFLICT',$dispatch['reason']);
+        self::assertSame(0,$dispatch['requests']);
+        self::assertSame(1,(int)$q->status($u->id,Dated::SOURCE)['jobs']['REVIEW_REQUIRED']);
         $this->travelBack();
         $reconciled=$planner->inspect($u->id,'2330@XTAI',$d0,$d1,$today->toDateString());
         self::assertSame([$d0,$d1],$reconciled['observed_index_dates']);
         self::assertSame('INDEX_VERSION_CONFLICT',$reconciled['index_conflicts'][$d1]);
-        self::assertSame(['2330:'.$d0],$reconciled['recovery_candidates']);
+        self::assertSame([],$reconciled['recovery_candidates']);
+        self::assertSame('OBSERVED_INDEX_DATE_REQUIRED',$planner->dispatchEvidence($u->id,'2330:'.$today->copy()->subDays(10)->toDateString(),true)['status']);
         self::assertSame(0,$reconciled['requests']);
         self::assertFalse($reconciled['calendar_complete_verified']);
         self::assertFalse($reconciled['predictive_admitted']);

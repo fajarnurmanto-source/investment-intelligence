@@ -30,9 +30,9 @@ final class PublicAcquisitionTransportTest extends TestCase
     }
     public function test_statuses_remain_distinguishable():void{
         Http::fake([self::URL=>Http::sequence()->push('',402)->push('',429)->push('',403)->push('',302)]);
-        foreach(['BLOCKED_COST','WAIT_QUOTA','ACCESS_DENIED','II_PUBLIC_TRANSPORT_HTTP'] as $expected){
+        foreach([402=>'BLOCKED_COST',429=>'WAIT_QUOTA',403=>'ACCESS_DENIED',302=>'II_PUBLIC_TRANSPORT_HTTP'] as $code=>$expected){
             try{app(GlobalProviderTransport::class)->publicBytes(self::URL,100);$this->fail('Expected failure');}
-            catch(\RuntimeException $e){$this->assertSame($expected,$e->getMessage());}
+            catch(\RuntimeException $e){$this->assertSame($expected,$e->getMessage());$this->assertSame($code,$e->getCode());}
         }
         Http::assertSentCount(4);
     }

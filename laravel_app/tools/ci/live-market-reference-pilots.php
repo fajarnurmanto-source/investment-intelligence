@@ -51,7 +51,7 @@ foreach ([
 $source=EcbReferenceRates::SOURCE;$id='CNY';
 $result=$history->acquire($owner,$source,$id);
 if($result['status']!=='STORED'){
-    $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests'])));
+    $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','failure_stage','http_status','next_at'])));
 }else{
     $r=$history->read($owner,$source,$id);
     if(!$r||$result['requests']!==1||$r['observations']<1||$r['source_sha256']!==$result['source_sha256']||

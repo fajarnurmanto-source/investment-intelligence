@@ -35,10 +35,18 @@ final class GlobalProviderTransport
         ]))->connectTimeout(10)->timeout(45)->get($url);
         $body=$response->toPsrResponse()->getBody();
         try {
-            if ($response->status()===402) throw new \RuntimeException('BLOCKED_COST');
-            if ($response->status()===429) throw new \RuntimeException('WAIT_QUOTA');
-            if (in_array($response->status(), [401,403], true)) throw new \RuntimeException('ACCESS_DENIED');
-            if ($response->status()!==200) throw new \RuntimeException('II_PUBLIC_TRANSPORT_HTTP');
+            if ($response->status()!==200) {
+                $code=$response->status();
+                $reason=match(true){
+                    $code===402=>'BLOCKED_COST',
+                    $code===429=>'WAIT_QUOTA',
+                    in_array($code,[401,403],true)=>'ACCESS_DENIED',
+                    default=>'II_PUBLIC_TRANSPORT_HTTP',
+                };
+                // Preserve the established reason contract, attach only numeric
+                // status. Never log Location, body, cookies or provider headers.
+                throw new \RuntimeException($reason,$code);
+            }
             $length=$response->header('Content-Length');
             if (is_string($length) && ctype_digit($length) && (float)$length>$maxBytes) {
                 throw new \RuntimeException('II_PUBLIC_TRANSPORT_SIZE');
