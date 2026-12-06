@@ -19,7 +19,6 @@ final class OfficialMarketReferenceArchive
   if($source==='TWSE_ISSUER_PROFILES'&&$subject==='ALL')return IssuerReferenceProfiles::TWSE_URL;
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
-  if($source===TwseMaterialNotices::SOURCE&&$rights!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&$subject==='ALL')return TwseMonthlyRevenueEvidence::URL;
   if($source===TwseIndexObservation::SOURCE&&$subject==='ALL')return TwseIndexObservation::URL;
   if($source===TwseDailyIndexCloses::SOURCE&&$subject==='ALL')return TwseDailyIndexCloses::URL;
@@ -99,6 +98,7 @@ final class OfficialMarketReferenceArchive
   if($source===TwseBalanceEvidence::SOURCE&&$rights!==TwseBalanceEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_BALANCE_PILOT_SCOPE');
   if($source===TwseDailyIndexCloses::SOURCE&&$rights!==TwseDailyIndexCloses::RIGHTS)throw new \InvalidArgumentException('II_TWSE_INDEX_CLOSE_PILOT_SCOPE');
   if($source===TwseIndexObservation::SOURCE&&$rights!==TwseIndexObservation::RIGHTS)throw new \InvalidArgumentException('II_TWSE_INDEX_OPEN_PILOT_SCOPE');
+  if($source===TwseMaterialNotices::SOURCE&&$rights!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
