@@ -27,8 +27,8 @@
 @endforeach
 </tbody></table></div>
 <p class="caption">Bukti batch mencatat jalur perintah, bukan pengesahan scheduler sistem operasi.</p>
-<div class="tablewrap"><table><thead><tr><th>Antrean historis</th><th>Kebijakan</th><th>Pekerjaan tersimpan</th></tr></thead><tbody>
-@foreach($r['queues'] as $source=>$q)<tr><td>{{ $source }}</td><td>{{ $q===null?'Perlu ditinjau':($q['enabled']?'Aktif':'Nonaktif') }}</td><td>@foreach(($q['jobs'] ?? []) as $state=>$count){{ $state }}: {{ $count }} · @endforeach</td></tr>@endforeach
+<div class="tablewrap"><table><thead><tr><th>Antrean historis</th><th>Kebijakan</th><th>Pekerjaan tersimpan</th><th>Jadwal berikutnya (UTC)</th></tr></thead><tbody>
+@foreach($r['queues'] as $source=>$q)<tr><td>{{ $source }}</td><td>{{ $q===null?'Perlu ditinjau':($q['enabled']?'Aktif':'Nonaktif') }} @if(($q['provider_status']??null)==='BLOCKED_COST') · Biaya dihentikan @endif</td><td>@foreach(($q['jobs'] ?? []) as $state=>$count){{ $state }}: {{ $count }} · @endforeach</td><td>{{ !empty($q['enabled'])?($q['next_due_at']??'Belum ada jadwal'):'Nonaktif' }} @if(!empty($q['enabled'])&&!empty($q['policy_next_at']))<br><span class="caption">Batas kebijakan: {{ $q['policy_next_at'] }}</span>@endif</td></tr>@endforeach
 </tbody></table></div>
 </section>
 <section class="panel"><h2>Penelitian prospektif</h2>

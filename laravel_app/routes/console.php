@@ -326,7 +326,7 @@ Artisan::command('ii:market-reference {action : import|read|candidate|candidates
  }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Import reference coverage, read provenance and browse bulk market candidates');
 
-Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=} {--identities=}',function(){
+Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verified|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=} {--identities=}',function(){
  try{
   $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
   if($a==='scheduled'){
@@ -348,6 +348,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
   $r=match($a){
    'seed'=>$s->seed($owner,$source,$this->option('identities')===null?null:explode(',',(string)$this->option('identities'))),
    'enable','disable'=>$s->configure($owner,$source,$a==='enable',(string)$this->option('rights-reference')),
+   'activate-verified'=>$s->activateVerified($owner,$source,(string)$this->option('rights-reference'),$this->option('identities')===null?null:explode(',',(string)$this->option('identities'))),
    'tick'=>$s->tick($owner,$source),
    'status'=>$s->status($owner,$source),
    default=>throw new \InvalidArgumentException('II_EXTENDED_QUEUE_ACTION')

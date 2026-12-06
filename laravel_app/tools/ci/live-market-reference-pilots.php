@@ -27,6 +27,17 @@ $queue=app(ExtendedHistoryQueue::class);
 $receipt=function(string $source,string $status,array $detail):void{
     echo 'II_GAP01_LIVE_PILOT '.json_encode(['source'=>$source,'acceptance'=>$status]+$detail,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
 };
+$continuity=function(string $source,string $rights,?array $ids,string $sha)use($owner,$queue,$receipt):void{
+    $activation=$queue->activateVerified($owner,$source,$rights,$ids);
+    if($activation['status']!=='VERIFIED_SCOPE_ACTIVATED'||$activation['requests']!==0)throw new RuntimeException('II_LIVE_CONTINUITY_ACTIVATION');
+    $r=$queue->tick($owner,$source);
+    $status=$queue->status($owner,$source);
+    if($r['status']!=='ALREADY_STORED'||$r['requests']!==0||$r['source_sha256']!==$sha||
+        !$status['enabled']||($status['jobs']['STORED']??0)!=1||!$status['next_due_at'])throw new RuntimeException('II_LIVE_CONTINUITY_REUSE');
+    $queue->configure($owner,$source,false);
+    if($queue->tick($owner,$source)['status']!=='DISABLED')throw new RuntimeException('II_LIVE_CONTINUITY_DISABLE');
+    $receipt($source.($ids?':'.implode(',',$ids):''),'CONTINUITY_REUSE_VERIFIED',['source_sha256'=>$sha,'next_due_at'=>$status['next_due_at'],'requests'=>0,'disabled_after_check'=>true,'trading_authorized'=>false]);
+};
 foreach ([
     'TWSE_LISTINGS'=>CorporateLifecycleSources::TWSE_RIGHTS['TWSE_LISTINGS'],
     TwseTradingSchedule::SOURCE=>TwseTradingSchedule::RIGHTS,
@@ -47,6 +58,7 @@ foreach ([
         foreach($r['rows'] as $row)if($row['effective_date']!==null||$row['historical_security_id']!==null||$row['executed_verified']!==false)throw new RuntimeException('II_LIVE_LISTING_BOUNDARY');
     }
     $receipt($source,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'historical_identity_verified'=>false,'calendar_complete_verified'=>false,'trading_authorized'=>false]);
+    $continuity($source,$rights,null,$r['source_sha256']);
 }
 $source=EcbReferenceRates::SOURCE;$id='CNY';
 $result=$history->acquire($owner,$source,$id);
@@ -62,5 +74,6 @@ if($result['status']!=='STORED'){
         $queue->seed($owner,$source,[$id])['inserted']!==1||
         $queue->status($owner,$source)['enabled'])throw new RuntimeException('II_LIVE_ECB_PARITY');
     $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>$r['rows'][array_key_last($r['rows'])]['date'],'predictive_admitted'=>false,'trading_authorized'=>false]);
+    $continuity($source,EcbReferenceRates::RIGHTS,[$id],$r['source_sha256']);
 }
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

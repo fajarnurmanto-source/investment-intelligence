@@ -174,4 +174,38 @@ final class EcbReferenceRatesTest extends TestCase {
   Http::assertSentCount(1);
   $this->travelBack();
  }
+
+ public function test_verified_activation_preserves_existing_scope_and_provider_stop():void{
+  $u=$this->owner();
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+  $q=app(ExtendedHistoryQueue::class);$a=app(ExtendedMarketHistory::class);
+  Http::fake([EcbReferenceRates::url('CNY')=>Http::response($this->csv('CNY','7.4200'))]);
+  $denied=null;
+  try{$q->activateVerified($u->id,'ECB_EXR',EcbReferenceRates::RIGHTS,['CNY']);}catch(\InvalidArgumentException $e){$denied=$e->getMessage();}
+  self::assertSame('II_ECB_SERIES_PILOT_REQUIRED',$denied);
+  self::assertDatabaseCount('ii_extended_history_jobs',0);
+  self::assertDatabaseCount('ii_extended_history_policies',0);
+  Http::assertNothingSent();
+  self::assertSame('STORED',$a->acquire($u->id,'ECB_EXR','CNY')['status']);
+  $q->seed($u->id,'ECB_EXR');
+  $denied=null;
+  try{$q->activateVerified($u->id,'ECB_EXR',EcbReferenceRates::RIGHTS,['CNY']);}catch(\InvalidArgumentException $e){$denied=$e->getMessage();}
+  self::assertSame('II_VERIFIED_ACTIVATION_EXISTING_SCOPE',$denied);
+  self::assertFalse($q->status($u->id,'ECB_EXR')['enabled']);
+  self::assertDatabaseCount('ii_extended_history_jobs',3);
+  DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'ECB_EXR'])->delete();
+  $r=$q->activateVerified($u->id,'ECB_EXR',EcbReferenceRates::RIGHTS,['CNY']);
+  self::assertSame('VERIFIED_SCOPE_ACTIVATED',$r['status']);self::assertSame(1,$r['inserted']);
+  self::assertSame('ALREADY_STORED',$q->tick($u->id,'ECB_EXR')['status']);
+  $before=DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'ECB_EXR'])->first();
+  self::assertSame(0,$q->activateVerified($u->id,'ECB_EXR',EcbReferenceRates::RIGHTS,['CNY'])['inserted']);
+  self::assertEquals($before,DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>'ECB_EXR'])->first());
+  self::assertNotNull($q->status($u->id,'ECB_EXR')['next_due_at']);
+  $q->configure($u->id,'ECB_EXR',false);
+  DB::table('ii_market_history_runs')->where(['user_id'=>$u->id,'source'=>'ECB_EXR','identity'=>'CNY'])->update(['status'=>'BLOCKED_COST','next_at'=>null]);
+  self::assertSame('BLOCKED_COST',$q->activateVerified($u->id,'ECB_EXR',EcbReferenceRates::RIGHTS,['CNY'])['status']);
+  self::assertFalse($q->status($u->id,'ECB_EXR')['enabled']);
+  Http::assertSentCount(1);
+  $this->travelBack();
+ }
 }

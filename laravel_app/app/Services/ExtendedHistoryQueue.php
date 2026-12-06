@@ -47,6 +47,39 @@ final class ExtendedHistoryQueue
             return ['status'=>'CONFIGURED','enabled'=>$enabled,'requests'=>0];
         });
     }
+    /** One explicit opt-in operation for qualified new reference scopes.
+     * Seed and enable atomically, with no acquisition and no resetting jobs.
+     * A disabled policy must not revive unselected existing jobs. */
+    public function activateVerified(int $owner,string $source,string $rights,?array $selected=null):array{
+        $this->owner($owner);$this->source($source);
+        if(!in_array($source,['TWSE_LISTINGS',TwseTradingSchedule::SOURCE,EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SOURCE');
+        return $this->lock($owner,$source)->block(2,function()use($owner,$source,$rights,$selected){
+            $this->owner($owner);
+            return DB::transaction(function()use($owner,$source,$rights,$selected){
+                $key=['user_id'=>$owner,'source'=>$source];
+                $old=DB::table('ii_extended_history_policies')->where($key)->first();
+                $referenceBlocked=$this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists();
+                if(($old->status??null)==='BLOCKED_COST'||$referenceBlocked||$this->extendedCostBlocked($source))return ['status'=>'BLOCKED_COST','enabled'=>(bool)($old->enabled??false),'requests'=>0];
+                if($source===EcbReferenceRates::SOURCE){
+                    if($rights!==EcbReferenceRates::RIGHTS||$selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>count(EcbReferenceRates::CURRENCIES)||count(array_unique($selected,SORT_REGULAR))!==count($selected))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SCOPE');
+                    foreach($selected as $id){
+                        if(!is_string($id))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SCOPE');
+                        $this->ecbPilot($owner,$id);
+                    }
+                    $ids=$selected;
+                }else{
+                    if($selected!==null||$this->referencePilot($owner,$source)['rights_reference']!==$rights)throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SCOPE');
+                    $ids=['ALL'];
+                }
+                $jobs=DB::table('ii_extended_history_jobs')->where($key);
+                if($jobs->whereNotIn('identity',$ids)->exists()&&!($old->enabled??false))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_EXISTING_SCOPE');
+                if(($old->enabled??false)&&$old->rights_reference!==$rights)throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_RIGHTS');
+                $seed=$this->seed($owner,$source,$selected);
+                DB::table('ii_extended_history_policies')->updateOrInsert($key,['enabled'=>true,'rights_reference'=>$rights,'status'=>$old->status??'READY','next_at'=>$old->next_at??null]);
+                return ['status'=>'VERIFIED_SCOPE_ACTIVATED','enabled'=>true,'source'=>$source,'identities'=>$ids,'inserted'=>$seed['inserted'],'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+            });
+        });
+    }
     private function ecbPilot(int $owner,string $id):array{
         EcbReferenceRates::url($id);
         $local=app(ExtendedMarketHistory::class)->read($owner,EcbReferenceRates::SOURCE,$id);
@@ -185,6 +218,6 @@ final class ExtendedHistoryQueue
     public function status(int $owner,string $source):array{
         $this->owner($owner);$this->source($source);$key=['user_id'=>$owner,'source'=>$source];
         $p=DB::table('ii_extended_history_policies')->where($key)->first();
-        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>($this->extendedCostBlocked($source)||($this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()))?'BLOCKED_COST':($p->status??'DISABLED'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
+        return ['source'=>$source,'enabled'=>(bool)($p->enabled??false),'provider_status'=>($this->extendedCostBlocked($source)||($this->isReference($source)&&DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()))?'BLOCKED_COST':($p->status??'DISABLED'),'policy_next_at'=>$p->next_at??null,'next_due_at'=>DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',['QUEUED','RETRY','PENDING','STORED'])->whereNotNull('next_at')->min('next_at'),'jobs'=>DB::table('ii_extended_history_jobs')->where($key)->selectRaw('status,count(*) as count')->groupBy('status')->pluck('count','status')->all(),'requests'=>0,'predictive_admitted'=>false];
     }
 }
