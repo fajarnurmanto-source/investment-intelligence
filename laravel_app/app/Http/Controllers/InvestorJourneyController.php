@@ -63,7 +63,7 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'market_coverage'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'issuer_lifecycle'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'market_coverage'=>null,'historical_action_review'=>null,'linked_bulk'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'issuer_lifecycle'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -76,6 +76,14 @@ final class InvestorJourneyController extends Controller
                         $last=$s['rows'][array_key_last($s['rows'])];
                         return array_intersect_key($s,array_flip(['source','price_basis','currency','integrity','locally_observed_at','observations','first_date','last_date']))+['close'=>$last['close'],'last_source_sha256'=>$last['source_sha256']];
                     },$h['series'])];
+                    try{$detail['historical_action_review']=app(UnifiedHistoricalMarketData::class)->actionReview($owner,$h);}
+                    catch(\Throwable){$detail['errors'][]='Penyesuaian historis perlu diperiksa.';}
+                    // Pinned constituent data ends in Aug 2025; expose a
+                    // separate historical sample rather than imply recent prices.
+                    $end=min($h['to'],'2025-08-22');
+                    $start=(new \DateTimeImmutable($end))->modify('-119 days')->format('Y-m-d');
+                    try{$detail['linked_bulk']=app(UnifiedHistoricalMarketData::class)->linkedBulk($owner,$selected,$start,$end,$h['as_of']);}
+                    catch(\Throwable){$detail['errors'][]='Kaitan arsip historis global perlu diperiksa.';}
                     if(preg_match('/^[0-9]{4}@XTAI$/D',$selected)){
                         try{$detail['market_comparison']=app(\App\Services\InvestorTaiwanMarketComparison::class)->inspect($owner,$h);}
                         catch(\Throwable){$detail['errors'][]='Perbandingan indeks perlu diperiksa.';}

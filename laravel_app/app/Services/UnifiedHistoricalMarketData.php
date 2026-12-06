@@ -179,6 +179,80 @@ final class UnifiedHistoricalMarketData
         $r['as_of']=$asOf;$r['information_mode']=$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY';
         $r['status']='RESEARCH_ONLY';return $r;
     }
+    /** Archived constituent files remain separate from the ordinary price series.
+     * Even a matching ticker or an attested link alone cannot qualify a security. */
+    public function linkedBulk(int $owner,string $identity,string $from,string $to,?string $asOf=null):array
+    {
+        $this->owner($owner);
+        if(!self::date($from)||!self::date($to)||$from>$to||$to>=gmdate('Y-m-d')||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_HISTORY_RANGE');
+        $ref=app(HistoricalMarketReferenceEvidence::class);
+        $links=$ref->bulkLinks($owner,$identity,$from,$to,$asOf);
+        $security=$ref->securityContext($owner,$identity,$from,$to,$asOf);
+        $out=[];
+        foreach($links['candidates'] as $link){
+            $item=['candidate'=>$link['candidate'],'status'=>'HOLD_IDENTITY_OR_LIFECYCLE','mapping_status'=>$link['status'],'mapping_sources'=>array_column($link['sources'],'sha256'),'observations'=>0,'source_sha256'=>null,'first_date'=>null,'last_date'=>null,'price_basis'=>null,'currency'=>null,'locally_observed_at'=>null];
+            if($link['mapping_matches']&&$security['security_id']!==null&&$security['issuer_id']===$link['issuer_id']&&$security['lifecycle_evidence']['status']==='OWNER_ATTESTED_REFERENCE'&&$security['lifecycle_evidence']['rows']===[]){
+                try{
+                    $a=app(BulkMarketArchive::class)->read($owner,$link['candidate'],$asOf);
+                    if(!$a)$item['status']='NO_LOCAL_SERIES';
+                    else{
+                        $rows=array_values(array_filter($a['rows'],fn($p)=>$p['date']>=$from&&$p['date']<=$to));
+                        $item=array_replace($item,['status'=>$rows?'OWNER_ATTESTED_LINK_RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS','observations'=>count($rows),'source_sha256'=>$a['source_sha256'],'first_date'=>$rows[0]['date']??null,'last_date'=>$rows?end($rows)['date']:null,'price_basis'=>$a['price_basis'],'currency'=>$a['currency'],'locally_observed_at'=>$a['locally_observed_at']]);
+                    }
+                }catch(\Throwable){$item['status']='REVIEW_REQUIRED';}
+            }
+            $out[]=$item;
+        }
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'status'=>$links['status'],'candidates'=>$out,'mapping_records_examined'=>$links['examined'],'security_mapping_status'=>$security['status'],'security_mapping_sources'=>array_column($security['mapping_evidence']['sources'],'sha256'),'lifecycle_sources'=>array_column($security['lifecycle_evidence']['sources'],'sha256'),'historical_identity_verified'=>false,'continuous_listing_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+    /** Apply the existing cash-aware math ONLY to an original, unadjusted source
+     * with complete owner-attested identity, lifecycle, session and action inputs.
+     * This is descriptive research, not certified total return or training data. */
+    public function actionReview(int $owner,array $history):array
+    {
+        $this->owner($owner);
+        $identity=$history['identity'];$asOf=$history['as_of'];
+        $out=[];$ref=app(HistoricalMarketReferenceEvidence::class);
+        foreach($history['series'] as $series){
+            $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[]];
+            if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
+            if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
+            try{
+                $security=$ref->securityContext($owner,$identity,$item['from'],$item['to'],$asOf);
+                $item['security_sources']=array_column($security['mapping_evidence']['sources'],'sha256');
+                $item['lifecycle_sources']=array_column($security['lifecycle_evidence']['sources'],'sha256');
+                if($security['security_id']===null||$security['lifecycle_evidence']['status']!=='OWNER_ATTESTED_REFERENCE'||$security['lifecycle_evidence']['rows']!==[]){
+                    $item['status']='HOLD_IDENTITY_OR_LIFECYCLE';$out[]=$item;continue;
+                }
+                // Cash currency is explicitly required for any non-zero cash
+                // distribution; the legacy low-level calculator lacks this gate.
+                $actions=$ref->covering($owner,'actions',$identity,$item['from'],$item['to'],$asOf);
+                $item['action_sources']=array_column($actions['sources'],'sha256');
+                $cashMismatch=false;
+                foreach($actions['rows']??[] as $action){
+                    if(($action['cash_per_old']??0)>0&&($action['currency']??null)!==$series['currency']){$cashMismatch=true;break;}
+                }
+                if($cashMismatch){$item['status']='HOLD_CASH_CURRENCY';$out[]=$item;continue;}
+                $calc=$ref->returns($owner,$identity,$rows,$asOf);
+                $item['action_sources']=array_column($calc['action_sources']??$actions['sources'],'sha256');
+                $item['calendar_sources']=array_column($calc['calendar_sources']??[],'sha256');
+                $item['status']=$calc['status'];
+                if($calc['status']==='OWNER_ATTESTED_RESEARCH_ONLY'){
+                    $gross=1.0;$complete=true;
+                    foreach($calc['rows'] as $transition){
+                        if($transition['total_return']===null){$complete=false;continue;}
+                        $item['calculated_transitions']++;
+                        $gross*=1+$transition['total_return'];
+                        if(!is_finite($gross)||$gross<=0)$complete=false;
+                    }
+                    if($complete&&$item['calculated_transitions']===count($rows)-1)$item['owner_attested_compounded_return']=$gross-1;
+                    else $item['status']='HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION';
+                }
+            }catch(\Throwable){$item['status']='REVIEW_REQUIRED';}
+            $out[]=$item;
+        }
+        return ['identity'=>$identity,'as_of'=>$asOf,'series'=>$out,'historical_identity_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
     /** Cross-asset levels are never represented as equity OHLCV or vintages. */
     public function crossAsset(int $owner,string $id,string $from,string $to,?string $asOf=null,string $source='FRED'):array
     {

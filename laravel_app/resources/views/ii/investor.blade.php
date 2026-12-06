@@ -73,6 +73,27 @@
 <details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
 @empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
+@if(!empty($detail['historical_action_review']['series']))
+<details><summary>Pemeriksaan penyesuaian historis per seri</summary>
+<p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>
+@foreach($detail['historical_action_review']['series'] as $ar)
+<p><strong>{{ $ar['source'] }}</strong> · {{ $ar['from'] }}–{{ $ar['to'] }}<br>
+@if($ar['owner_attested_compounded_return']!==null)
+{{ number_format(100*$ar['owner_attested_compounded_return'],2,',','.') }}% · perhitungan riset teratestasi, {{ $ar['calculated_transitions'] }} transisi
+@else<span class="caption">{{ ['HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
+</p>
+@endforeach
+</details>
+@endif
+@if(!empty($detail['linked_bulk']))
+<details><summary>Arsip konstituen global historis</summary>
+<p class="caption">Sampel arsip lama {{ $detail['linked_bulk']['from'] }}–{{ $detail['linked_bulk']['to'] }}. Tidak disambung dengan harga terkini. Ticker yang sama bukan bukti identitas historis.</p>
+@forelse($detail['linked_bulk']['candidates'] as $link)
+<p><strong>{{ $link['candidate'] }}</strong> · {{ $link['observations'] }} observasi · {{ ['OWNER_ATTESTED_LINK_RESEARCH_ONLY'=>'Kaitan teratestasi untuk riset','HOLD_IDENTITY_OR_LIFECYCLE'=>'Kaitan identitas atau lifecycle ditahan','NO_LOCAL_SERIES'=>'Arsip belum tersedia','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi pada rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$link['status']]??'Perlu pemeriksaan' }}.</p>
+@if($link['source_sha256'])<p class="caption hash">{{ $link['source_sha256'] }}</p>@endif
+@empty<p class="caption">{{ $detail['linked_bulk']['status']==='HOLD_MAPPING_SCAN_LIMIT'?'Batas pemeriksaan kaitan tercapai; tidak ada promosi identitas.':'Belum ada kaitan kandidat yang diatestasi pada rentang ini.' }}</p>@endforelse
+</details>
+@endif
 @if($detail['market_coverage'])
 @php($coverage=$detail['market_coverage'])
 <details><summary>Cakupan data dan kandidat pemulihan</summary>

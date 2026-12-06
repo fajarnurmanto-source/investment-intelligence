@@ -98,6 +98,32 @@ final class HistoricalMarketReferenceEvidence
         }
         return ['status'=>$conflict?'CONFLICT':'OWNER_ATTESTED_REFERENCE','rows'=>$conflict?null:$first,'sources'=>$sources,'independent_verification'=>false];
     }
+    /** Discover explicitly attested candidate links, never infer from symbols.
+     * Bound the scan by records and bytes; an incomplete scan cannot qualify a link. */
+    public function bulkLinks(int $owner,string $identity,string $from,string $to,?string $asOf=null):array{
+        $this->owner($owner);
+        if(!self::validIdentity($identity)||!self::day($from)||!self::day($to)||$from>$to||($asOf!==null&&(!self::day($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_REFERENCE_RANGE');
+        $base=['status'=>'NO_ATTESTED_LINK','candidates'=>[],'examined'=>0,'requests'=>0,'historical_identity_verified'=>false];
+        $q=DB::table('ii_market_reference_evidence')->where(['user_id'=>$owner,'kind'=>'identity'])->where('from_date','<=',$to)->where('to_date','>=',$from);
+        if($asOf!==null)$q->where('observed_at','<',$asOf.' 00:00:00');
+        $subjects=[];$bytes=0;
+        foreach($q->orderBy('id')->limit(101)->cursor() as $a){
+            $base['examined']++;
+            if($base['examined']>100||($bytes+=strlen($a->payload))>10000000)return array_replace($base,['status'=>'HOLD_MAPPING_SCAN_LIMIT']);
+            if(strlen($a->payload)>5000000||!hash_equals($a->sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_REFERENCE_INTEGRITY');
+            $p=json_decode($a->payload,true,24,JSON_THROW_ON_ERROR);self::validate($p);
+            if($p['kind']!==$a->kind||$p['subject']!==$a->subject||$p['from']!==$a->from_date||$p['to']!==$a->to_date)throw new \RuntimeException('II_REFERENCE_PARITY');
+            if($p['rows'][0]['identity']===$identity&&!BulkMarketArchive::spec($p['subject'])['is_index'])$subjects[$p['subject']]=true;
+        }
+        if(count($subjects)>10)return array_replace($base,['status'=>'HOLD_MAPPING_SCAN_LIMIT']);
+        foreach(array_keys($subjects) as $subject){
+            $mapping=$this->covering($owner,'identity',$subject,$from,$to,$asOf);
+            $row=$mapping['rows'][0]??null;
+            $base['candidates'][]=['candidate'=>$subject,'status'=>$mapping['status'],'mapping_matches'=>$row!==null&&$row['identity']===$identity&&$row['listing_status']==='LISTED','issuer_id'=>$row['issuer_id']??null,'sources'=>$mapping['sources']];
+        }
+        $base['status']=$base['candidates']?'ATTESTED_CANDIDATES_ONLY':'NO_ATTESTED_LINK';
+        return $base;
+    }
     /** A ticker is an alias, not a durable security ID. Only owner-attested
      * full-interval mapping is exposed, and never as independent verification. */
     public function securityContext(int $owner,string $identity,string $from,string $to,?string $asOf=null):array{

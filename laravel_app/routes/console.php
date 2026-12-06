@@ -227,7 +227,7 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
 
-Artisan::command('ii:historical-data {action : inventory|read|cross-asset|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research}',function(){
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
@@ -236,6 +236,8 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|refere
    'inventory'=>$s->inventory($owner),
    'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),(string)$this->option('source')),
+   'linked-bulk'=>$s->linkedBulk($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'action-review'=>$s->actionReview($owner,$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'))),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
    'universe'=>$r->universe($owner,(string)$this->option('to')),

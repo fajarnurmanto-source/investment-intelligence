@@ -140,6 +140,22 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertGreaterThan(0,$bounded['observations']);
         self::assertSame('LOCAL_OBSERVATION_CUTOFF_ONLY',$bounded['information_mode']);
         self::assertFalse($bounded['predictive_admitted']);
+        $ref=app(HistoricalMarketReferenceEvidence::class);
+        $common=['from'=>'2025-01-01','to'=>'2025-08-22','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        $identity=$common+['kind'=>'identity','subject'=>$spec['candidate'],'rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','listing_status'=>'LISTED']]];
+        $security=$common+['kind'=>'security_identity','subject'=>'AAPL@XNAS','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','security_id'=>'FIXTURE:SECURITY','listing_status'=>'LISTED']]];
+        $lifecycle=$common+['kind'=>'lifecycle','subject'=>'AAPL@XNAS','rows'=>[]];
+        self::assertSame([],$unified->linkedBulk($u->id,'AAPL@XNAS',$common['from'],$common['to'],$after)['candidates']);
+        foreach([$identity,$security] as $p)$ref->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        self::assertSame('HOLD_IDENTITY_OR_LIFECYCLE',$unified->linkedBulk($u->id,'AAPL@XNAS',$common['from'],$common['to'],$after)['candidates'][0]['status']);
+        $ref->import($u->id,json_encode($lifecycle,JSON_THROW_ON_ERROR));
+        $linked=$unified->linkedBulk($u->id,'AAPL@XNAS',$common['from'],$common['to'],$after);
+        self::assertSame('OWNER_ATTESTED_LINK_RESEARCH_ONLY',$linked['candidates'][0]['status']);
+        self::assertSame($bounded['observations'],$linked['candidates'][0]['observations']);
+        self::assertSame(hash('sha256',$raw),$linked['candidates'][0]['source_sha256']);
+        self::assertFalse($linked['historical_identity_verified']);
+        $identity['rows'][0]['issuer_id']='FIXTURE:OTHER';$ref->import($u->id,json_encode($identity,JSON_THROW_ON_ERROR));
+        self::assertSame('HOLD_IDENTITY_OR_LIFECYCLE',$unified->linkedBulk($u->id,'AAPL@XNAS',$common['from'],$common['to'],$after)['candidates'][0]['status']);
         DB::table('ii_bulk_market_jobs')->where('user_id',$u->id)->update(['status'=>'QUEUED','next_at'=>null]);
         $this->travel(6)->minutes();
         self::assertSame(0,$s->tick($u->id)['requests']);
@@ -174,5 +190,38 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         $tw=$s->read($u->id,'2330@XTAI','2025-01-01','2025-01-02','2025-01-05');
         self::assertSame([],$tw['series']);self::assertFalse($tw['predictive_admitted']);
         Http::assertNothingSent();
+    }
+
+    public function test_action_review_gates_raw_basis_lifecycle_currency_and_complete_transitions():void
+    {
+        $u=$this->owner();$ref=app(HistoricalMarketReferenceEvidence::class);
+        $s=app(\App\Services\UnifiedHistoricalMarketData::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-05 12:00:00','UTC'));
+        $raw='';
+        foreach([['2025-01-02',100],['2025-01-03',25]] as [$date,$price])$raw.=json_encode(['symbol'=>'AAPL','symbol_id'=>41,'timestamp'=>$date.'T00:00:00Z','open'=>$price,'high'=>$price,'low'=>$price,'close'=>$price,'volume'=>10000,'is_gap'=>false,'gap_fill_method'=>0])."\n";
+        DB::table('ii_mh_raw_archives')->insert(['user_id'=>$u->id,'source_sha256'=>hash('sha256',$raw),'raw_base64'=>base64_encode($raw),'source_url'=>\App\Services\MarketHistoryRawPilot::URL,'rights_reference'=>\App\Services\MarketHistoryRawPilot::RIGHTS,'symbol_id'=>41,'observations'=>2,'fetched_at'=>'2025-01-05 12:00:00']);
+        $common=['from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        $calendar=$common+['kind'=>'calendar','subject'=>'XNAS','rows'=>[['date'=>'2025-01-02'],['date'=>'2025-01-03']]];
+        $actions=$common+['kind'=>'actions','subject'=>'AAPL@XNAS','rows'=>[['date'=>'2025-01-03','type'=>'SPLIT','new_per_old'=>4,'cash_per_old'=>0]]];
+        $security=$common+['kind'=>'security_identity','subject'=>'AAPL@XNAS','rows'=>[['identity'=>'AAPL@XNAS','issuer_id'=>'FIXTURE:APPLE','security_id'=>'FIXTURE:SECURITY','listing_status'=>'LISTED']]];
+        $lifecycle=$common+['kind'=>'lifecycle','subject'=>'AAPL@XNAS','rows'=>[]];
+        Http::fake();
+        $history=$s->read($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-06');
+        self::assertSame('HOLD_IDENTITY_OR_LIFECYCLE',$s->actionReview($u->id,$history)['series'][0]['status']);
+        foreach([$calendar,$actions,$security] as $p)$ref->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
+        self::assertSame('HOLD_IDENTITY_OR_LIFECYCLE',$s->actionReview($u->id,$history)['series'][0]['status']);
+        $ref->import($u->id,json_encode($lifecycle,JSON_THROW_ON_ERROR));
+        $r=$s->actionReview($u->id,$history);
+        self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$r['series'][0]['status']);
+        self::assertEqualsWithDelta(0,$r['series'][0]['owner_attested_compounded_return'],1e-12);
+        self::assertFalse($r['total_return_verified']);
+        self::assertFalse($r['predictive_admitted']);
+        $unknown=$history;$unknown['series'][0]['price_basis']='SOURCE_REPORTED_UNVERIFIED';
+        self::assertSame('HOLD_PRICE_BASIS',$s->actionReview($u->id,$unknown)['series'][0]['status']);
+        $actions['rows'][0]['new_per_old']=2;$ref->import($u->id,json_encode($actions,JSON_THROW_ON_ERROR));
+        self::assertSame('HOLD_MISSING_OR_CONFLICTING_COVERAGE',$s->actionReview($u->id,$history)['series'][0]['status']);
+        self::assertNull($s->actionReview($u->id,$history)['series'][0]['owner_attested_compounded_return']);
+        Http::assertNothingSent();
+        $this->travelBack();
     }
 }
