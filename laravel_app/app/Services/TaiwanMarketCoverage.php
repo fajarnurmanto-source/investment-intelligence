@@ -52,4 +52,38 @@ final class TaiwanMarketCoverage
         if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
         return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
+
+    /** Seed from an explicitly enabled prospective research plan and a bounded
+     * rotation of saved cases. Cache is only a planning throttle, never a
+     * source of evidence or a substitute for the durable queue. */
+    public function seedActive(int $owner):array
+    {
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
+        $p=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>FinMindDatedRecovery::SOURCE,'enabled'=>true,'rights_reference'=>FinMindDatedRecovery::RIGHTS])->first();
+        if(!$p||$p->status==='BLOCKED_COST')return ['status'=>'DISABLED_OR_BLOCKED','requests'=>0];
+        $cache=\Illuminate\Support\Facades\Cache::store();
+        $day=now('UTC')->toDateString();
+        $key='ii-taiwan-coverage-plan-'.$owner.'-'.$day;
+        if($cache->has($key))return ['status'=>'ALREADY_PLANNED','requests'=>0];
+        $plan=DB::table('ii_twse_research_plans')->where(['user_id'=>$owner,'enabled'=>true])->first();
+        $ids=$plan?[$plan->target,$plan->proxy]:[];
+        $cases=array_values(array_unique(DB::table('ii_real_research_cases')->where('user_id',$owner)->where('identity','like','%@XTAI')->orderBy('identity')->pluck('identity')->all()));
+        $cases=array_values(array_filter($cases,fn($id)=>preg_match('/^[0-9]{4}@XTAI$/D',$id)&&!in_array($id,$ids,true)));
+        // Rotate through cases over UTC days, never pretend to cover the entire
+        // universe in a single cycle. Target/proxy retain priority.
+        if($cases){
+            $offset=(int)(new \DateTimeImmutable($day))->diff(new \DateTimeImmutable('2020-01-01'))->days*3%count($cases);
+            $ids=array_merge($ids,array_slice(array_merge(array_slice($cases,$offset),array_slice($cases,0,$offset)),0,3));
+        }
+        $from=now('UTC')->subDays(30)->toDateString();$to=now('UTC')->subDay()->toDateString();
+        $jobs=[];$review=[];
+        foreach(array_unique($ids) as $identity){
+            try{$r=$this->inspect($owner,$identity,$from,$to,$day);$jobs=array_merge($jobs,$r['recovery_candidates']);}
+            catch(\Throwable){$review[]=$identity;}
+        }
+        $jobs=array_slice(array_values(array_unique($jobs)),0,50);
+        $seed=$jobs?app(ExtendedHistoryQueue::class)->seed($owner,FinMindDatedRecovery::SOURCE,$jobs):['inserted'=>0,'candidates'=>0,'requests'=>0];
+        $cache->put($key,true,now('UTC')->addDay()->startOfDay());
+        return ['status'=>'PLANNED','identities_examined'=>count(array_unique($ids)),'review_identities'=>$review,'inserted'=>$seed['inserted'],'candidates'=>count($jobs),'requests'=>0];
+    }
 }
