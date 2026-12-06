@@ -92,11 +92,27 @@
 @else<p>Rasio ditahan sampai periode, satuan, identitas, hak penggunaan dan versi laporan laba rugi serta neraca dapat dicocokkan. Tidak ada rasio atau valuasi pengganti.</p>@endif
 </article>
 <article><h3>Ekonomi dan berita</h3>
+@if($detail['issuer_notices'])
+@php($mn=$detail['issuer_notices'])
+<h4>Pengumuman material emiten (TWSE)</h4>
+@if($mn['events'])
+<p class="caption">{{ $mn['matched_notices'] }} pengumuman cocok berdasarkan kode emiten dalam {{ $mn['observations_examined'] }} observasi arsip terakhir; maksimal lima ditampilkan. Identitas sesuai laporan sumber, bukan bukti sebab-akibat.</p>
+@foreach($mn['events'] as $notice)
+<details><summary>{{ $notice['title'] }}</summary>
+<p class="caption">Waktu pengumuman menurut sumber: {{ $notice['speech_at_taipei'] }} Taipei ({{ $notice['speech_at_utc'] }} UTC). Tanggal kejadian: {{ $notice['fact_date_reported']??'Tidak tersedia' }}.</p>
+<p style="white-space:pre-wrap;overflow-wrap:anywhere">{{ $notice['description_excerpt'] }}@if($notice['description_truncated']) … @endif</p>
+<p class="caption">Diamati lokal: {{ $notice['observed_at'] }} UTC · Hash arsip:</p><p class="caption hash">{{ $notice['archive_sha256'] }}</p>
+<p class="caption hash">Hash pengumuman: {{ $notice['notice_sha256'] }}</p></details>
+@endforeach
+@elseif($mn['status']==='MISSING')<p class="caption">Arsip pengumuman resmi belum tersedia.</p>
+@else<p class="caption">Belum ditemukan pengumuman emiten dalam lima observasi arsip terakhir; bukan bukti bahwa tidak ada kejadian.</p>@endif
+<p class="caption"><a href="{{ $mn['source_url'] }}" target="_blank" rel="noopener noreferrer">Sumber resmi TWSE</a> · Belum merupakan sinyal atau pengaruh harga terverifikasi.</p>
+@endif
 @if($detail['economic'])
 @php($ec=$detail['economic'])
 <p class="caption">Konteks terbaru, bukan bagian dari cutoff historis harga. Kantor pusat: {{ \App\Services\IssuerCountryContext::label($ec['headquarters_country']) }}. Domisili: {{ \App\Services\IssuerCountryContext::label($ec['domicile_country']) }}. Bursa: {{ \App\Services\IssuerCountryContext::label($ec['listing_country']) }}.</p>
 @if($ec['country_sources'])<p>Rujukan ekonomi negara kantor pusat: <a href="{{ $ec['country_sources']['bank_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['bank'] }}</a> · <a href="{{ $ec['country_sources']['statistics_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['statistics'] }}</a>. Rujukan, bukan data yang sudah diakuisisi.</p>@endif
-<p>Belum ada keterkaitan emiten, paparan operasi, atau dampak harga yang terverifikasi. Berita berikut adalah konteks penelitian, bukan sinyal.</p>
+<p>Berita makro di bawah belum memiliki keterkaitan emiten, paparan operasi, atau dampak harga yang terverifikasi. Berita berikut adalah konteks penelitian, bukan sinyal.</p>
 @foreach($ec['sources'] as $source)
 @if($source['events'])
 <details><summary>{{ $source['provider']==='FED_MONETARY'?'Federal Reserve':($source['provider']==='GLOBAL_VOICES'?'Global Voices':$source['provider']) }} · {{ count($source['events']) }} publikasi · {{ $source['scope']==='HEADQUARTERS_CONTEXT_ONLY'?'Konteks negara kantor pusat':'Konteks internasional' }}</summary>

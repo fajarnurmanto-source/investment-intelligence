@@ -63,7 +63,7 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -114,6 +114,7 @@ final class InvestorJourneyController extends Controller
                 }catch(\Throwable){$detail['reaction']=['status'=>'HOLD_REVIEW_REQUIRED','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];}
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
+                try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 $financialEvidence=[];
                 foreach(['Laba rugi'=>TwseIncomeEvidence::class,'Neraca'=>TwseBalanceEvidence::class,'Pendapatan bulanan'=>TwseMonthlyRevenueEvidence::class] as $label=>$service){
                     try{

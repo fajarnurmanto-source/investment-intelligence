@@ -36,6 +36,12 @@
 @empty<p>Perbandingan belum tersedia.</p>@endforelse
 @if(!empty($e['reaction']['measurement']))<p>Perubahan harga sekitar peristiwa: {{ number_format($e['reaction']['measurement']['raw_close_change_pct'],2,',','.') }}%. Bukan hubungan sebab-akibat.</p>@else<p>Belum ada hasil pengukuran peristiwa.</p>@endif
 <h3>Ekonomi dan berita</h3>
+@if(!empty($e['issuer_notices']))
+<h4>Pengumuman material emiten (TWSE)</h4>
+@forelse($e['issuer_notices']['events']??[] as $notice)
+<p>{{ $notice['speech_at_taipei'] }} Taipei · {{ $notice['title'] }}</p>
+@empty<p>Belum ditemukan pengumuman dalam arsip yang diperiksa saat kasus disimpan.</p>@endforelse
+@endif
 @forelse($e['economic']['sources']??[] as $source)
 <p>{{ $source['provider'] }} · {{ count($source['events']) }} publikasi kontekstual.</p>
 @empty<p>Belum tersedia.</p>@endforelse
