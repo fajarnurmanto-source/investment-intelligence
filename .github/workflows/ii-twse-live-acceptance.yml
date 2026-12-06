@@ -40,3 +40,9 @@ jobs:
 
           # One direct official archive request. Never retry or work around an access denial.
           php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $owner=(int)Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->value("user_id"); $s=app(App\Services\ExtendedMarketHistory::class); $a=$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12"); if ($a["status"]!=="STORED"){echo "II_BLS_LIVE_ACCEPTANCE=NOT_VERIFIED ".json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;}else{$r=app(App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,"2025-02-12","2025-02-13"); if ($r["status"]!=="RESEARCH_ONLY"||$r["rows"][0]["cpi_u_mom_sa_pct"]!==0.5||$r["rows"][0]["cpi_u_yoy_nsa_pct"]!==3.0||$r["rows"][0]["published_at"]!=="2025-02-12 13:30:00"||$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12")["requests"]!==0)throw new RuntimeException("II_BLS_LIVE_PARITY"); echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;echo "II_BLS_LIVE_ACCEPTANCE=PASS".PHP_EOL;}'
+
+          # PR151: bounded real-source pilot on the same disposable SQLite.
+          # Any provider denial is a hold, not a request to retry or bypass.
+          php artisan tinker --execute 'require base_path("tools/ci/live-market-reference-pilots.php");' | tee "$tmp/gap01-live"
+          grep -qx 'II_GAP01_LIVE_PILOT_BOUNDARY=PASS' "$tmp/gap01-live"
+
