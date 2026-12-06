@@ -36,7 +36,7 @@ final class TwseMaterialNotices
             $report=self::date($r['出表日期']);$speech=self::date($r['發言日期']);
             $fact=$r['事實發生日']===''?null:self::date($r['事實發生日']);
             $time=$r['發言時間'];
-            if(!is_string($time)||!preg_match('/^[0-9]{5,6}$/D',$time))throw new \RuntimeException('II_TWSE_NOTICE_TIME');
+            if(!is_string($time)||!preg_match('/^[0-9]{1,6}$/D',$time))throw new \RuntimeException('II_TWSE_NOTICE_TIME');
             $time=str_pad($time,6,'0',STR_PAD_LEFT);
             $local=$speech.' '.substr($time,0,2).':'.substr($time,2,2).':'.substr($time,4,2);
             $dt=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$local,new \DateTimeZone('Asia/Taipei'));
@@ -61,7 +61,17 @@ final class TwseMaterialNotices
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_NOTICE_SCOPE');
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,self::SOURCE,'ALL',$asOf);
         if($r&&($r['rights_reference']!==self::RIGHTS||!$r['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_NOTICE_LINEAGE');
-        $matches=array_values(array_filter($r['rows']??[],fn($v)=>$v['identity']===$identity&&($asOf===null||$v['speech_at_utc']<$asOf.' 00:00:00')));
+        // Search a bounded five archived observations, including a previously
+        // seen announcement that disappears from the newest daily feed.
+        $versions=$r?app(OfficialMarketReferenceArchive::class)->materialNoticeHistory($owner,$asOf):['versions'=>[],'total_observations'=>0];
+        $found=[];
+        foreach($versions['versions'] as $version){
+            foreach($version['rows'] as $v){
+                if($v['identity']!==$identity||($asOf!==null&&$v['speech_at_utc']>=$asOf.' 00:00:00'))continue;
+                $found[$v['notice_sha256']]??=$v+['archive_sha256'=>$version['source_sha256'],'observed_at'=>$version['acquired_at']];
+            }
+        }
+        $matches=array_values($found);
         usort($matches,fn($a,$b)=>strcmp($b['speech_at_utc'],$a['speech_at_utc'])?:strcmp($a['notice_sha256'],$b['notice_sha256']));
         $events=[];
         foreach(array_slice($matches,0,5) as $v){
@@ -71,9 +81,9 @@ final class TwseMaterialNotices
                 'source_reported_identity_match'=>true,
             ];
         }
-        return ['identity'=>$identity,'status'=>!$r?'MISSING':($matches?'SOURCE_REPORTED_ISSUER_NOTICES':'NO_MATCH_IN_LATEST_OBSERVED_BATCH'),
+        return ['identity'=>$identity,'status'=>!$r?'MISSING':($matches?'SOURCE_REPORTED_ISSUER_NOTICES':'NO_MATCH_IN_RECENT_OBSERVED_BATCHES'),
             'source'=>self::SOURCE,'source_url'=>self::URL,'source_sha256'=>$r['source_sha256']??null,'locally_observed_at'=>$r['acquired_at']??null,
-            'matched_notices'=>count($matches),'events'=>$events,'as_of'=>$asOf,'historical_coverage_verified'=>false,
+            'matched_notices'=>count($matches),'observations_examined'=>count($versions['versions']),'total_archive_observations'=>$versions['total_observations'],'events'=>$events,'as_of'=>$asOf,'historical_coverage_verified'=>false,
             'original_publication_vintage_verified'=>false,'historical_identity_verified'=>false,'causal_impact_verified'=>false,
             'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
