@@ -29,6 +29,9 @@ final class InvestorJourneyController extends Controller
             'price_source'=>['nullable','string','max:32'],
             'export'=>['nullable','in:dossier'],
         ]);
+        $saving=$request->isMethod('post');
+        $caseInput=$saving?$request->validate(['title'=>'required|string|max:120','thesis'=>'nullable|string|max:1000']):null;
+        abort_if($saving&&isset($input['export']),422);
         $q=trim($input['q']??'');$basis=$input['country_basis']??'headquarters';
         $country=$input['country']??'ALL';$page=(int)($input['page']??1);
         abort_unless(IssuerCountryContext::validFilter($basis,$country)&&strlen($q)<=128&&preg_match('//u',$q),422);
@@ -102,6 +105,11 @@ final class InvestorJourneyController extends Controller
 
                 try{$detail['reviewed_financials']=app(\App\Services\InvestorReviewedFinancials::class)->inspect($financialEvidence['Laba rugi']??[],$financialEvidence['Neraca']??[]);}catch(\Throwable){$detail['errors'][]='Dasar laporan keuangan perlu diperiksa.';}
             }
+        }
+        if($saving){
+            abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
+            $id=app(\App\Services\InvestorResearchCases::class)->create($owner,$detail,$caseInput['title'],$caseInput['thesis']??'');
+            return redirect()->route('ii.real-cases.show',['id'=>$id]);
         }
         if(($input['export']??null)==='dossier'){
             abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
