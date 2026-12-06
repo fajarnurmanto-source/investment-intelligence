@@ -108,4 +108,14 @@ if($result['status']!=='STORED'){
     $matched=count($r['rows'])===1&&$r['rows'][0]['lei']===$expected;
     $receipt($source.':'.$id,$matched?'SOURCE_ARCHIVE_VERIFIED':($r['rows']?'MAPPING_REVIEW_REQUIRED':'EMPTY_NO_MAPPING_ADMISSION'),['observations'=>count($r['rows']),'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['observed_at'],'mapping_status'=>$r['status'],'reported_leis'=>array_column($r['rows'],'lei'),'expected_lei'=>$expected,'expected_relation_matched'=>$matched,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
 }
+// Two public identifier queries, one read-only mapping request, no account.
+$source=\App\Services\OpenFigiPairSource::SOURCE;$id='AAPL@XNAS:US0378331005';$rights=\App\Services\OpenFigiPairSource::RIGHTS;
+$result=$archive->acquire($owner,$source,$id,$rights);
+if($result['status']!=='STORED'){
+    $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','failure_stage','next_at'])));
+}else{
+    $r=app(\App\Services\OpenFigiPairSource::class)->inspect($owner,$id);
+    if($r['source_sha256']!==$result['source_sha256']||$r['historical_identity_verified']!==false||$archive->read($owner,$source,$id,now('UTC')->toDateString())!==null||$archive->acquire($owner,$source,$id,$rights)['requests']!==0)throw new RuntimeException('II_LIVE_OPENFIGI_PARITY');
+    $receipt($source.':'.$id,$r['status']==='CURRENT_PAIR_CORROBORATED'?'SOURCE_ARCHIVE_VERIFIED':'MAPPING_REVIEW_REQUIRED',['mapping_status'=>$r['status'],'shared_figis'=>$r['shared_figis'],'source_sha256'=>$r['source_sha256'],'request_sha256'=>$r['request_sha256'],'observed_at'=>$r['observed_at'],'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

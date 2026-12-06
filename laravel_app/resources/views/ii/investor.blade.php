@@ -92,6 +92,15 @@
 @if($gleif['source_sha256'])<p class="caption">Diamati {{ $gleif['observed_at'] }} UTC · {{ $gleif['rights_reference'] }}</p><p class="caption hash">{{ $gleif['source_sha256'] }}</p>@endif
 </details>
 @endif
+@if(!empty($detail['history']['figi_pair_evidence']))
+@php($figi=$detail['history']['figi_pair_evidence'])
+<details><summary>Pemeriksaan ticker–ISIN melalui FIGI</summary>
+<p>{{ $figi['identity'] }} · {{ $figi['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip belum tersedia','CURRENT_PAIR_CORROBORATED'=>'Kedua permintaan menghasilkan FIGI yang sama','NO_MATCH_REPORTED'=>'Salah satu permintaan tidak menghasilkan kandidat','DISJOINT_FIGI_CANDIDATES'=>'Kandidat FIGI berbeda','AMBIGUOUS_FIGI_CANDIDATES'=>'Kandidat perlu diperiksa'][$figi['status']]??'Perlu pemeriksaan' }}</p>
+@foreach($figi['shared_figis'] as $id)<p class="caption">FIGI bersama: {{ $id }}</p>@endforeach
+<p class="caption">Berdasarkan dua pencarian dengan MIC yang sama pada OpenFIGI; tidak membuktikan riwayat pencatatan, status aktif atau kesinambungan identitas.</p>
+@if($figi['source_sha256'])<p class="caption">Diamati {{ $figi['observed_at'] }} UTC · <span class="hash">{{ $figi['source_sha256'] }}</span></p>@endif
+</details>
+@endif
 @if(!empty($detail['historical_action_review']['series']))
 <details><summary>Pemeriksaan penyesuaian historis per seri</summary>
 <p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>

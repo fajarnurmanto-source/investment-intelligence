@@ -7,7 +7,8 @@ use Psr\Http\Message\RequestInterface;
 /** Deny by default at the Laravel HTTP transport boundary. No account-based
  * API is currently proven to have a hard zero-charge entitlement.
  * Gemini is separately permitted only for an owner-approved free-project
- * dispatch with an exact one-shot capability; no general POST exception. */
+ * dispatch with an exact one-shot capability. OpenFIGI has a separate
+ * credential-free exact public mapping request; no general POST exception. */
 class ZeroCostAcquisitionPolicy
 {
     public function assertAllowed(RequestInterface $request): void
@@ -18,6 +19,10 @@ class ZeroCostAcquisitionPolicy
         $query = $uri->getQuery();
         if (CloudEvidenceProviders::isEndpoint((string)$uri)) {
             app(CloudEvidenceDispatchPermit::class)->consume($request);
+            return;
+        }
+        if ((string)$uri===OpenFigiPairSource::URL){
+            OpenFigiPairSource::assertRequest($request);
             return;
         }
         if ($request->getMethod() !== 'GET' || $uri->getScheme() !== 'https'

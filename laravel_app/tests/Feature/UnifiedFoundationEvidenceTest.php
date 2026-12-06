@@ -317,7 +317,12 @@ final class UnifiedFoundationEvidenceTest extends TestCase
             if($p['kind']==='actions')$second['rows']=[['date'=>'2025-01-07','type'=>'CASH_DIVIDEND','new_per_old'=>1,'cash_per_old'=>2,'currency'=>'EUR']];
             $r->import($u->id,json_encode($second,JSON_THROW_ON_ERROR));
         }
-        Http::fake();
+        $g=\App\Services\GleifIsinIssuerSource::class;
+        $lei='HWUPKR0MPOU8FGXBT394';
+        $response=json_encode(['meta'=>['pagination'=>['total'=>1]],'data'=>[['type'=>'lei-records','id'=>$lei,'attributes'=>['lei'=>$lei,'entity'=>['legalName'=>['name'=>'Fixture Apple'],'jurisdiction'=>'US-CA','status'=>'ACTIVE'],'registration'=>['status'=>'ISSUED']]]],'links'=>['next'=>null]],JSON_THROW_ON_ERROR);
+        $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+        Http::preventStrayRequests();
+        Http::fake([$g::url('US0378331005')=>Http::response($response)]);
         $history=$h->read($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-09');
         $review=$h->actionReview($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-09');
         self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$review['series'][0]['status']);
@@ -334,11 +339,8 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         }
         // A newer source-reported issuer mismatch vetoes the calculation,
         // without changing an earlier cutoff or asserting historical falsity.
-        $g=\App\Services\GleifIsinIssuerSource::class;
-        $lei='HWUPKR0MPOU8FGXBT394';
-        $response=json_encode(['meta'=>['pagination'=>['total'=>1]],'data'=>[['type'=>'lei-records','id'=>$lei,'attributes'=>['lei'=>$lei,'entity'=>['legalName'=>['name'=>'Fixture Apple'],'jurisdiction'=>'US-CA','status'=>'ACTIVE'],'registration'=>['status'=>'ISSUED']]]],'links'=>['next'=>null]],JSON_THROW_ON_ERROR);
         $this->travel(2)->days();
-        Http::fake([$g::url('US0378331005')=>Http::response($response)]);
+        Http::assertNothingSent();
         self::assertSame('STORED',app(\App\Services\OfficialMarketReferenceArchive::class)->acquire($u->id,$g::SOURCE,'US0378331005',$g::RIGHTS)['status']);
         self::assertSame('OWNER_ATTESTED_RESEARCH_ONLY',$h->actionReview($u->id,'AAPL@XNAS','2025-01-02','2025-01-03','2025-01-09')['series'][0]['status']);
         $this->travel(1)->days();

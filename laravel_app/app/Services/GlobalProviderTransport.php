@@ -33,6 +33,26 @@ final class GlobalProviderTransport
         })->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(), [
             'allow_redirects'=>false, 'stream'=>true, 'read_timeout'=>15,
         ]))->connectTimeout(10)->timeout(45)->get($url);
+        return $this->readPublicResponse($response,$maxBytes);
+    }
+
+    /** Exact read-only mapping POST; distinct from arbitrary public GET and
+     * owner-approved cloud calls. The body is generated from public codes. */
+    public function publicOpenFigiPair(string $subject):string
+    {
+        $body=OpenFigiPairSource::spec($subject)['body'];
+        $headers=['Accept'=>'application/json','Content-Type'=>'application/json'];
+        $policy=app(ZeroCostAcquisitionPolicy::class);
+        $policy->assertAllowed(new Request('POST',OpenFigiPairSource::URL,$headers,$body));
+        $response=Http::withHeaders($headers)->withRequestMiddleware(function($request)use($policy){
+            $policy->assertAllowed($request);return $request;
+        })->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),[
+            'allow_redirects'=>false,'stream'=>true,'read_timeout'=>15,
+        ]))->connectTimeout(10)->timeout(45)->withBody($body,'application/json')->post(OpenFigiPairSource::URL);
+        return $this->readPublicResponse($response,OpenFigiPairSource::MAX_BYTES);
+    }
+    private function readPublicResponse(\Illuminate\Http\Client\Response $response,int $maxBytes):string
+    {
         $body=$response->toPsrResponse()->getBody();
         try {
             if ($response->status()!==200) {
