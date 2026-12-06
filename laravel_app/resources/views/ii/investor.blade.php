@@ -48,7 +48,7 @@
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
 <p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
 <p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
-<details class="panel"><summary>Simpan sebagai kasus riset</summary>
+<details class="panel" @if($errors->hasAny(['title','thesis'])) open @endif><summary>Simpan sebagai kasus riset</summary>
 <p class="caption">Simpan evaluasi lokal terbaru beserta hipotesis Anda. Hasil tidak diperbarui diam-diam; kasus bukan rekomendasi investasi.</p>
 <form method="POST" action="{{ route('ii.investor.save-case') }}">
 @csrf
