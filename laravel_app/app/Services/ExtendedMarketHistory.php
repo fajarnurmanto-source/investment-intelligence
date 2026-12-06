@@ -26,6 +26,7 @@ final class ExtendedMarketHistory
         if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::spec($id);
         if($source===EcbReferenceRates::SOURCE)return ['url'=>EcbReferenceRates::url($id),'max'=>EcbReferenceRates::MAX_BYTES];
         if($source==='BLS_CPI_RELEASE')return ['url'=>BlsCpiReleaseSource::url($id),'max'=>5000000];
+        if($source===BlsCpiSeriesSource::SOURCE)return ['url'=>BlsCpiSeriesSource::url($id),'max'=>BlsCpiSeriesSource::MAX_BYTES];
         if($source==='IDX'){
             $r=app(IdxHistoricalCatalog::class)->resolve($id);
             return ['url'=>'https://raw.githubusercontent.com/wildangunawan/Dataset-Saham-IDX/'.IdxHistoricalSnapshotSource::COMMIT.'/'.$r['path'],'blob'=>$r['blob'],'max'=>IdxHistoricalSnapshotSource::MAX_BYTES];
@@ -38,6 +39,7 @@ final class ExtendedMarketHistory
         if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::normalize($id,$raw);
         if($source===EcbReferenceRates::SOURCE)return EcbReferenceRates::normalize($id,$raw);
         if($source==='BLS_CPI_RELEASE')return BlsCpiReleaseSource::normalize($id,$raw);
+        if($source===BlsCpiSeriesSource::SOURCE)return BlsCpiSeriesSource::normalize($id,$raw);
         if($raw===''||strlen($raw)>$spec['max']||!preg_match('//u',$raw)||isset($spec['blob'])&&!hash_equals($spec['blob'],IdxHistoricalSnapshotSource::gitBlobHash($raw)))throw new \RuntimeException('II_EXTENDED_ORIGINAL');
         $fp=fopen('php://temp','w+b');
         if(!$fp)throw new \RuntimeException('II_EXTENDED_STREAM');
@@ -97,7 +99,7 @@ final class ExtendedMarketHistory
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
         if($source===FinMindDatedRecovery::SOURCE){if($refresh)throw new \InvalidArgumentException('II_FINMIND_DATED_REFRESH');return app(FinMindDatedRecovery::class)->acquire($owner,$id);}
-        return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE','FRED','IDX',EcbReferenceRates::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
+        return Cache::lock('ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE','FRED','IDX',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)?'':'-'.$id),120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
             if($local&&($source==='IDX'||!$refresh))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
@@ -108,7 +110,7 @@ final class ExtendedMarketHistory
                 if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
                 if((clone $provider)->whereIn('status',['WAIT_QUOTA','ACCESS_DENIED','PENDING'])->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];
             }
-            if($source==='BLS_CPI_RELEASE'){
+            if(in_array($source,['BLS_CPI_RELEASE',BlsCpiSeriesSource::SOURCE],true)){
                 $provider=DB::table('ii_market_history_runs')->where('source',$source);
                 if((clone $provider)->where('status','BLOCKED_COST')->exists())return ['status'=>'BLOCKED_COST','requests'=>0];
                 if((clone $provider)->where('next_at','>',now('UTC'))->exists())return ['status'=>'COOLDOWN','requests'=>0];

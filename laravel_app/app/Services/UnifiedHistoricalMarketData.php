@@ -307,7 +307,7 @@ final class UnifiedHistoricalMarketData
     {
         $this->owner($owner);
         if(!self::date($from)||!self::date($to)||$from>$to||$to>=now('UTC')->toDateString()||($asOf!==null&&(!self::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_CROSS_ASSET_RANGE');
-        if(!in_array($source,['FRED',EcbReferenceRates::SOURCE],true))throw new \InvalidArgumentException('II_CROSS_ASSET_SOURCE');
+        if(!in_array($source,['FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true))throw new \InvalidArgumentException('II_CROSS_ASSET_SOURCE');
         $r=app(ExtendedMarketHistory::class)->read($owner,$source,$id,$asOf);
         if(!$r)return ['status'=>'NO_LOCAL_SERIES','source'=>$source,'identity'=>$id,'as_of'=>$asOf,'rows'=>[],'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
         $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
@@ -329,6 +329,9 @@ final class UnifiedHistoricalMarketData
         foreach(ExtendedMarketHistory::FRED+ExtendedMarketHistory::MACRO as $id=>$meta){
             [$kind,$units,$country,$name]=$meta;
             $catalog[]=['source'=>'FRED','identity'=>$id,'kind'=>$kind,'units'=>$units,'country'=>$country,'name'=>$name,'global_context'=>in_array($id,['DGS10','DCOILWTICO'],true),'usage_scope'=>'RESTRICTED_RESEARCH_DISPLAY_ONLY','attribution'=>'FRED, Federal Reserve Bank of St. Louis'];
+        }
+        foreach(BlsCpiSeriesSource::SERIES as $id=>$basis){
+            $catalog[]=['source'=>BlsCpiSeriesSource::SOURCE,'identity'=>$id,'kind'=>'inflation_index','units'=>'index 1982-1984=100','country'=>'US','name'=>'US CPI-U all items · '.$basis,'global_context'=>false,'usage_scope'=>'CURRENT_REFERENCE_ONLY_NO_MODEL_ADMISSION','attribution'=>BlsCpiSeriesSource::RIGHTS];
         }
         foreach(EcbReferenceRates::CURRENCIES as $id){
             $catalog[]=['source'=>EcbReferenceRates::SOURCE,'identity'=>$id,'kind'=>'fx','units'=>$id.' per EUR','country'=>EcbReferenceRates::COUNTRIES[$id],'name'=>$id.' / EUR reference rate','global_context'=>false,'usage_scope'=>'INFORMATION_ONLY_NO_MODEL_ADMISSION','attribution'=>'Source: ECB statistics.'];

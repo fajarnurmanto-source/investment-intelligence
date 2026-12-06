@@ -76,4 +76,19 @@ if($result['status']!=='STORED'){
     $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>$r['rows'][array_key_last($r['rows'])]['date'],'predictive_admitted'=>false,'trading_authorized'=>false]);
     $continuity($source,EcbReferenceRates::RIGHTS,[$id],$r['source_sha256']);
 }
+// Separate official API service and data concept. Never substitute this
+// revised series for the dated release or retry the denied archive here.
+$source=\App\Services\BlsCpiSeriesSource::SOURCE;$id='CUUR0000SA0';
+$result=$history->acquire($owner,$source,$id);
+if($result['status']!=='STORED'){
+    $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','failure_stage','http_status','next_at'])));
+}else{
+    $r=$history->read($owner,$source,$id);
+    if(!$r||$r['observations']<1||$r['source_sha256']!==$result['source_sha256']||
+        $r['metadata']['seasonal_basis']!=='NOT_SEASONALLY_ADJUSTED'||!$r['temporal_observation_recorded']||
+        $r['publication_vintage_verified']!==false||$r['predictive_admitted']!==false||
+        $history->read($owner,$source,$id,now('UTC')->toDateString())!==null||
+        $history->acquire($owner,$source,$id)['requests']!==0)throw new RuntimeException('II_LIVE_BLS_SERIES_PARITY');
+    $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>end($r['rows'])['date'],'publication_vintage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
