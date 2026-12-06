@@ -312,6 +312,7 @@ final class UnifiedHistoricalMarketData
         if(!$r)return ['status'=>'NO_LOCAL_SERIES','source'=>$source,'identity'=>$id,'as_of'=>$asOf,'rows'=>[],'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
         $r['rows']=array_values(array_filter($r['rows'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
         $r['excluded_dates']=array_values(array_filter($r['excluded_dates'],fn($day)=>$day>=$from&&$day<=$to));
+        if(isset($r['missing_observations']))$r['missing_observations']=array_values(array_filter($r['missing_observations'],fn($row)=>$row['date']>=$from&&$row['date']<=$to));
         $r['archive_source_rows']=$r['source_rows'];unset($r['source_rows']);
         $r['observations']=count($r['rows']);$r['first_date']=$r['rows'][0]['date']??null;$r['last_date']=$r['rows']?end($r['rows'])['date']:null;
         $r['status']=$r['rows']?'RESEARCH_ONLY':'NO_LOCAL_OBSERVATIONS';
@@ -350,6 +351,7 @@ final class UnifiedHistoricalMarketData
                 $item['source_sha256']=$data['source_sha256']??null;
                 $item['locally_observed_at']=$data['acquired_at']??null;
                 $item['observations']=$data['observations']??0;
+                if(isset($data['missing_observations']))$item['missing_observations']=$data['missing_observations'];
                 if($data['rows']){
                     $last=$data['rows'][array_key_last($data['rows'])];
                     $item['latest_date']=$last['date'];$item['value']=$last['value'];
@@ -357,6 +359,7 @@ final class UnifiedHistoricalMarketData
                     // Preserve the publisher's exact value; age is not a
                     // certification of session freshness or publication vintage.
                     $item['status']='LOCAL_REFERENCE_ONLY';
+                    if(!empty($item['missing_observations'])&&end($item['missing_observations'])['date']>$last['date'])$item['status']='LATEST_PERIOD_MISSING';
                 }
             }catch(\Throwable $ex){
                 $item['status']='REVIEW_REQUIRED';

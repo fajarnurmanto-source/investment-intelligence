@@ -60,4 +60,41 @@ final class BlsCpiSeriesSourceTest extends TestCase
         Http::assertSentCount(2);
         $this->travelBack();
     }
+
+    public function test_documented_missing_period_is_archived_without_imputation_and_visible_at_cutoff():void{
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-12-20 12:00:00','UTC'));
+        $id='CUUR0000SA0';
+        $gap=['year'=>'2025','period'=>'M10','value'=>'-','footnotes'=>[['code'=>'X','text'=>'Data unavailable due to the 2025 lapse in appropriations.']]];
+        $before=['year'=>'2025','period'=>'M09','value'=>'324.800','footnotes'=>[[]]];
+        $after=['year'=>'2025','period'=>'M11','value'=>'324.900','footnotes'=>[[]]];
+        $make=fn($data)=>json_encode(['status'=>'REQUEST_SUCCEEDED','message'=>[],'Results'=>['series'=>[['seriesID'=>$id,'data'=>$data]]]],JSON_THROW_ON_ERROR);
+        $raw=$make([$after,$gap,$before]);
+        Http::preventStrayRequests();Http::fake([B::url($id)=>Http::response($raw)]);
+        $s=app(ExtendedMarketHistory::class);$h=app(UnifiedHistoricalMarketData::class);
+        self::assertSame('STORED',$s->acquire($u->id,B::SOURCE,$id)['status']);
+        $r=$s->read($u->id,B::SOURCE,$id);
+        self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        self::assertSame(['2025-09-01','2025-11-01'],array_column($r['rows'],'date'));
+        self::assertSame(['2025-10-01'],$r['excluded_dates']);
+        self::assertSame('SOURCE_REPORTED_MISSING',$r['missing_observations'][0]['status']);
+        self::assertSame($gap['footnotes'],$r['missing_observations'][0]['footnotes']);
+        self::assertSame(3,$r['source_rows']);self::assertSame(2,$r['observations']);
+        $this->travel(1)->days();
+        $onlyGap=$h->crossAsset($u->id,$id,'2025-10-01','2025-10-31','2025-12-21',B::SOURCE);
+        self::assertSame('NO_LOCAL_OBSERVATIONS',$onlyGap['status']);self::assertSame([],$onlyGap['rows']);
+        self::assertSame(['2025-10-01'],$onlyGap['excluded_dates']);self::assertCount(1,$onlyGap['missing_observations']);
+        $onlyNov=$h->crossAsset($u->id,$id,'2025-11-01','2025-11-30','2025-12-21',B::SOURCE);
+        self::assertSame([],$onlyNov['missing_observations']);
+        $overview=array_column($h->crossAssetOverview($u->id,'2025-12-21',['headquarters_country'=>'US'])['series'],null,'identity')[$id];
+        self::assertSame('324.900',$overview['value']);self::assertCount(1,$overview['missing_observations']);
+        self::assertFalse($h->crossAssetOverview($u->id,'2025-12-21')['model_training_admitted']);
+        foreach([array_replace($gap,['footnotes'=>[[]]]),array_replace($gap,['value'=>'0']),array_replace($gap,['footnotes'=>[['code'=>'X']]])] as $bad){
+            try{B::normalize($id,$make([$before,$bad,$after]));self::fail('Invalid missing value accepted');}
+            catch(\RuntimeException $e){self::assertStringStartsWith('II_BLS_SERIES_',$e->getMessage());}
+        }
+        self::assertSame(0,$s->acquire($u->id,B::SOURCE,$id)['requests']);
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

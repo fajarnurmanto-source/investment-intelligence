@@ -188,10 +188,11 @@
 <p class="caption">Arsip lokal sebelum cutoff {{ $ec['cross_asset']['as_of'] }} UTC, rentang {{ $ec['cross_asset']['from'] }}–{{ $ec['cross_asset']['to'] }}. Nilai sumber dipertahankan sesuai satuan; bukan kurs transaksi, konversi nilai saham atau paparan operasi emiten.</p>
 @foreach($ec['cross_asset']['series'] as $asset)
 <p><strong>{{ $asset['name'] }}</strong> · {{ $asset['source'] }}<br>
-@if($asset['status']==='LOCAL_REFERENCE_ONLY')
-{{ $asset['value'] }} {{ $asset['units'] }} · {{ $asset['latest_date'] }}<br><span class="caption">Diamati lokal {{ $asset['locally_observed_at'] }} UTC.</span>
+@if(in_array($asset['status'],['LOCAL_REFERENCE_ONLY','LATEST_PERIOD_MISSING'],true))
+{{ $asset['value'] }} {{ $asset['units'] }} · {{ $asset['latest_date'] }}<br><span class="caption">Diamati lokal {{ $asset['locally_observed_at'] }} UTC. @if($asset['status']==='LATEST_PERIOD_MISSING') Periode terbaru dilaporkan tidak tersedia; nilai di atas berasal dari periode terdahulu. @endif</span>
 @else<span class="caption">{{ ['NO_LOCAL_SERIES'=>'Arsip belum tersedia pada cutoff','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi dalam rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan integritas'][$asset['status']]??'Belum tersedia' }}</span>
 @endif
+@foreach(($asset['missing_observations']??[]) as $gap)<br><span class="caption">{{ $gap['date'] }} · Data tidak tersedia menurut sumber; tidak diestimasi. @foreach($gap['footnotes'] as $note) {{ $note['code'] }}: {{ $note['text'] }} @endforeach</span>@endforeach
 <br><span class="caption">{{ $asset['attribution'] }} · {{ implode(', ',array_map(fn($scope)=>['INTERNATIONAL_CONTEXT_ONLY'=>'Konteks internasional','HEADQUARTERS_CONTEXT_ONLY'=>'Konteks kantor pusat','DOMICILE_CONTEXT_ONLY'=>'Konteks domisili','LISTING_CONTEXT_ONLY'=>'Konteks bursa'][$scope]??$scope,$asset['scopes'])) }}. @if($asset['source']==='FRED') Hanya tampilan riset lokal; nilai tidak disertakan dalam ekspor. @endif</span></p>
 @if($asset['source_sha256'])<details><summary>Jejak sumber {{ $asset['identity'] }}</summary><p class="caption hash">{{ $asset['source_sha256'] }}</p><p class="caption hash">{{ $asset['source_url'] }}</p></details>@endif
 @endforeach
