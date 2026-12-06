@@ -1,0 +1,95 @@
+<?php
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\ExtendedHistoryQueue;
+use App\Services\ExtendedMarketHistory;
+use App\Services\FinMindDatedRecovery as Dated;
+use App\Services\FinMindHistoryFallback;
+use App\Services\GlobalResearchWarehouse;
+use App\Services\OfficialMarketReferenceArchive;
+use App\Services\TaiwanMarketCoverage;
+use App\Services\TwseIndexObservation;
+use App\Services\TwseTradingSchedule;
+use App\Services\UnifiedHistoricalMarketData;
+use App\Services\ZeroCostAcquisitionPolicy;
+use GuzzleHttp\Psr7\Request;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+final class AutonomousMarketDataTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_schedule_and_observed_gap_recovery_reuse_cutoff_and_provider_stop():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
+        $start=$today->modify('first day of previous month');
+        $d0=$start->format('Y-m-d');$d1=$start->modify('+1 day')->format('Y-m-d');$d2=$start->modify('+2 days')->format('Y-m-d');
+        $cutoff=$today->format('Y-m-d');
+        $this->travelTo(\Carbon\CarbonImmutable::instance($today->modify('-1 day')));
+        foreach([$d0,$d2] as $date){
+            $rows=[['Date'=>str_replace('-','',$date),'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']];
+            app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+        }
+        $index=[];foreach([$d0,$d1,$d2] as $date)$index[]=['Date'=>sprintf('%03d%s',(int)substr($date,0,4)-1911,str_replace('-','',substr($date,5))),'OpeningIndex'=>'1000','HighestIndex'=>'1002','LowestIndex'=>'999','ClosingIndex'=>'1001'];
+        $nextYear=(int)$today->format('Y')+1;$sd=$nextYear.'-01-04';$w=['日','一','二','三','四','五','六'][(int)(new \DateTimeImmutable($sd))->format('w')];
+        $schedule=[['Name'=>'國曆新年開始交易日','Date'=>sprintf('%03d0104',$nextYear-1911),'Weekday'=>$w,'Description'=>'國曆新年開始交易。']];
+        $id='2330:'.$d1;$url=Dated::spec($id)['url'];
+        $raw=json_encode(['status'=>200,'data'=>[['date'=>$d1,'stock_id'=>'2330','open'=>101,'max'=>104,'min'=>100,'close'=>103,'Trading_Volume'=>2000]]],JSON_THROW_ON_ERROR);
+        Http::preventStrayRequests();Http::fake([
+            TwseIndexObservation::URL=>Http::response(json_encode($index,JSON_THROW_ON_ERROR)),
+            TwseTradingSchedule::URL=>Http::response(json_encode($schedule,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),
+            $url=>Http::response($raw),
+        ]);
+        $archive=app(OfficialMarketReferenceArchive::class);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseIndexObservation::SOURCE,'ALL',TwseIndexObservation::RIGHTS)['status']);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseTradingSchedule::SOURCE,'ALL',TwseTradingSchedule::RIGHTS)['status']);
+        self::assertSame('SCHEDULED_TRADING',$archive->read($u->id,TwseTradingSchedule::SOURCE,'ALL')['rows'][0]['kind']);
+        $this->travelBack();
+        $planner=app(TaiwanMarketCoverage::class);
+        $plan=$planner->inspect($u->id,'2330@XTAI',$d0,$d2,$cutoff);
+        self::assertSame([$id],$plan['recovery_candidates']);
+        self::assertSame('NO_LOCAL_DAILY_ARCHIVE',$plan['uncovered_observed_dates'][0]['daily_status']);
+        self::assertFalse($plan['calendar_complete_verified']);self::assertSame(0,$plan['requests']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Cakupan data dan kandidat pemulihan')->assertSee('Arsip harian belum tersedia');
+        $q=app(ExtendedHistoryQueue::class);
+        self::assertFalse($q->status($u->id,Dated::SOURCE)['enabled']);
+        self::assertSame(1,$q->seed($u->id,Dated::SOURCE,[$id])['inserted']);
+        self::assertSame('DISABLED',$q->tick($u->id,Dated::SOURCE)['status']);
+        self::assertTrue($q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS)['enabled']);
+        $r=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('STORED',$r['status']);self::assertSame(1,$r['requests']);self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        $local=app(ExtendedMarketHistory::class);
+        self::assertNull($local->read($u->id,Dated::SOURCE,$id,$cutoff));
+        self::assertTrue($local->read($u->id,Dated::SOURCE,$id)['temporal_observation_recorded']);
+        self::assertSame('ALREADY_STORED',$local->acquire($u->id,Dated::SOURCE,$id)['status']);
+        self::assertSame([$id],$planner->inspect($u->id,'2330@XTAI',$d0,$d2,$cutoff)['recovery_candidates']);
+        $this->travel(1)->days();
+        $newCutoff=now('UTC')->toDateString();
+        $h=app(UnifiedHistoricalMarketData::class)->read($u->id,'2330@XTAI',$d0,$d2,$newCutoff);
+        $series=array_column($h['series'],null,'source');
+        self::assertSame([$d0,$d2],array_column($series['TWSE_DAILY']['rows'],'date'));
+        self::assertSame([$d1],array_column($series[Dated::SOURCE]['rows'],'date'));
+        self::assertSame([], $planner->inspect($u->id,'2330@XTAI',$d0,$d2,$newCutoff)['recovery_candidates']);
+        self::assertSame('LOCAL_COVERAGE_EXISTS',$local->acquire($u->id,Dated::SOURCE,'2330:'.$d0)['status']);
+        // No new source identity or dates may bypass the exact query policy.
+        app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
+        try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url.'&token=bad'));self::fail('Unexpected query accepted');}catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+        try{Dated::normalize($id,str_replace($d1,$d0,$raw));self::fail('Wrong date accepted');}catch(\RuntimeException $e){self::assertSame('II_FINMIND_DATED_EXACT_DATE',$e->getMessage());}
+        // Existing shared provider cost stop must prevent date requests too.
+        DB::table('ii_market_history_runs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'identity'=>$id])->update(['status'=>'BLOCKED_COST','next_at'=>null]);
+        self::assertSame('BLOCKED_COST',app(FinMindHistoryFallback::class)->run($u->id,'2330',$start->format('Y-m'))['status']);
+        self::assertSame('BLOCKED_COST',$local->acquire($u->id,Dated::SOURCE,'2330:'.$d0)['status']);
+        self::assertSame('ALREADY_STORED',$local->acquire($u->id,Dated::SOURCE,$id)['status']);
+        Http::assertSentCount(3);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        self::assertDatabaseCount('ii_shadow_decision_events',0);
+        $this->travelBack();
+    }
+}
