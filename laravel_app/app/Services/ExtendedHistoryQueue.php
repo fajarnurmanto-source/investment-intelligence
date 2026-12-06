@@ -9,13 +9,14 @@ use Illuminate\Support\Facades\DB;
  * fallback, no inference of official coverage from a stored file. */
 final class ExtendedHistoryQueue
 {
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE];
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
     public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE],true)?1:7;}
     private function isReference(string $source):bool{return in_array($source,self::REFERENCE_SOURCES,true);}
     private function referencePilot(int $owner,string $source,bool $continuing=false):array{
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
         if(!$r||($r['observations']<1&&!($continuing&&(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])||$source===TwseMaterialNotices::SOURCE)))||!($r['temporal_observation_recorded']??false))throw new \InvalidArgumentException('II_TWSE_REFERENCE_PILOT_REQUIRED');
         if(isset(CorporateLifecycleSources::TWSE_RIGHTS[$source])&&$r['rights_reference']!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
+        if($source===TwseTradingSchedule::SOURCE&&$r['rights_reference']!==TwseTradingSchedule::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         if($source===TwseMaterialNotices::SOURCE&&$r['rights_reference']!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         if($source===TwseIndexObservation::SOURCE&&$r['rights_reference']!==TwseIndexObservation::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
         if($source===TwseDailyIndexCloses::SOURCE&&($r['rights_reference']!==TwseDailyIndexCloses::RIGHTS||$r['observations']!==4))throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
@@ -25,7 +26,7 @@ final class ExtendedHistoryQueue
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
     }
     private function source(string $source):void{
-        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,'SEC_FACTS'],self::REFERENCE_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
+        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],self::REFERENCE_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
     }
     private function lock(int $owner,string $source){
         return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
@@ -35,6 +36,7 @@ final class ExtendedHistoryQueue
         if($enabled&&(strlen($rights)<20||strlen($rights)>500))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_RIGHTS');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$enabled,$rights){
             $this->owner($owner);
+            if($enabled&&$source===FinMindDatedRecovery::SOURCE&&$rights!==FinMindDatedRecovery::RIGHTS)throw new \InvalidArgumentException('II_FINMIND_DATED_POLICY');
             if($enabled&&$this->isReference($source)&&$this->referencePilot($owner,$source)['rights_reference']!==$rights)throw new \InvalidArgumentException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
             $key=['user_id'=>$owner,'source'=>$source];
             $old=DB::table('ii_extended_history_policies')->where($key)->first();
@@ -50,6 +52,9 @@ final class ExtendedHistoryQueue
             if($selected!==null)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SELECTION');
             $this->referencePilot($owner,$source);
             $ids=['ALL'];
+        }elseif($source===FinMindDatedRecovery::SOURCE){
+            if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_FINMIND_DATED_SCOPE');
+            $ids=array_values(array_unique($selected));
         }elseif($source==='SEC_FACTS'){
             if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_SEC_QUEUE_SELECTION');
             $reference=app(OfficialMarketReferenceArchive::class)->read($owner,'SEC_TICKERS','ALL');
@@ -115,7 +120,12 @@ final class ExtendedHistoryQueue
                 }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,$source===EcbReferenceRates::SOURCE);
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;
-                if(in_array($status,['STORED','ALREADY_STORED'],true)){
+                if($source===FinMindDatedRecovery::SOURCE&&$status==='LOCAL_COVERAGE_EXISTS'){
+                    $job->update(['status'=>'STORED','attempts'=>$attempts,'next_at'=>null]);
+                    $pol->update(['status'=>'READY']);
+                }elseif($source===FinMindDatedRecovery::SOURCE&&$status==='REVIEW_REQUIRED'){
+                    $job->update(['status'=>'REVIEW_REQUIRED','attempts'=>$attempts,'next_at'=>null]);
+                }elseif(in_array($status,['STORED','ALREADY_STORED'],true)){
                     $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?0:$attempts,'next_at'=>$this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),'SEC_FACTS'=>now('UTC')->addDays(7),default=>null}]);
                     $pol->update(['status'=>'READY']);
                 }elseif($status==='BLOCKED_COST'){
