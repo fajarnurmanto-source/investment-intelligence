@@ -119,6 +119,13 @@
 <details><summary>Jejak tanggal dan harga</summary><p>Saham: {{ $m['stock_start'] }} → {{ $m['stock_end'] }} TWD; indeks: {{ $m['index_start'] }} → {{ $m['index_end'] }} poin.</p><p class="caption">{{ implode(', ',$c['matched_dates']) }}</p><p class="caption hash">Arsip saham awal: {{ $m['stock_start_sha256'] }}<br>Arsip saham akhir: {{ $m['stock_end_sha256'] }}</p></details>
 @elseif($c['status']==='HOLD_UNMATCHED_OBSERVED_DATES')
 <p class="caption">Tanggal di dalam rentang tidak cocok; perbandingan ditahan.</p>
+@if($c['missing_index_dates'])<p class="caption">Tanggal indeks tanpa harga saham: {{ implode(', ',$c['missing_index_dates']) }}.</p>@endif
+@if($c['stock_only_dates'])<p class="caption">Tanggal harga saham tanpa indeks: {{ implode(', ',$c['stock_only_dates']) }}.</p>@endif
+@foreach($c['daily_gap_diagnosis']??[] as $gap)
+@php($gapLabels=['NO_LOCAL_DAILY_ARCHIVE'=>'Arsip harian belum tersimpan','OBSERVED_AFTER_CUTOFF'=>'Arsip baru diketahui setelah cutoff','ISSUER_NOT_IN_DAILY_SOURCE'=>'Saham tidak terdapat pada publikasi sumber','ROW_EXCLUDED_BY_VALIDATION'=>'Baris sumber tidak lolos pemeriksaan harga','VALID_ROW_AVAILABLE'=>'Baris tersedia; perlu pemeriksaan pembaca riwayat','REVIEW_REQUIRED'=>'Integritas arsip perlu diperiksa'])
+<p class="caption">{{ $gap['date'] }}: {{ $gapLabels[$gap['status']]??'Perlu pemeriksaan' }}.</p>
+@endforeach
+<p class="caption">Tidak mengisi tanggal kosong dengan harga perkiraan. Publikasi harian terbaru tidak dapat menggantikan arsip historis tanggal yang hilang.</p>
 @else<p class="caption">Belum ada minimal dua tanggal harga yang sama.</p>@endif
 @empty<p>Belum tersedia kombinasi harga saham dan indeks yang dapat diperiksa pada batas informasi ini.</p>@endforelse
 @if($mc['index_evidence'])<details><summary>Jejak indeks resmi</summary><p class="caption">Cutoff UTC: {{ $mc['as_of'] }} · diamati {{ $mc['index_evidence']['acquired_at'] }} UTC.</p><p class="caption hash">{{ $mc['index_evidence']['source_sha256'] }}</p><p class="caption hash">{{ $mc['index_evidence']['source_url'] }}</p></details>@endif
