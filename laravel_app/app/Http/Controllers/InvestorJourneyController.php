@@ -35,9 +35,9 @@ final class InvestorJourneyController extends Controller
         $q=trim($input['q']??'');$basis=$input['country_basis']??'headquarters';
         $country=$input['country']??'ALL';$page=(int)($input['page']??1);
         abort_unless(IssuerCountryContext::validFilter($basis,$country)&&strlen($q)<=128&&preg_match('//u',$q),422);
-        $result=null;$detail=null;$errors=[];
+        $result=null;$detail=null;$catalogErrors=[];
         try{$result=$catalog->countrySearch($owner,$q,$basis,$country,$page);}
-        catch(\Throwable){$errors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
+        catch(\Throwable){$catalogErrors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
         $selected=$input['identity']??null;
         abort_if((isset($input['event'])||isset($input['price_source']))&&($selected===null||$result===null),422);
         if($result!==null&&$selected!==null){
@@ -118,7 +118,7 @@ final class InvestorJourneyController extends Controller
             return app(\App\Services\InvestorDossierExport::class)->response($owner,$detail);
         }
         return response()->view('ii.investor',[
-            'q'=>$q,'basis'=>$basis,'country'=>$country,'page'=>$page,'result'=>$result,'detail'=>$detail,'errors'=>$errors,
+            'q'=>$q,'basis'=>$basis,'country'=>$country,'page'=>$page,'result'=>$result,'detail'=>$detail,'catalogErrors'=>$catalogErrors,
             'countryLabels'=>IssuerCountryContext::LABELS,'basisLabels'=>IssuerCountryContext::BASIS,
         ])->header('Cache-Control','private, no-store')->header('X-Content-Type-Options','nosniff');
     }
