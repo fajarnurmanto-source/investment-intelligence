@@ -27,6 +27,7 @@ final class InvestorJourneyController extends Controller
             'identity'=>['nullable','string','max:64'],
             'event'=>['nullable','string','max:170','regex:/^[A-Z0-9_]+:[a-f0-9]{64}:[a-f0-9]{64}$/D'],
             'price_source'=>['nullable','string','max:32'],
+            'export'=>['nullable','in:dossier'],
         ]);
         $q=trim($input['q']??'');$basis=$input['country_basis']??'headquarters';
         $country=$input['country']??'ALL';$page=(int)($input['page']??1);
@@ -101,6 +102,10 @@ final class InvestorJourneyController extends Controller
 
                 try{$detail['reviewed_financials']=app(\App\Services\InvestorReviewedFinancials::class)->inspect($financialEvidence['Laba rugi']??[],$financialEvidence['Neraca']??[]);}catch(\Throwable){$detail['errors'][]='Dasar laporan keuangan perlu diperiksa.';}
             }
+        }
+        if(($input['export']??null)==='dossier'){
+            abort_unless($detail!==null&&preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected),422);
+            return app(\App\Services\InvestorDossierExport::class)->response($owner,$detail);
         }
         return response()->view('ii.investor',[
             'q'=>$q,'basis'=>$basis,'country'=>$country,'page'=>$page,'result'=>$result,'detail'=>$detail,'errors'=>$errors,
