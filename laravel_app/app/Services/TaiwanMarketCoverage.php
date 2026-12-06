@@ -13,24 +13,43 @@ final class TaiwanMarketCoverage
         $h=$verifiedHistory??app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$asOf);
         if($h['identity']!==$identity||$h['from']!==$from||$h['to']!==$to||$h['as_of']!==$asOf)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
         $archive=app(OfficialMarketReferenceArchive::class);
-        $index=[];$errors=[];
-        // Retain observed index dates from archived vintages across month rollover.
-        // At most 50 recent observations; incomplete history remains explicit.
+        $index=[];$errors=[];$referenceErrors=[];$referenceCoverage=[];
+        // Both official index sources already have independent immutable archive
+        // versions. Reuse them locally; neither is a complete security calendar.
+        // Bound each scan to 50 observed versions, preserve conflicts rather
+        // than silently choosing one version or spending alternate-provider quota.
         $versionsExamined=0;$totalVersions=0;
-        for($page=1;$page<=10;$page++){
-            $r=$archive->indexHistory($owner,$asOf,$page);
-            $totalVersions=$r['total_observations'];$versionsExamined+=count($r['versions']);
-            foreach($r['versions'] as $v){
-                if(!($v['temporal_observation_recorded']??false))continue;
-                foreach($v['rows'] as $row){
-                    $d=$row['date'];
-                    if($d<$from||$d>$to)continue;
-                    $value=$row['values']['close'];
-                    if(isset($index[$d])&&(float)$index[$d]['close']!==(float)$value)$errors[$d]='INDEX_VERSION_CONFLICT';
-                    $index[$d]??=['date'=>$d,'close'=>$value,'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['acquired_at']];
+        foreach([TwseIndexObservation::SOURCE=>'indexHistory',TwseDailyIndexCloses::SOURCE=>'dailyIndexHistory'] as $source=>$reader){
+            $examined=0;$total=0;$dates=[];$sourceIndex=[];$sourceConflicts=[];
+            try{
+                for($page=1;$page<=10;$page++){
+                    $r=$archive->$reader($owner,$asOf,$page);
+                    $total=$r['total_observations'];$examined+=count($r['versions']);
+                    foreach($r['versions'] as $v){
+                        if(!($v['temporal_observation_recorded']??false))continue;
+                        foreach($v['rows'] as $row){
+                            if($source===TwseDailyIndexCloses::SOURCE&&$row['index']!=='TAIEX_PRICE')continue;
+                            $d=$row['date'];if($d<$from||$d>$to)continue;
+                            $value=$source===TwseDailyIndexCloses::SOURCE?$row['close']:$row['values']['close'];
+                            $dates[$d]=true;
+                            if(isset($sourceIndex[$d])&&(float)$sourceIndex[$d]['close']!==(float)$value)$sourceConflicts[$d]='INDEX_VERSION_CONFLICT';
+                            $sourceIndex[$d]??=['date'=>$d,'close'=>$value,'source'=>$source,'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['acquired_at']];
+                        }
+                    }
+                    if($page*5>=$total)break;
                 }
+                foreach($sourceIndex as $d=>$v){
+                    if(isset($index[$d])&&(float)$index[$d]['close']!==(float)$v['close'])$errors[$d]='INDEX_VERSION_CONFLICT';
+                    $index[$d]??=$v;
+                }
+                $errors=array_replace($errors,$sourceConflicts);
+            }catch(\Throwable $e){
+                // No partially verified source can create a recovery request.
+                $referenceErrors[$source]=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TAIWAN_INDEX_REFERENCE_REVIEW';
+                $dates=[];
             }
-            if($page*5>=$r['total_observations'])break;
+            $referenceCoverage[$source]=['versions_examined'=>$examined,'total_versions'=>$total,'observed_dates'=>array_keys($dates),'scan_truncated'=>$examined<$total];
+            $versionsExamined+=$examined;$totalVersions+=$total;
         }
         ksort($index);
         $coverage=[];$available=[];
@@ -46,11 +65,11 @@ final class TaiwanMarketCoverage
             $diagnosis=app(TaiwanLocalHistory::class)->diagnoseDailyDate($owner,$m[1],$date,$asOf);
             $status=$diagnosis['status'];
             $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
-            if(!$h['source_errors']&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
+            if(!$h['source_errors']&&!$referenceErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01')$jobs[]=$m[1].':'.$date;
         }
         $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
         if($schedule&&($schedule['rights_reference']!==TwseTradingSchedule::RIGHTS||!$schedule['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
-        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
+        return ['identity'=>$identity,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'observed_index_dates'=>array_keys($index),'index_versions_examined'=>$versionsExamined,'index_total_versions'=>$totalVersions,'index_conflicts'=>$errors,'index_reference_errors'=>$referenceErrors,'index_reference_coverage'=>$referenceCoverage,'source_coverage'=>$coverage,'source_errors'=>$h['source_errors'],'uncovered_observed_dates'=>$gaps,'recovery_candidates'=>array_slice($jobs,0,50),'calendar_notice'=>$schedule?['source_sha256'=>$schedule['source_sha256'],'acquired_at'=>$schedule['acquired_at'],'entries'=>$schedule['observations'],'first_date'=>$schedule['rows'][0]['date'],'last_date'=>end($schedule['rows'])['date']]:null,'calendar_complete_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
     /** Seed from an explicitly enabled prospective research plan and a bounded

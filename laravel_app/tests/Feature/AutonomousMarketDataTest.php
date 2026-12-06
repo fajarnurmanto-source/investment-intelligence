@@ -10,6 +10,7 @@ use App\Services\GlobalResearchWarehouse;
 use App\Services\OfficialMarketReferenceArchive;
 use App\Services\TaiwanMarketCoverage;
 use App\Services\TwseIndexObservation;
+use App\Services\TwseDailyIndexCloses;
 use App\Services\TwseTradingSchedule;
 use App\Services\UnifiedHistoricalMarketData;
 use App\Services\ZeroCostAcquisitionPolicy;
@@ -25,6 +26,9 @@ final class AutonomousMarketDataTest extends TestCase
 
     public function test_schedule_and_observed_gap_recovery_reuse_cutoff_and_provider_stop():void
     {
+        // The shared TestCase deliberately bypasses policy for legacy HTTP fixtures.
+        // This regression must exercise the actual production deny-by-default policy.
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
         $u=User::factory()->create(['ii_research_role'=>'analyst']);
         DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
         $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
@@ -89,7 +93,12 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('LOCAL_COVERAGE_EXISTS',$local->acquire($u->id,Dated::SOURCE,'2330:'.$d0)['status']);
         // No new source identity or dates may bypass the exact query policy.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
-        try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url.'&token=bad'));self::fail('Unexpected query accepted');}catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+        foreach([$url.'&token=bad',$url.'&data_id=9999',str_replace('https://','http://',$url)] as $bad){
+            $denied=null;
+            try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$bad));}
+            catch(\RuntimeException $e){$denied=$e->getMessage();}
+            self::assertSame(str_starts_with($bad,'http://')?'II_ZERO_COST_REQUEST_DENIED':'II_ZERO_COST_PROVIDER_UNVERIFIED',$denied);
+        }
         try{Dated::normalize($id,str_replace($d1,$d0,$raw));self::fail('Wrong date accepted');}catch(\RuntimeException $e){self::assertSame('II_FINMIND_DATED_EXACT_DATE',$e->getMessage());}
         // Existing shared provider cost stop must prevent date requests too.
         DB::table('ii_market_history_runs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'identity'=>$id])->update(['status'=>'BLOCKED_COST','next_at'=>null]);
@@ -100,5 +109,46 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertDatabaseCount('ii_pit_feature_snapshots',0);
         self::assertDatabaseCount('ii_shadow_decision_events',0);
         $this->travelBack();
+    }
+
+    public function test_daily_index_closes_extend_observed_sessions_and_conflict_holds_recovery():void
+    {
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $today=now('UTC')->startOfDay();
+        $d0=$today->copy()->subDays(5)->toDateString();
+        $d1=$today->copy()->subDays(4)->toDateString();
+        $roc=fn($d)=>sprintf('%03d%s',(int)substr($d,0,4)-1911,str_replace('-','',substr($d,5)));
+        $daily=[];
+        foreach(['發行量加權股價指數','發行量加權股價報酬指數','臺灣50指數','臺灣50報酬指數'] as $name){
+            $daily[]=['指數'=>$name,'日期'=>$roc($d1),'收盤指數'=>'1001','特殊處理註記'=>''];
+        }
+        $index=[
+            ['Date'=>$roc($d0),'OpeningIndex'=>'1000','HighestIndex'=>'1004','LowestIndex'=>'999','ClosingIndex'=>'1001'],
+            ['Date'=>$roc($d1),'OpeningIndex'=>'1000','HighestIndex'=>'1004','LowestIndex'=>'999','ClosingIndex'=>'1002'],
+        ];
+        Http::fake([
+            TwseDailyIndexCloses::URL=>Http::response(json_encode($daily,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)),
+            TwseIndexObservation::URL=>Http::response(json_encode($index,JSON_THROW_ON_ERROR)),
+        ]);
+        $this->travelTo($today->copy()->subDays(2));
+        $archive=app(OfficialMarketReferenceArchive::class);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseDailyIndexCloses::SOURCE,'ALL',TwseDailyIndexCloses::RIGHTS)['status']);
+        $this->travelTo($today->copy()->subDay());
+        $planner=app(TaiwanMarketCoverage::class);
+        $initial=$planner->inspect($u->id,'2330@XTAI',$d0,$d1,now('UTC')->toDateString());
+        self::assertSame([$d1],$initial['observed_index_dates']);
+        self::assertSame(['2330:'.$d1],$initial['recovery_candidates']);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseIndexObservation::SOURCE,'ALL',TwseIndexObservation::RIGHTS)['status']);
+        $this->travelBack();
+        $reconciled=$planner->inspect($u->id,'2330@XTAI',$d0,$d1,$today->toDateString());
+        self::assertSame([$d0,$d1],$reconciled['observed_index_dates']);
+        self::assertSame('INDEX_VERSION_CONFLICT',$reconciled['index_conflicts'][$d1]);
+        self::assertSame(['2330:'.$d0],$reconciled['recovery_candidates']);
+        self::assertSame(0,$reconciled['requests']);
+        self::assertFalse($reconciled['calendar_complete_verified']);
+        self::assertFalse($reconciled['predictive_admitted']);
+        Http::assertSentCount(2);
     }
 }

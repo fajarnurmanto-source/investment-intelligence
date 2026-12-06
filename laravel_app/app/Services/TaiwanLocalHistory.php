@@ -114,7 +114,7 @@ final class TaiwanLocalHistory
 
  /** Diagnose a single observed-index date without acquisition or changing cutoff. */
  public function diagnoseDailyDate(int $owner,string $code,string $date,string $asOf):array {
-  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($date)||!UnifiedHistoricalMarketData::date($asOf)||$date>=$asOf||$asOf>gmdate('Y-m-d'))throw new \InvalidArgumentException('II_TAIWAN_DAILY_DIAGNOSIS_SCOPE');
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($date)||!UnifiedHistoricalMarketData::date($asOf)||$date>=$asOf||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_TAIWAN_DAILY_DIAGNOSIS_SCOPE');
   $scope=['user_id'=>$owner,'source'=>'TWSE_DAILY_OPEN_DATA','identity'=>'MARKET@XTAI','last_date'=>$date];
   $base=['date'=>$date,'status'=>'REVIEW_REQUIRED','source_sha256'=>null,'observed_at'=>null,'requests'=>0];
   try{
