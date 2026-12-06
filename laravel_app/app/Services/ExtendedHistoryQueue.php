@@ -86,6 +86,7 @@ final class ExtendedHistoryQueue
             if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
             if($p->status==='BLOCKED_COST')return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
+            if($source===FinMindDatedRecovery::SOURCE)app(TaiwanMarketCoverage::class)->seedActive($owner);
             $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,'SEC_FACTS'],true)||$this->isReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
             if($source==='SEC_FACTS'&&!filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL))return ['status'=>'HOLD_SEC_CONTACT_REQUIRED','requests'=>0];
