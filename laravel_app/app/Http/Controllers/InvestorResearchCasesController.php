@@ -37,7 +37,12 @@ final class InvestorResearchCasesController extends Controller
         $case=$this->checked($request,$id,$cases);
         try{$monitor=app(\App\Services\InvestorCaseEvidenceMonitor::class)->inspect($this->owner($request),$id);}
         catch(\Throwable){$monitor=null;}
-        return response()->view('ii.real_case',['report'=>$case['report'],'sha256'=>$case['sha256'],'monitor'=>$monitor])
+        try{
+            $continuity=app(\App\Services\InvestorCaseMonitorContinuity::class);
+            $monitorSchedule=$continuity->status($this->owner($request));
+            $monitorHistory=$continuity->history($this->owner($request),$id);
+        }catch(\Throwable){$monitorSchedule=null;$monitorHistory=null;}
+        return response()->view('ii.real_case',['report'=>$case['report'],'sha256'=>$case['sha256'],'monitor'=>$monitor,'monitorSchedule'=>$monitorSchedule,'monitorHistory'=>$monitorHistory])
             ->header('Cache-Control','private, no-store')->header('X-Content-Type-Options','nosniff');
     }
 
