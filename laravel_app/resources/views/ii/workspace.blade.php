@@ -31,7 +31,8 @@
 <p class="lead">Pelajari perusahaan simulasi, periksa sumber dan catat temuan selama sesi penelitian.</p>
 @if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)auth()->id()))
 <p><a class="button" href="{{ route('ii.investor') }}">Riset emiten nyata melalui Investor Mode</a></p>
-<p class="caption">Dossier emiten nyata dapat diunduh dari hasil pencarian; latihan simulasi di bawah tetap terpisah.</p>
+<p class="caption">Dossier emiten nyata dapat disimpan sebagai kasus riset; latihan simulasi di bawah tetap terpisah.</p>
+<p><a href="{{ route('ii.real-cases.index') }}">Buka kasus riset emiten nyata tersimpan</a></p>
 @endif
 
 <nav class="research-workspace-links" aria-label="Tautan terkait workspace reviewer">
