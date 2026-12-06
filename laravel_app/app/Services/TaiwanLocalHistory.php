@@ -121,7 +121,10 @@ final class TaiwanLocalHistory
    $obs=app(TemporalEvidence::class)->latest($owner,'MARKET','TWSE_DAILY_OPEN_DATA',$date,$asOf);
    if(!$obs){
     $latest=app(TemporalEvidence::class)->latest($owner,'MARKET','TWSE_DAILY_OPEN_DATA',$date);
-    return array_replace($base,['status'=>$latest?'OBSERVED_AFTER_CUTOFF':'NO_LOCAL_DAILY_ARCHIVE','observed_at'=>$latest['observed_at']??null]);
+    if($latest)return array_replace($base,['status'=>'OBSERVED_AFTER_CUTOFF','observed_at'=>$latest['observed_at']]);
+    // An existing archive without temporal lineage is not an absent archive.
+    if(DB::table('ii_global_price_archives')->where($scope)->exists())return $base;
+    return array_replace($base,['status'=>'NO_LOCAL_DAILY_ARCHIVE']);
    }
    $a=DB::table('ii_global_price_archives')->where($scope+['source_sha256'=>$obs['content_sha256']])->first();
    if(!$a||$a->rights_reference!==TwseDailySource::RIGHTS||!hash_equals($a->payload_sha256,hash('sha256',$a->payload)))throw new \RuntimeException('II_TAIWAN_DAILY_INTEGRITY');
