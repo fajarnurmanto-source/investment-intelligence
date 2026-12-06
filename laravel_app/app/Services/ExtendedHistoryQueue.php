@@ -121,7 +121,7 @@ final class ExtendedHistoryQueue
                 $status=$r['status'];$requests=(int)($r['requests']??0);
                 $attempts=(int)$j->attempts+$requests;
                 if($source===FinMindDatedRecovery::SOURCE&&$status==='LOCAL_COVERAGE_EXISTS'){
-                    $job->update(['status'=>'STORED','attempts'=>$attempts,'next_at'=>null]);
+                    $job->update(['status'=>'COVERED_LOCAL','attempts'=>$attempts,'next_at'=>null]);
                     $pol->update(['status'=>'READY']);
                 }elseif($source===FinMindDatedRecovery::SOURCE&&$status==='REVIEW_REQUIRED'){
                     $job->update(['status'=>'REVIEW_REQUIRED','attempts'=>$attempts,'next_at'=>null]);
