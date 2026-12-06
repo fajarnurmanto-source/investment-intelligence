@@ -91,6 +91,13 @@ final class InvestorJourneyController extends Controller
                     $detail['reaction_events'][$key]=['title'=>$event['title'],'published_at'=>$event['published_at'],'observed_at'=>$event['observed_at']];
                 }
             }
+            if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
+                try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
+                foreach($detail['issuer_notices']['events']??[] as $event){
+                    $key=\App\Services\TwseMaterialNotices::SOURCE.':'.$event['archive_sha256'].':'.$event['notice_sha256'];
+                    $detail['reaction_events'][$key]=['title'=>'TWSE · '.$event['title'],'published_at'=>$event['speech_at_utc'],'observed_at'=>$event['observed_at']];
+                }
+            }
             foreach($detail['history']['series']??[] as $series){
                 if($series['integrity']==='RAW_HASH_VERIFIED'&&in_array($series['source'],\App\Services\PointInTimeFeatureStore::SOURCES,true))
                     $detail['reaction_sources'][$series['source']]=$series['source'];
@@ -102,11 +109,12 @@ final class InvestorJourneyController extends Controller
                 try{
                     $cutoff=$today->format('Y-m-d');
                     $service=app(\App\Services\EconomicEventImpact::class);
-                    $notice=$service->notice($owner,$provider,$subject,$cutoff);
+                    $material=$provider===\App\Services\TwseMaterialNotices::SOURCE;
+                    $notice=$material?$service->event($owner,$provider,$subject,$sha,$cutoff):$service->notice($owner,$provider,$subject,$cutoff);
                     if(!$notice||$notice['sha256']!==$sha){
                         $detail['reaction']=['status'=>'HOLD_SELECTED_NOTICE_AT_CUTOFF','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];
                     }else{
-                        $reaction=$service->study($owner,$provider,$subject,$selected,$input['price_source'],$cutoff,3);
+                        $reaction=$service->study($owner,$provider,$subject,$selected,$input['price_source'],$cutoff,3,accession:$material?$sha:null);
                         // Never present a different revision from the explicit user selection.
                         $detail['reaction']=($reaction['event']['sha256']??null)===$sha
                             ?$reaction:['status'=>'HOLD_SELECTED_NOTICE_AT_CUTOFF','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];
@@ -114,7 +122,6 @@ final class InvestorJourneyController extends Controller
                 }catch(\Throwable){$detail['reaction']=['status'=>'HOLD_REVIEW_REQUIRED','measurement'=>null,'decision'=>'ABSTAIN','requests'=>0];}
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
-                try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 $financialEvidence=[];
                 foreach(['Laba rugi'=>TwseIncomeEvidence::class,'Neraca'=>TwseBalanceEvidence::class,'Pendapatan bulanan'=>TwseMonthlyRevenueEvidence::class] as $label=>$service){
                     try{
