@@ -42,13 +42,20 @@ final class FinMindDatedRecovery
         return Cache::lock('ii-finmind-history-global',120)->block(2,function()use($owner,$id,$s,$requireObserved){
             if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_FINMIND_DATED_OWNER');
             $archive=app(ExtendedMarketHistory::class);
-            if($local=$archive->read($owner,self::SOURCE,$id))return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>1,'source_sha256'=>$local['source_sha256']];
+            // This source was introduced with mandatory temporal recording.
+            // Legacy fallback in the generic reader must not certify reuse.
+            try{$local=$archive->read($owner,self::SOURCE,$id);}
+            catch(\Throwable){return ['status'=>'REVIEW_REQUIRED','reason'=>'II_FINMIND_DATED_ARCHIVE_REVIEW','requests'=>0];}
+            if($local){
+                if(!$local['temporal_observation_recorded'])return ['status'=>'REVIEW_REQUIRED','reason'=>'II_FINMIND_DATED_LINEAGE','requests'=>0];
+                return ['status'=>'ALREADY_STORED','requests'=>0,'observations'=>1,'source_sha256'=>$local['source_sha256']];
+            }
             $stop=self::providerStop();if($stop)return ['status'=>$stop,'requests'=>0];
             $key=['user_id'=>$owner,'source'=>self::SOURCE,'identity'=>$id];
             $q=DB::table('ii_market_history_runs')->where($key);$old=$q->first();
             if($old&&$old->next_at&&$old->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             $known=app(GlobalResearchWarehouse::class)->latestTaiwan($owner);
-            if(!in_array($s['code'].'@XTAI',array_column($known['rows']??[],'identity'),true))return ['status'=>'UNVERIFIED_IDENTITY','requests'=>0];
+            if(!in_array($s['code'].'@XTAI',array_column($known['rows']??[],'identity'),true))return ['status'=>'UNVERIFIED_IDENTITY','reason'=>'II_FINMIND_DATED_IDENTITY_UNVERIFIED','requests'=>0];
             // Do not spend quota if official or existing alternate evidence is
             // already available locally, including content observed today. This is
             // operational reuse only, not an admitted historical cutoff.

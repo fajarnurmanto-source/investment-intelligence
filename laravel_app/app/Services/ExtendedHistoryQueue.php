@@ -306,7 +306,9 @@ final class ExtendedHistoryQueue
                 if($source===FinMindDatedRecovery::SOURCE&&$status==='LOCAL_COVERAGE_EXISTS'){
                     $job->update(['status'=>'COVERED_LOCAL','attempts'=>$attempts,'next_at'=>null]);
                     $pol->update(['status'=>'READY']);
-                }elseif($source===FinMindDatedRecovery::SOURCE&&$status==='REVIEW_REQUIRED'){
+                }elseif($source===FinMindDatedRecovery::SOURCE&&in_array($status,['REVIEW_REQUIRED','UNVERIFIED_IDENTITY'],true)){
+                    // Missing identity or lineage needs evidence review, not an
+                    // endless zero-request retry (attempts cannot reach seven).
                     $job->update(['status'=>'REVIEW_REQUIRED','attempts'=>$attempts,'next_at'=>null]);
                 }elseif(in_array($status,['STORED','ALREADY_STORED'],true)){
                     $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source)||$this->isIdentityReference($source))?0:$attempts,'next_at'=>$this->isIdentityReference($source)?now('UTC')->addDays(self::IDENTITY_INTERVAL_DAYS):($this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),BlsCpiSeriesSource::SOURCE,'SEC_FACTS'=>now('UTC')->addDays(7),default=>null})]);

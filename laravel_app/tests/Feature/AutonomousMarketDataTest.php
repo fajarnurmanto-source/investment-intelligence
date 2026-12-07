@@ -347,4 +347,38 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertDatabaseMissing('ii_temporal_observations',['source'=>$source,'domain'=>'REFERENCE']);
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_dated_reuse_requires_recorded_lineage_and_unverified_identity_is_held():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        Http::preventStrayRequests();Http::fake();
+        $date='2025-02-03';$id='2330:'.$date;$unknown='9999:'.$date;
+        $raw=json_encode(['status'=>200,'data'=>[['date'=>$date,'stock_id'=>'2330','open'=>101,'max'=>104,'min'=>100,'close'=>103,'Trading_Volume'=>2000]]],JSON_THROW_ON_ERROR);
+        $sha=hash('sha256',$raw);
+        $key=['user_id'=>$u->id,'source'=>Dated::SOURCE,'identity'=>$id];
+        DB::table('ii_market_history_evidence')->insert($key+['sha256'=>$sha,'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>Dated::spec($id)['url'],'acquired_at'=>now('UTC')]);
+        $archive=app(ExtendedMarketHistory::class);
+        self::assertFalse($archive->read($u->id,Dated::SOURCE,$id)['temporal_observation_recorded']);
+        $r=app(Dated::class)->acquire($u->id,$id);
+        self::assertSame('REVIEW_REQUIRED',$r['status']);self::assertSame('II_FINMIND_DATED_LINEAGE',$r['reason']);self::assertSame(0,$r['requests']);
+        $q=app(ExtendedHistoryQueue::class);
+        $q->seed($u->id,Dated::SOURCE,[$id,$unknown]);$q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
+        self::assertSame('REVIEW_REQUIRED',$q->tick($u->id,Dated::SOURCE)['status']);
+        $this->travel(6)->minutes();
+        $r=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('UNVERIFIED_IDENTITY',$r['status']);self::assertSame('II_FINMIND_DATED_IDENTITY_UNVERIFIED',$r['reason']);self::assertSame(0,$r['requests']);
+        foreach([$id,$unknown] as $identity){
+            $job=DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'identity'=>$identity])->first();
+            self::assertSame('REVIEW_REQUIRED',$job->status);self::assertSame(0,(int)$job->attempts);self::assertNull($job->next_at);
+        }
+        $this->travel(6)->minutes();
+        self::assertSame('IDLE',$q->tick($u->id,Dated::SOURCE)['status']);
+        self::assertSame(0,$q->seed($u->id,Dated::SOURCE,[$id,$unknown])['inserted']);
+        self::assertSame(1,DB::table('ii_market_history_evidence')->where($key)->count());
+        self::assertDatabaseMissing('ii_temporal_observations',['user_id'=>$u->id,'domain'=>'MARKET','source'=>Dated::SOURCE,'subject'=>$id]);
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        Http::assertNothingSent();$this->travelBack();
+    }
 }
