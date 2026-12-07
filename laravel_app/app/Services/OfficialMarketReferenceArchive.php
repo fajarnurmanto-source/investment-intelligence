@@ -105,6 +105,7 @@ final class OfficialMarketReferenceArchive
  }
  public function acquire(int $owner,string $source,string $subject,string $rights,string $contact='',bool $refresh=false):array{
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
+  if($rights==='')$rights=ExtendedHistoryQueue::knownRights($source)??'';
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
   if($source===OpenFigiPairSource::SOURCE&&$rights!==OpenFigiPairSource::RIGHTS)throw new \InvalidArgumentException('II_OPENFIGI_PILOT_SCOPE');
   if($source===GleifIsinIssuerSource::SOURCE&&$rights!==GleifIsinIssuerSource::RIGHTS)throw new \InvalidArgumentException('II_GLEIF_PILOT_SCOPE');

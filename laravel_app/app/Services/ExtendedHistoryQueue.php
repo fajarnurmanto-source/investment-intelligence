@@ -21,6 +21,27 @@ final class ExtendedHistoryQueue
             default=>throw new \InvalidArgumentException('II_IDENTITY_REFERENCE_SOURCE')
         };
     }
+    /** Reviewed provider metadata, not a second owner authorization.
+     * Unknown or dataset-specific rights are never inferred. */
+    public static function knownRights(string $source):?string{
+        return CorporateLifecycleSources::TWSE_RIGHTS[$source]??match($source){
+            'TWSE_ISSUER_PROFILES'=>IssuerReferenceProfiles::TWSE_RIGHTS,
+            TwseIncomeEvidence::SOURCE=>TwseIncomeEvidence::RIGHTS,
+            TwseBalanceEvidence::SOURCE=>TwseBalanceEvidence::RIGHTS,
+            TwseMonthlyRevenueEvidence::SOURCE=>TwseMonthlyRevenueEvidence::RIGHTS,
+            TwseIndexObservation::SOURCE=>TwseIndexObservation::RIGHTS,
+            TwseDailyIndexCloses::SOURCE=>TwseDailyIndexCloses::RIGHTS,
+            TwseMaterialNotices::SOURCE=>TwseMaterialNotices::RIGHTS,
+            TwseTradingSchedule::SOURCE=>TwseTradingSchedule::RIGHTS,
+            EcbReferenceRates::SOURCE=>EcbReferenceRates::RIGHTS,
+            BlsCpiSeriesSource::SOURCE=>BlsCpiSeriesSource::RIGHTS,
+            FinMindDatedRecovery::SOURCE=>FinMindDatedRecovery::RIGHTS,
+            GleifIsinIssuerSource::SOURCE=>GleifIsinIssuerSource::RIGHTS,
+            OpenFigiPairSource::SOURCE=>OpenFigiPairSource::RIGHTS,
+            'SEC_FACTS'=>SecFundamentalArchive::RIGHTS,
+            default=>null
+        };
+    }
     private function isIdentityReference(string $source):bool{return in_array($source,self::IDENTITY_SOURCES,true);}
     private function identityPilot(int $owner,string $source,string $id,bool $continuing=false):array{
         $archive=app(OfficialMarketReferenceArchive::class);
@@ -70,6 +91,7 @@ final class ExtendedHistoryQueue
     }
     public function configure(int $owner,string $source,bool $enabled,string $rights=''):array{
         $this->owner($owner);$this->source($source);$rights=trim($rights);
+        if($enabled&&$rights==='')$rights=self::knownRights($source)??'';
         if($enabled&&(strlen($rights)<20||strlen($rights)>500))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_RIGHTS');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$enabled,$rights){
             $this->owner($owner);
@@ -91,6 +113,7 @@ final class ExtendedHistoryQueue
      * A disabled policy must not revive unselected existing jobs. */
     public function activateVerified(int $owner,string $source,string $rights,?array $selected=null):array{
         $this->owner($owner);$this->source($source);
+        if(trim($rights)==='')$rights=self::knownRights($source)??'';
         if(!in_array($source,array_merge(['TWSE_LISTINGS',TwseTradingSchedule::SOURCE,EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],self::IDENTITY_SOURCES),true))throw new \InvalidArgumentException('II_VERIFIED_ACTIVATION_SOURCE');
         return $this->lock($owner,$source)->block(2,function()use($owner,$source,$rights,$selected){
             $this->owner($owner);
@@ -241,8 +264,16 @@ final class ExtendedHistoryQueue
         return $this->lock($owner,$source)->block(2,function()use($owner,$source){
             $this->owner($owner);
             $key=['user_id'=>$owner,'source'=>$source];$pol=DB::table('ii_extended_history_policies')->where($key);$p=$pol->first();
-            if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
+            if(!$p||!$p->enabled)return ['status'=>'DISABLED','requests'=>0];
             if($p->status==='BLOCKED_COST'||$this->providerGate($source)['blocked_cost'])return ['status'=>'BLOCKED_COST','requests'=>0];
+            // Repair only mutable metadata of an already enabled owner
+            // policy, not original archives, enablement or provider stops.
+            $known=self::knownRights($source);
+            if($known!==null&&$p->rights_reference!==$known){
+                $pol->update(['rights_reference'=>$known]);
+                $p->rights_reference=$known;
+            }
+            if(trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
             if($source===FinMindDatedRecovery::SOURCE){
                 if($p->rights_reference!==FinMindDatedRecovery::RIGHTS)return ['status'=>'HOLD_FINMIND_DATED_QUEUE_RIGHTS','requests'=>0];

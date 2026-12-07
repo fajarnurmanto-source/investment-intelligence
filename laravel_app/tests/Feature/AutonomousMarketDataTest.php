@@ -33,7 +33,8 @@ final class AutonomousMarketDataTest extends TestCase
         $u=User::factory()->create(['ii_research_role'=>'analyst']);
         DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
         $today=new \DateTimeImmutable('today',new \DateTimeZone('UTC'));
-        $start=$today->modify('first day of previous month');
+        // Keep fixtures inside the rolling 30-day planner on every calendar day.
+        $start=$today->modify('-15 days');
         $d0=$start->format('Y-m-d');$d1=$start->modify('+1 day')->format('Y-m-d');$d2=$start->modify('+2 days')->format('Y-m-d');
         $cutoff=$today->format('Y-m-d');
         $this->travelTo(\Carbon\CarbonImmutable::instance($today->modify('-1 day')));
@@ -52,7 +53,8 @@ final class AutonomousMarketDataTest extends TestCase
             $url=>Http::response($raw),
         ]);
         $archive=app(OfficialMarketReferenceArchive::class);
-        self::assertSame('STORED',$archive->acquire($u->id,TwseIndexObservation::SOURCE,'ALL',TwseIndexObservation::RIGHTS)['status']);
+        self::assertSame('STORED',$archive->acquire($u->id,TwseIndexObservation::SOURCE,'ALL','')['status']);
+        self::assertSame(TwseIndexObservation::RIGHTS,$archive->read($u->id,TwseIndexObservation::SOURCE,'ALL')['rights_reference']);
         self::assertSame('STORED',$archive->acquire($u->id,TwseTradingSchedule::SOURCE,'ALL',TwseTradingSchedule::RIGHTS)['status']);
         self::assertSame('SCHEDULED_TRADING',$archive->read($u->id,TwseTradingSchedule::SOURCE,'ALL')['rows'][0]['kind']);
         $this->travelBack();
@@ -454,9 +456,19 @@ final class AutonomousMarketDataTest extends TestCase
         $q->seed($u->id,Dated::SOURCE,$selected);
         self::assertSame('REVIEW_REQUIRED',DB::table('ii_extended_history_jobs')->where($key)->value('status'));
         self::assertSame(3,(int)DB::table('ii_extended_history_jobs')->where($key)->value('attempts'));
-        $q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
-        DB::table('ii_extended_history_policies')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE])->update(['rights_reference'=>'Unverified rights fixture']);
-        self::assertSame('HOLD_FINMIND_DATED_QUEUE_RIGHTS',$q->tick($u->id,Dated::SOURCE)['status']);
+        $q->configure($u->id,Dated::SOURCE,true);
+        $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE]);
+        self::assertSame(Dated::RIGHTS,$policy->value('rights_reference'));
+        $until=now('UTC')->addHour()->format('Y-m-d H:i:s');
+        $policy->update(['rights_reference'=>'Stale metadata fixture','next_at'=>$until]);
+        self::assertSame('COOLDOWN',$q->tick($u->id,Dated::SOURCE)['status']);
+        self::assertSame(Dated::RIGHTS,$policy->value('rights_reference'));
+        self::assertSame($until,$policy->value('next_at'));
+        $policy->update(['rights_reference'=>'','status'=>'BLOCKED_COST']);
+        self::assertSame('BLOCKED_COST',$q->tick($u->id,Dated::SOURCE)['status']);
+        self::assertSame('',$policy->value('rights_reference'));
+        $q->configure($u->id,Dated::SOURCE,false);
+        self::assertSame('DISABLED',$q->tick($u->id,Dated::SOURCE)['status']);
         self::assertSame(50,DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'status'=>'QUEUED'])->count());
         Http::assertNothingSent();$this->travelBack();
     }
