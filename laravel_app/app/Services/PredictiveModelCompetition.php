@@ -372,6 +372,132 @@ final class PredictiveModelCompetition
             'reason'=>'EXPLORATORY_COHORT_AND_REGIME_TRANSFER_NOT_PROSPECTIVELY_VALIDATED']);
         return $r+['report_sha256'=>$this->hash($r)];
     }
+
+    public const SIMILARITY_CODES=['PGAS','PTBA','MEDC','SMGR','EXCL','TOWR'];
+    public const SIMILARITY_METHODS=['CASH','MEAN','OLS5','ENSEMBLE','KNN'];
+    /** Fixed additional chronological specimen. Invalid source rows retain
+     * their date slots; no price imputation, bridging or hindsight cancellation.
+     * Similarity distances use only matured training features. */
+    public function runSimilarityReplay(int $owner):array{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_MODEL_HISTORICAL_SCOPE');
+        $base=['contract'=>'II_SIMILARITY_REPLAY_V1','status'=>'MISSING_LOCAL_ARCHIVES','cohort'=>self::SIMILARITY_CODES,
+            'source_commit'=>IdxHistoricalSnapshotSource::COMMIT,'source_hashes'=>[],'missing'=>[],
+            'training_start'=>'2019-07-29','selector_start'=>'2020-07-01','evaluation_start'=>'2021-01-01','evaluation_end'=>'2021-12-31',
+            'features'=>['RETURN_5','RETURN_20','SD_DAILY_RETURN_20','LOG_VOLUME_MEAN_5_TO_20'],
+            'methods'=>self::SIMILARITY_METHODS,'horizon_observations'=>5,'buy_bps'=>10,'sell_bps'=>30,
+            'knn_neighbors'=>20,'selector_neighbors'=>12,'minimum_training'=>100,
+            'point_in_time_vintage_verified'=>false,'calendar_verified'=>false,'corporate_actions_verified'=>false,
+            'dividends_included'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        $archives=[];
+        foreach(self::SIMILARITY_CODES as $code){
+            $a=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code);
+            if(!$a){$base['missing'][]=$code;continue;}
+            $archives[$code]=$a;$base['source_hashes'][$code]=$a['source_sha256'];
+        }
+        if($base['missing'])return $base;
+        $avg=static fn(array $v)=>$v?array_sum($v)/count($v):null;
+        $methods=array_merge(self::SIMILARITY_METHODS,['ADAPTIVE','ALWAYS']);
+        $by=[];$records=[];$threshold=100*(1.001/0.997-1);
+        foreach($archives as $code=>$a){
+            $slots=[];
+            foreach($a['rows'] as $row)if($row['date']<='2021-12-31')$slots[$row['date']]=$row;
+            foreach($a['excluded_dates'] as $date)if($date<='2021-12-31'){
+                if(isset($slots[$date]))throw new \RuntimeException('II_SIMILARITY_DATE_CONFLICT');
+                $slots[$date]=['date'=>$date];
+            }
+            ksort($slots);$rows=array_values($slots);
+            if(count($rows)!==599||$rows[0]['date']!=='2019-07-29')return array_replace($base,['status'=>'SOURCE_SCOPE_MISMATCH','affected'=>$code]);
+            $valid=static fn($r)=>isset($r['open'],$r['close'],$r['volume'],$r['listed_shares'])&&$r['volume']>0;
+            $stable=static function(int $a,int $b)use($rows,$valid):bool{
+                if(!$valid($rows[$a]))return false;
+                for($j=$a;$j<=$b;$j++)if(!$valid($rows[$j])||$rows[$j]['listed_shares']!==$rows[$a]['listed_shares'])return false;
+                return true;
+            };
+            $features=[];
+            foreach($rows as $i=>$row){
+                $features[$i]=null;
+                if($i<20||!$stable($i-20,$i))continue;
+                $rr=[];$volumes=[];
+                for($j=$i-19;$j<=$i;$j++){
+                    $rr[]=100*($rows[$j]['close']/$rows[$j-1]['close']-1);$volumes[]=$rows[$j]['volume'];
+                }
+                $mu=$avg($rr);
+                $features[$i]=[100*($row['close']/$rows[$i-5]['close']-1),100*($row['close']/$rows[$i-20]['close']-1),
+                    sqrt(array_sum(array_map(fn($x)=>($x-$mu)**2,$rr))/19),log($avg(array_slice($volumes,-5))/$avg($volumes))];
+            }
+            $target=static fn(int $i)=>100*($rows[$i+5]['close']/$rows[$i+1]['open']-1);
+            $net=static fn(int $i)=>100*($rows[$i+5]['close']*0.997/($rows[$i+1]['open']*1.001)-1);
+            $history=[];$test=[];$anchors=0;$skipped=['selector'=>0,'test'=>0];
+            foreach([['2020-07-01','2020-12-31',false],['2021-01-01','2021-12-31',true]] as [$start,$end,$isTest]){
+                $first=null;foreach($rows as $j=>$row)if($row['date']>=$start){$first=$j;break;}
+                if($first===null)continue;
+                for($i=$first;$i+5<count($rows)&&$rows[$i+5]['date']<=$end;$i+=5){
+                    if($isTest)$anchors++;
+                    $phase=$isTest?'test':'selector';$f=$features[$i];
+                    if(!$f){$skipped[$phase]++;continue;}
+                    $tr=[];
+                    for($j=20;$j+5<$i;$j++)if($features[$j]&&$stable($j,$j+5))$tr[]=['j'=>$j,'f'=>$features[$j],'y'=>$target($j)];
+                    if(count($tr)<100){$skipped[$phase]++;continue;}
+                    $my=$avg(array_column($tr,'y'));$sd=[];$pred=[];
+                    foreach([0,1,2,3] as $k){
+                        $train=array_map(fn($p)=>['x'=>$p['f'][$k],'y'=>$p['y']],$tr);
+                        $mx=$avg(array_column($train,'x'));
+                        $sd[$k]=sqrt($avg(array_map(fn($p)=>($p['x']-$mx)**2,$train)));
+                        $fit=$this->fit($train);
+                        $pred[]=$this->predict($fit,isset($fit['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$f[$k]);
+                    }
+                    $dist=static function(array $x)use($sd,$f):float{
+                        $d=0.0;foreach($x as $k=>$v)if($sd[$k]>1e-12)$d+=(($v-$f[$k])/$sd[$k])**2;return $d;
+                    };
+                    $near=[];
+                    foreach($tr as $p)if(($p['j']-20)%5===0)$near[]=$p+['distance'=>$dist($p['f'])];
+                    usort($near,fn($a,$b)=>($a['distance']<=>$b['distance'])?:($a['j']<=>$b['j']));
+                    $near=array_slice($near,0,20);
+                    $p=['CASH'=>0.0,'MEAN'=>$my,'OLS5'=>$pred[0],'ENSEMBLE'=>$avg($pred),'KNN'=>count($near)===20?$avg(array_column($near,'y')):null];
+                    $signals=[];foreach($p as $m=>$v)$signals[$m]=$m!=='CASH'&&$v!==null&&$v>$threshold;
+                    $peers=[];
+                    foreach($history as $h)if($h['exit']<$rows[$i]['date']&&$h['net']!==null)$peers[]=$h+['distance'=>$dist($h['f'])];
+                    usort($peers,fn($a,$b)=>($a['distance']<=>$b['distance'])?:strcmp($a['date'],$b['date']));
+                    $peers=array_slice($peers,0,12);$scores=['CASH'=>0.0];$selected='CASH';
+                    if(count($peers)===12)foreach(self::SIMILARITY_METHODS as $m){
+                        $scores[$m]=$avg(array_map(fn($x)=>$x['signals'][$m]?$x['net']:0.0,$peers));
+                        if($scores[$m]>$scores[$selected]+1e-12)$selected=$m;
+                    }
+                    $x=['symbol'=>$code,'date'=>$rows[$i]['date'],'entry'=>$rows[$i+1]['date'],'exit'=>$rows[$i+5]['date'],
+                        'train_last_mature'=>$rows[end($tr)['j']+5]['date'],'f'=>$f,'predictions'=>$p,'signals'=>$signals,'selected'=>$selected,
+                        'selector_scores'=>$scores,'selector_dates'=>array_column($peers,'date'),'selector_latest_mature'=>$peers?max(array_column($peers,'exit')):null,
+                        'knn_neighbor_count'=>count($near),'net'=>$stable($i,$i+5)?$net($i):null];
+                    $history[]=$x;if($isTest)$test[]=$x;
+                }
+            }
+            $by[$code]=['anchors'=>$anchors,'predictions'=>count($test),'resolved'=>count(array_filter($test,fn($x)=>$x['net']!==null)),
+                'invalid_source_rows'=>count(array_filter($rows,fn($r)=>!$valid($r))),'skipped'=>$skipped,'selector_history'=>count($history)-count($test),'methods'=>[]];
+            foreach($methods as $m){
+                $capital=1.0;$trades=0;$wins=0;$missing=0;$opportunities=[];
+                foreach($test as $x){
+                    $take=match($m){'ADAPTIVE'=>$x['signals'][$x['selected']],'ALWAYS'=>true,default=>$x['signals'][$m]};
+                    if($x['net']===null){if($take)$missing++;continue;}
+                    if($take){$capital*=1+$x['net']/100;$trades++;$wins+=(int)($x['net']>0);}
+                    $opportunities[]=$take?$x['net']:0.0;
+                }
+                $ret=$opportunities?100*($capital-1):null;
+                $by[$code]['methods'][$m]=['resolved_only_return_pct'=>$ret,'mean_net_per_resolved_opportunity_pct'=>$avg($opportunities),
+                    'trades'=>$trades,'wins'=>$wins,'unresolved_active'=>$missing,'simulated_return_pct'=>$missing?null:$ret];
+            }
+            $records=array_merge($records,$test);
+        }
+        $overall=[];foreach($methods as $m){
+            $v=array_map(fn($x)=>$x['methods'][$m],$by);
+            $ret=array_column($v,'simulated_return_pct');$resolved=array_column($v,'resolved_only_return_pct');
+            $overall[$m]=['equal_initial_capital_return_pct'=>in_array(null,$ret,true)?null:$avg($ret),
+                'resolved_only_equal_initial_capital_pct'=>in_array(null,$resolved,true)?null:$avg($resolved),
+                'trades'=>array_sum(array_column($v,'trades')),'wins'=>array_sum(array_column($v,'wins')),'unresolved_active'=>array_sum(array_column($v,'unresolved_active'))];
+        }
+        $r=array_replace($base,['status'=>'RECONSTRUCTED_SIMILARITY_REPLAY','anchors'=>array_sum(array_column($by,'anchors')),
+            'predictions'=>count($records),'resolved'=>array_sum(array_column($by,'resolved')),'by_issuer'=>$by,'overall'=>$overall,'records'=>$records,
+            'decision'=>'ABSTAIN','reason'=>'EXPLORATORY_HISTORICAL_REPLAY_WITH_SOURCE_GAPS_NOT_PROSPECTIVELY_VALIDATED']);
+        return $r+['report_sha256'=>$this->hash($r)];
+    }
     public function readiness(int $owner,array $snapshots,array $labels):array{
         $r=app(UnifiedFactorResearch::class)->evaluationReadiness($owner,$snapshots,$labels);
         return ['contract'=>self::CONTRACT,'status'=>'HOLD_REAL_DATA_ADMISSION','factor_readiness'=>$r,'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
