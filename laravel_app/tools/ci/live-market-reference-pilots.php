@@ -61,6 +61,9 @@ foreach ([
     $continuity($source,$rights,null,$r['source_sha256']);
 }
 $source=EcbReferenceRates::SOURCE;$id='CNY';
+if(getenv('II_PROBE_ECB_CNY')!=='true'){
+    $receipt($source.':'.$id,'NOT_RUN_PROVIDER_REVIEW',['requests'=>0]);
+}else{
 $result=$history->acquire($owner,$source,$id);
 if($result['status']!=='STORED'){
     $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','failure_stage','http_status','next_at'])));
@@ -75,6 +78,7 @@ if($result['status']!=='STORED'){
         $queue->status($owner,$source)['enabled'])throw new RuntimeException('II_LIVE_ECB_PARITY');
     $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'latest_date'=>$r['rows'][array_key_last($r['rows'])]['date'],'predictive_admitted'=>false,'trading_authorized'=>false]);
     $continuity($source,EcbReferenceRates::RIGHTS,[$id],$r['source_sha256']);
+}
 }
 // Separate official API service and data concept. Never substitute this
 // revised series for the dated release or retry the denied archive here.
@@ -125,7 +129,9 @@ if($result['status']!=='STORED'){
 // already stored by this isolated job. No synthetic listing or price input,
 // no token, no all-symbol query and no automatic repeat after a failure.
 $source=\App\Services\FinMindDatedRecovery::SOURCE;$id='2330:2026-12-03';$day='2026-12-03';
-if(now('UTC')->toDateString()<=$day){
+if(getenv('II_PROBE_FINMIND_DATED')!=='true'){
+    $receipt($source.':'.$id,'NOT_RUN_PRIOR_RECEIPT',['requests'=>0]);
+}elseif(now('UTC')->toDateString()<=$day){
     $receipt($source.':'.$id,'NOT_RUN_DATE_NOT_HISTORICAL',['requests'=>0]);
 }else{
     $dated=app(\App\Services\FinMindDatedRecovery::class);

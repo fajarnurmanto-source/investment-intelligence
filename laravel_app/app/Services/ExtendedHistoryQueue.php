@@ -244,7 +244,10 @@ final class ExtendedHistoryQueue
             if(!$p||!$p->enabled||trim($p->rights_reference)==='')return ['status'=>'DISABLED','requests'=>0];
             if($p->status==='BLOCKED_COST'||$this->providerGate($source)['blocked_cost'])return ['status'=>'BLOCKED_COST','requests'=>0];
             if($p->next_at&&$p->next_at>now('UTC')->format('Y-m-d H:i:s'))return ['status'=>'COOLDOWN','requests'=>0];
-            if($source===FinMindDatedRecovery::SOURCE)app(TaiwanMarketCoverage::class)->seedActive($owner);
+            if($source===FinMindDatedRecovery::SOURCE){
+                if($p->rights_reference!==FinMindDatedRecovery::RIGHTS)return ['status'=>'HOLD_FINMIND_DATED_QUEUE_RIGHTS','requests'=>0];
+                app(TaiwanMarketCoverage::class)->seedActive($owner);
+            }
             $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source)||$this->isIdentityReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
             if($source===EcbReferenceRates::SOURCE&&!in_array($j->identity,EcbReferenceRates::BASE_CURRENCIES,true)&&$p->rights_reference!==EcbReferenceRates::RIGHTS)return ['status'=>'HOLD_ECB_QUEUE_RIGHTS','requests'=>0];

@@ -76,6 +76,8 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('PLANNED',$automatic['status']);
         self::assertSame(1,$automatic['identities_examined']);
         self::assertSame(0,$automatic['inserted']);
+        self::assertSame(1,$automatic['already_enrolled']);
+        self::assertSame(0,$automatic['candidates']);
         self::assertSame('ALREADY_PLANNED',$planner->seedActive($u->id)['status']);
         $r=$q->tick($u->id,Dated::SOURCE);
         self::assertSame('STORED',$r['status']);self::assertSame(1,$r['requests']);self::assertSame(hash('sha256',$raw),$r['source_sha256']);
@@ -423,5 +425,39 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('SECURITY_OFFICIAL_LIFECYCLE_REVIEW',$p->dispatchEvidence($u->id,$id,true)['status']);
         self::assertSame(7,DB::table('ii_official_market_reference_archives')->where($scope)->count());
         Http::assertSentCount(1);$this->travelBack();
+    }
+
+    public function test_recovery_budget_is_fair_and_does_not_reset_existing_jobs():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        Http::preventStrayRequests();Http::fake();
+        $groups=[];
+        foreach(['2330','2317','2454'] as $code){
+            $ids=[];
+            for($i=0;$i<30;$i++)$ids[]=$code.':'.now('UTC')->subDays(30-$i)->toDateString();
+            $groups[]=$ids;
+        }
+        $existing=array_slice($groups[0],0,25);
+        $selected=TaiwanMarketCoverage::selectNewRecoveryJobs($groups,$existing);
+        self::assertCount(50,$selected);
+        self::assertSame([$groups[0][25],$groups[1][0],$groups[2][0]],array_slice($selected,0,3));
+        self::assertSame([],array_values(array_intersect($existing,$selected)));
+        $next=TaiwanMarketCoverage::selectNewRecoveryJobs($groups,array_merge($existing,$selected));
+        self::assertCount(15,$next);
+        self::assertCount(90,array_unique(array_merge($existing,$selected,$next)));
+        $q=app(ExtendedHistoryQueue::class);
+        $q->seed($u->id,Dated::SOURCE,[$existing[0]]);
+        $key=['user_id'=>$u->id,'source'=>Dated::SOURCE,'identity'=>$existing[0]];
+        DB::table('ii_extended_history_jobs')->where($key)->update(['status'=>'REVIEW_REQUIRED','attempts'=>3,'next_at'=>null]);
+        $q->seed($u->id,Dated::SOURCE,$selected);
+        self::assertSame('REVIEW_REQUIRED',DB::table('ii_extended_history_jobs')->where($key)->value('status'));
+        self::assertSame(3,(int)DB::table('ii_extended_history_jobs')->where($key)->value('attempts'));
+        $q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
+        DB::table('ii_extended_history_policies')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE])->update(['rights_reference'=>'Unverified rights fixture']);
+        self::assertSame('HOLD_FINMIND_DATED_QUEUE_RIGHTS',$q->tick($u->id,Dated::SOURCE)['status']);
+        self::assertSame(50,DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'status'=>'QUEUED'])->count());
+        Http::assertNothingSent();$this->travelBack();
     }
 }

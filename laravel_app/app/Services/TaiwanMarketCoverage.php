@@ -168,6 +168,33 @@ final class TaiwanMarketCoverage
     /** Seed from an explicitly enabled prospective research plan and a bounded
      * rotation of saved cases. Cache is only a planning throttle, never a
      * source of evidence or a substitute for the durable queue. */
+    /** Stable round-robin across the bounded target/proxy/case scopes.
+     * Existing durable jobs (including holds) must not consume the budget
+     * for new jobs. No mutation or automatic reopening of review states. */
+    public static function selectNewRecoveryJobs(array $groups,array $existing,int $limit=50):array
+    {
+        if($limit<1||$limit>50||count($groups)>5)throw new \InvalidArgumentException('II_TAIWAN_PLAN_LIMIT');
+        $seen=array_fill_keys($existing,true);$pending=[];
+        foreach($groups as $group){
+            if(!is_array($group)||count($group)>50)throw new \InvalidArgumentException('II_TAIWAN_PLAN_LIMIT');
+            $available=[];
+            foreach($group as $id){
+                if(!is_string($id))throw new \InvalidArgumentException('II_FINMIND_DATED_SCOPE');
+                FinMindDatedRecovery::spec($id);
+                if(isset($seen[$id]))continue;
+                $seen[$id]=true;$available[]=$id;
+            }
+            $pending[]=$available;
+        }
+        $selected=[];
+        for($i=0;$i<50&&count($selected)<$limit;$i++){
+            foreach($pending as $group){
+                if(isset($group[$i]))$selected[]=$group[$i];
+                if(count($selected)>=$limit)break;
+            }
+        }
+        return $selected;
+    }
     public function seedActive(int $owner):array
     {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
@@ -188,14 +215,16 @@ final class TaiwanMarketCoverage
             $ids=array_merge($ids,array_slice(array_merge(array_slice($cases,$offset),array_slice($cases,0,$offset)),0,3));
         }
         $from=now('UTC')->subDays(30)->toDateString();$to=now('UTC')->subDay()->toDateString();
-        $jobs=[];$review=[];
+        $groups=[];$review=[];
         foreach(array_unique($ids) as $identity){
-            try{$r=$this->inspect($owner,$identity,$from,$to,$day);$jobs=array_merge($jobs,$r['recovery_candidates']);}
+            try{$r=$this->inspect($owner,$identity,$from,$to,$day);$groups[]=$r['recovery_candidates'];}
             catch(\Throwable){$review[]=$identity;}
         }
-        $jobs=array_slice(array_values(array_unique($jobs)),0,50);
+        $discovered=array_values(array_unique(array_merge([],...$groups)));
+        $existing=$discovered?DB::table('ii_extended_history_jobs')->where(['user_id'=>$owner,'source'=>FinMindDatedRecovery::SOURCE])->whereIn('identity',$discovered)->pluck('identity')->all():[];
+        $jobs=self::selectNewRecoveryJobs($groups,$existing);
         $seed=$jobs?app(ExtendedHistoryQueue::class)->seed($owner,FinMindDatedRecovery::SOURCE,$jobs):['inserted'=>0,'candidates'=>0,'requests'=>0];
         $cache->put($key,true,now('UTC')->addDay()->startOfDay());
-        return ['status'=>'PLANNED','identities_examined'=>count(array_unique($ids)),'review_identities'=>$review,'inserted'=>$seed['inserted'],'candidates'=>count($jobs),'requests'=>0];
+        return ['status'=>'PLANNED','identities_examined'=>count(array_unique($ids)),'review_identities'=>$review,'inserted'=>$seed['inserted'],'candidates'=>count($jobs),'discovered_candidates'=>count($discovered),'already_enrolled'=>count($existing),'remaining_new_candidates'=>max(0,count($discovered)-count($existing)-count($jobs)),'requests'=>0];
     }
 }
