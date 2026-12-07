@@ -28,7 +28,10 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 22
+    concurrency:
+      group: ii-twse-live-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: laravel_app

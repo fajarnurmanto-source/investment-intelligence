@@ -79,18 +79,7 @@ final class TaiwanLocalHistory
   };
   foreach(['TWSE_MONTHLY'=>'ii_twse_monthly_receipts','FINMIND'=>'ii_finmind_history_receipts'] as $provider=>$table){
    $attempt($provider,function()use($owner,$code,$from,$to,$cutoff,$provider,$table){
-    $rows=[];$observed=null;
-    foreach(DB::table($table)->where(['user_id'=>$owner,'code'=>$code,'status'=>'STORED'])->whereBetween('month',[substr($from,0,7),substr($to,0,7)])->where('updated_at','<',$cutoff)->orderBy('month')->cursor() as $a){
-     $tw=$provider==='TWSE_MONTHLY';
-     $expected=$tw?TwseMonthlyHistorySource::URL.'?date='.str_replace('-','',$a->month).'01&stockNo='.$code.'&response=json':FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id='.$code.'&start_date='.$a->month.'-01&end_date='.(new \DateTimeImmutable($a->month.'-01'))->format('Y-m-t');
-     if(!is_string($a->raw_base64)||strlen($a->raw_base64)>1398104||$a->rights_reference!==($tw?TwseMonthlyHistorySource::RIGHTS:FinMindHistoryFallback::RIGHTS)||$a->source_url!==$expected)throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
-     $raw=base64_decode($a->raw_base64,true);
-     if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw)))throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
-     $v=$tw?app(TwseMonthlyHistorySource::class)->normalize($raw,$code,$a->month)['rows']:app(FinMindHistoryFallback::class)->normalize($raw,$code,$a->month);
-     if(count($v)!==(int)$a->observations)throw new \RuntimeException('II_TAIWAN_CUTOFF_COUNT');
-     foreach($v as $r)if($r['date']>=$from&&$r['date']<=$to){$rows[$r['date']]=$r+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$a->updated_at];$observed=max($observed??'',$a->updated_at);}
-    }
-    ksort($rows);return ['rows'=>array_values($rows),'locally_observed_at'=>$observed];
+    return $this->monthlyRange($owner,$code,$from,$to,$cutoff,$provider,$table,false);
    });
   }
   $attempt('TWSE_DAILY',function()use($owner,$code,$from,$to,$asOf){
@@ -110,6 +99,28 @@ final class TaiwanLocalHistory
    return ['rows'=>$rows,'locally_observed_at'=>$observed];
   });
   return ['provider_series'=>$out,'provider_errors'=>$errors,'partial'=>!empty($errors),'publication_vintage_verified'=>false,'requests'=>0,'predictive_admitted'=>false];
+ }
+
+ /** Current retrospective archive, separate from date-exclusive PIT views.
+  * Use the actual observation timestamp, never a fabricated next-day cutoff. */
+ public function currentMonthly(int $owner,string $code,string $from,string $to):array{
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to||$to>=now('UTC')->toDateString())throw new \InvalidArgumentException('II_TAIWAN_CURRENT_SCOPE');
+  $observed=now('UTC')->toDateTimeString();
+  return $this->monthlyRange($owner,$code,$from,$to,$observed,'TWSE_MONTHLY','ii_twse_monthly_receipts',true)+['evaluated_at'=>$observed,'requests'=>0];
+ }
+ private function monthlyRange(int $owner,string $code,string $from,string $to,string $cutoff,string $provider,string $table,bool $inclusive):array{
+    $rows=[];$observed=null;
+    foreach(DB::table($table)->where(['user_id'=>$owner,'code'=>$code,'status'=>'STORED'])->whereBetween('month',[substr($from,0,7),substr($to,0,7)])->where('updated_at',$inclusive?'<=':'<',$cutoff)->orderBy('month')->cursor() as $a){
+     $tw=$provider==='TWSE_MONTHLY';
+     $expected=$tw?TwseMonthlyHistorySource::URL.'?date='.str_replace('-','',$a->month).'01&stockNo='.$code.'&response=json':FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id='.$code.'&start_date='.$a->month.'-01&end_date='.(new \DateTimeImmutable($a->month.'-01'))->format('Y-m-t');
+     if(!is_string($a->raw_base64)||strlen($a->raw_base64)>1398104||$a->rights_reference!==($tw?TwseMonthlyHistorySource::RIGHTS:FinMindHistoryFallback::RIGHTS)||$a->source_url!==$expected)throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
+     $raw=base64_decode($a->raw_base64,true);
+     if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw)))throw new \RuntimeException('II_TAIWAN_CUTOFF_INTEGRITY');
+     $v=$tw?app(TwseMonthlyHistorySource::class)->normalize($raw,$code,$a->month)['rows']:app(FinMindHistoryFallback::class)->normalize($raw,$code,$a->month);
+     if(count($v)!==(int)$a->observations)throw new \RuntimeException('II_TAIWAN_CUTOFF_COUNT');
+     foreach($v as $r)if($r['date']>=$from&&$r['date']<=$to){$rows[$r['date']]=$r+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$a->updated_at];$observed=max($observed??'',$a->updated_at);}
+    }
+    ksort($rows);return ['rows'=>array_values($rows),'locally_observed_at'=>$observed];
  }
 
  /** Diagnose a single observed-index date without acquisition or changing cutoff. */

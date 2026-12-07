@@ -175,8 +175,17 @@ final class EconomicEventImpactTest extends TestCase {
   foreach([14,15,16,17,20] as $day)$raw['data'][]=['115/07/'.$day,'1,000','100000','100','110','95','105','+5','1'];
   Http::preventStrayRequests();Http::fake([\App\Services\TwseMonthlyHistorySource::URL.'*'=>Http::response($raw,200)]);
   self::assertSame('STORED',app(\App\Services\TwseMonthlyHistorySource::class)->run($u->id,'2330','2026-07')['status']);
+  $service=app(EconomicEventImpact::class);$cost=['buy_bps'=>10,'sell_bps'=>30];
+  self::assertSame('HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF',$service->revenueReleaseStudy($u->id,'2026-12-07',$cost,true)['status']);
+  $current=$service->currentRevenueCalendar($u->id,$cost);
+  self::assertSame('CURRENT_ARCHIVE_RETROSPECTIVE_NOT_PIT',$current['information_mode']);self::assertNull($current['as_of']);
+  self::assertSame('2026-12-07 12:00:00',$current['evaluated_at']);
+  self::assertSame(1,$current['coverage_summary']['post_window_ready']);
+  self::assertFalse($current['predictive_admitted']);self::assertFalse($current['model_training_admitted']);
+  self::assertSame('2026-12-07 12:00:00',$current['rows'][17]['measurement']['entry']['locally_observed_at']);
   $this->travel(1)->days();
-  $v=app(EconomicEventImpact::class)->revenueReleaseStudy($u->id,'2026-12-08',['buy_bps'=>10,'sell_bps'=>30],true);
+  $v=$service->revenueReleaseStudy($u->id,'2026-12-08',$cost,true);
+  self::assertSame($current['rows'][17]['measurement'],$v['rows'][17]['measurement']);
   $j=$v['rows'][17];self::assertSame('2026-07-13',$j['publication_date']);
   self::assertSame('RETROSPECTIVE_PRICE_SCENARIO',$j['status']);self::assertSame(5,$j['coverage']['post_observations']);
   self::assertSame(0,$j['coverage']['pre_observations']);self::assertNull($j['pre_event_features']);

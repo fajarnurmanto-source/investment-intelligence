@@ -180,20 +180,31 @@ if($result['status']==='STORED'){
         'official_publication_vintage_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
 }else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
 }
-// July and August 2026 have accepted receipts in the state capsule.
-// Advance to the last previously inaccessible publication month.
-// One official request through the existing durable transport; no retry.
-$month='2026-05';$source=app(\App\Services\TwseMonthlyHistorySource::class);
-$result=$source->run($owner,'2330',$month);
-if(in_array($result['status'],['STORED','ALREADY_STORED'],true)){
-    $a=DB::table('ii_twse_monthly_receipts')->where(['user_id'=>$owner,'code'=>'2330','month'=>$month,'status'=>'STORED'])->first();
-    $raw=$a?base64_decode($a->raw_base64,true):false;
-    if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw)))throw new RuntimeException('II_LIVE_REVENUE_PRICE_PARITY');
-    $n=$source->normalize($raw,'2330',$month);
-    if(count($n['rows'])!==(int)$a->observations||$source->run($owner,'2330',$month)['requests']!==0)throw new RuntimeException('II_LIVE_REVENUE_PRICE_REUSE');
-    $rows=array_map(fn($r)=>$r+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$a->updated_at],$n['rows']);
-    $v=app(\App\Services\EconomicEventImpact::class)->revenueWindow($rows,'2026-05-08',['buy_bps'=>10,'sell_bps'=>30]);
-    $receipt('REVENUE_RELEASE_PRICE:2330:'.$month,$v?'RETROSPECTIVE_PRICE_WINDOW_VERIFIED':'SOURCE_ARCHIVE_VERIFIED_WINDOW_UNAVAILABLE',
-        ['observations'=>$a->observations,'source_sha256'=>$a->source_sha256,'observed_at'=>$a->updated_at,'measurement'=>$v,'requests'=>$result['requests'],'trading_authorized'=>false]);
-}else $receipt('REVENUE_RELEASE_PRICE:2330:'.$month,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests'])));
+// One integrated current-archive replay of the fixed consecutive calendar.
+// The three isolated prior recovery receipts remain in the state capsule.
+// A single bounded session, one request per completed month, honor the
+// existing 30s source cooldown; stop on any denial/failure, never retry.
+$scope=\App\Services\EconomicEventImpact::revenueCalendarScope();
+$last=min($scope['to'],now('Asia/Taipei')->startOfMonth()->subMonth()->format('Y-m'));
+$source=app(\App\Services\TwseMonthlyHistorySource::class);
+$stored=0;$requests=0;$stop=null;
+for($m=new DateTimeImmutable($scope['from'].'-01');$m->format('Y-m')<=$last;$m=$m->modify('+1 month')){
+    if($requests>=25)throw new RuntimeException('II_LIVE_CALENDAR_REQUEST_BOUND');
+    if($requests>0)sleep(31);
+    $month=$m->format('Y-m');
+    $a=$source->run($owner,'2330',$month);$requests+=$a['requests'];
+    if(!in_array($a['status'],['STORED','ALREADY_STORED'],true)){
+        $stop=['month'=>$month]+array_intersect_key($a,array_flip(['status','reason','requests','next_attempt_at']));break;
+    }
+    if($source->run($owner,'2330',$month)['requests']!==0)throw new RuntimeException('II_LIVE_CALENDAR_REUSE');
+    $stored++;
+}
+$v=app(\App\Services\EconomicEventImpact::class)->currentRevenueCalendar($owner,['buy_bps'=>10,'sell_bps'=>30]);
+if($v['as_of']!==null||$v['predictive_admitted']||$v['trading_authorized']||$v['requests']!==0||count($v['rows'])!==22)throw new RuntimeException('II_LIVE_CALENDAR_BOUNDARY');
+$receipt('REVENUE_CALENDAR:2330',$stop?'PARTIAL_SOURCE_HOLD':($v['coverage_summary']['post_window_ready']===22?'RETROSPECTIVE_CALENDAR_VERIFIED':'PARTIAL_PRICE_COVERAGE'),
+    ['months_stored'=>$stored,'requests'=>$requests,'stop'=>$stop,'evaluated_at'=>$v['evaluated_at'],'report_sha256'=>$v['report_sha256'],
+     'summary'=>$v['summary'],'coverage'=>$v['coverage_summary'],'policies'=>$v['policy_comparison'],
+     'rows'=>array_map(fn($r)=>['period'=>$r['period'],'publication_date'=>$r['publication_date'],'yoy_pct'=>$r['yoy_pct'],
+       'acceleration_pp'=>$r['yoy_acceleration_pp'],'pre'=>$r['pre_event_features'],'measurement'=>$r['measurement'],'status'=>$r['status']],$v['rows']),
+     'predictive_admitted'=>false,'trading_authorized'=>false]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

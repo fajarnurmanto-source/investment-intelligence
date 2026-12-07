@@ -126,6 +126,15 @@ final class EconomicEventImpact
     /** Fixed, manually reviewed public facts. Do not call the review date
      * an original observed timestamp or infer consensus from YoY growth. */
     public function revenueReleaseStudy(int $owner,string $cutoff,array $costs,bool $calendar=false,string $priceSource='TWSE_MONTHLY'):array{
+        return $this->revenueReplay($owner,$cutoff,$costs,$calendar,$priceSource,false);
+    }
+
+    /** Current archive research only, not an as-available historical replay. */
+    public function currentRevenueCalendar(int $owner,array $costs):array{
+        return $this->revenueReplay($owner,now('UTC')->toDateString(),$costs,true,'TWSE_MONTHLY',true);
+    }
+
+    private function revenueReplay(int $owner,string $cutoff,array $costs,bool $calendar,string $priceSource,bool $current):array{
         $this->owner($owner);
         if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())throw new \InvalidArgumentException('II_IMPACT_CUTOFF');
         foreach(['buy_bps','sell_bps'] as $k){
@@ -144,9 +153,26 @@ final class EconomicEventImpact
             'corporate_actions_verified'=>false,'dividends_included'=>false,'execution_verified'=>false,'causal_attribution_verified'=>false,
             'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
         $finish=fn(array $r)=>$r+['report_sha256'=>$this->hash($r)];
-        if($cutoff<=$m['reviewed_on'])return $finish($base+['status'=>'HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF']);
-        $revenue=app(FinMindRevenueHistory::class)->inspect($owner,'2330',$cutoff);
+        if($current){
+            $base['as_of']=null;
+            $base['information_mode']='CURRENT_ARCHIVE_RETROSPECTIVE_NOT_PIT';
+            $base['evaluated_at']=now('UTC')->toDateTimeString();
+        }
+        if($current?$cutoff<$m['reviewed_on']:$cutoff<=$m['reviewed_on'])return $finish($base+['status'=>'HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF']);
+        $revenue=$current?['rows'=>[]]:app(FinMindRevenueHistory::class)->inspect($owner,'2330',$cutoff);
         $lookup=array_column($revenue['rows'],null,'period');
+        $currentRows=[];$currentReview=false;
+        if($current){
+            $scope=self::revenueCalendarScope();
+            $end=min($scope['to'].'-'.(new \DateTimeImmutable($scope['to'].'-01'))->format('t'),(new \DateTimeImmutable($cutoff))->modify('-1 day')->format('Y-m-d'));
+            try{
+                $archive=app(TaiwanLocalHistory::class)->currentMonthly($owner,'2330',$scope['from'].'-01',$end);
+                $currentRows=$archive['rows'];$base['evaluated_at']=$archive['evaluated_at'];
+            }catch(\RuntimeException $e){
+                $currentReview=true;
+                \Illuminate\Support\Facades\Log::warning('II_REVENUE_CURRENT_ARCHIVE_REVIEW',['exception_class'=>get_class($e)]);
+            }
+        }
         $capital=1.0;$wins=0;$measured=0;$lastExit=null;$priorEvent=null;
         foreach($m['rows'] as $event){
             $day=$event['publication_date'];
@@ -169,8 +195,16 @@ final class EconomicEventImpact
             if($from<=$to){
                 $start=$calendar?(new \DateTimeImmutable($day))->modify('-50 days')->format('Y-m-d'):$from;
                 $series=null;
-                try{$series=$this->series($owner,$m['identity'],$priceSource,$start,$to,$cutoff);}
-                catch(\RuntimeException $e){if($e->getMessage()!=='II_IMPACT_SOURCE_REVIEW')throw $e;$r['status']='HOLD_PRICE_SOURCE_REVIEW';}
+                if($current){
+                    if($currentReview)$r['status']='HOLD_PRICE_SOURCE_REVIEW';
+                    else{
+                        $window=array_values(array_filter($currentRows,fn($v)=>$v['date']>=$start&&$v['date']<=$to));
+                        if($window)$series=['rows'=>$window];
+                    }
+                }else{
+                    try{$series=$this->series($owner,$m['identity'],$priceSource,$start,$to,$cutoff);}
+                    catch(\RuntimeException $e){if($e->getMessage()!=='II_IMPACT_SOURCE_REVIEW')throw $e;$r['status']='HOLD_PRICE_SOURCE_REVIEW';}
+                }
                 if($calendar)$r['coverage']=$this->revenueCoverage($series['rows']??[],$start,$day,$to,$r['status']==='HOLD_PRICE_SOURCE_REVIEW');
                 if($series){
                     if($calendar)$r['pre_event_features']=$this->revenuePreFeatures($series['rows'],$day);
