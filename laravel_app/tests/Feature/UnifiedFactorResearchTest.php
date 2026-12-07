@@ -127,4 +127,20 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertFalse($g->invoke($s,'2024-02-08','2024-02-19',$jp['days']));
   $this->travelBack();
  }
+
+ public function test_pinned_nontrading_exclusions_require_zero_volume_exact_mic_and_review_cutoff():void{
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedNonTradingRows');
+  $rows=[['date'=>'2017-06-05','volume'=>0,'source_sha256'=>str_repeat('a',64)],
+      ['date'=>'2017-10-03','volume'=>10],['date'=>'2017-06-06','volume'=>0]];
+  $r=$m->invoke($s,'SAP@XETR',$rows,null);
+  self::assertCount(1,$r['excluded']);self::assertSame('2017-06-05',$r['excluded'][0]['date']);
+  self::assertCount(1,$r['conflicts']);self::assertSame('2017-10-03',$r['conflicts'][0]['date']);
+  self::assertSame(array_slice($rows,1),$r['rows']);
+  self::assertSame($rows,$m->invoke($s,'AAPL@XNAS',$rows,null)['rows']);
+  self::assertSame($rows,$m->invoke($s,'SAP@XETR',$rows,'2026-12-08')['rows']);
+  $hk=[['date'=>'2017-08-23','volume'=>0],['date'=>'2020-12-24','volume'=>0]];
+  self::assertSame([$hk[1]],$m->invoke($s,'00700@XHKG',$hk,null)['rows']);
+  $this->travelBack();
+ }
 }

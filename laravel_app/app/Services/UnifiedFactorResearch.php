@@ -532,10 +532,48 @@ final class UnifiedFactorResearch
         return true;
     }
 
-    private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs,?string $asOf=null):array{
+    /** Only exact, reviewed full-day closures can exclude a zero-volume
+     * placeholder from a derived replay. Original archive remains untouched.
+     * Never discard a positive-volume row or assume a half day was closed. */
+    private function pinnedNonTradingRows(string $identity,array $rows,?string $asOf):array{
+        $raw=file_get_contents(resource_path('data/pinned-nontrading-zero-volume-v1.json'));
+        $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        $mic=substr(strrchr($identity,'@'),1);
+        $available=$asOf===null?now('UTC')->toDateString()>=$m['reviewed_on']:$asOf>$m['reviewed_on'];
+        $lookup=[];$removed=[];$conflicts=[];$kept=[];
+        if($available)foreach($m['rows'] as $v){
+            if($v['mic']!==$mic)continue;
+            if(!UnifiedHistoricalMarketData::date($v['date'])||isset($lookup[$v['date']])||empty($v['sources']))
+                throw new \RuntimeException('II_PINNED_NONTRADING_SCOPE');
+            $lookup[$v['date']]=$v;
+        }
+        foreach($rows as $r){
+            $e=$lookup[$r['date']]??null;
+            if($e&&$r['volume']==0){
+                $removed[]=$e+['source_sha256'=>$r['source_sha256']??null,'status'=>'EXCLUDED_REPORTED_ZERO_ON_REVIEWED_FULL_DAY_CLOSURE'];
+                continue;
+            }
+            if($e)$conflicts[]=$e+['status'=>'POSITIVE_OR_NONZERO_VOLUME_CONFLICT'];
+            $kept[]=$r;
+        }
+        return ['rows'=>$kept,'excluded'=>$removed,'conflicts'=>$conflicts,'manifest_sha256'=>hash('sha256',$raw),
+            'reviewed_on'=>$m['reviewed_on'],'available_at_cutoff'=>$available];
+    }
+
+    private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs,?string $asOf=null,bool $reconcileNonTrading=true):array{
         $rows=[];
         foreach($archive['rows'] as $r)if($r['date']>=$from&&$r['date']<=$to)$rows[]=$r+['source_sha256'=>$archive['source_sha256']];
+        $rawCount=count($rows);
+        $nonTrading=$this->pinnedNonTradingRows($archive['identity'],$rows,$asOf);
+        // Keep the prior exact methodology available as an embedded baseline.
+        $baseline=null;
+        if($reconcileNonTrading&&$nonTrading['excluded']){
+            $prior=$this->pinnedInstrumentReplay($archive,$from,$to,$costs,$asOf,false);
+            $baseline=array_intersect_key($prior,array_flip(['observations','candidate_windows','skipped_feature_windows','matched_matured_windows','matched_forecast_windows','methods','forecast_metrics']));
+            $rows=$nonTrading['rows'];
+        }
         $closures=$this->pinnedClosureEvidence($archive['identity'],$rows,$asOf);
+        if($reconcileNonTrading)foreach($nonTrading['excluded'] as $v)$closures['days'][$v['date']]=true;
         $panel=$this->historicalSecRows($rows,[],$closures['days']);
         $family=$this->replayFamily($panel['rows'],[],self::HISTORICAL_TECH);
         $by=array_column($panel['rows'],null,'issue_sha256');
@@ -575,6 +613,8 @@ final class UnifiedFactorResearch
         return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
             'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
             'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
+            'raw_observations'=>$rawCount,'replay_variant'=>$reconcileNonTrading?'REVIEWED_NONTRADING_ZERO_EXCLUSION_V1':'PRIOR_LONG_GAP_ONLY',
+            'prior_methodology_baseline'=>$baseline,
             'from'=>$from,'to'=>$to,'cost_assumptions'=>$costs,'break_even_pct'=>$threshold,
             'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],
             'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],'minimum_training'=>self::MIN_TRAIN,
@@ -586,6 +626,8 @@ final class UnifiedFactorResearch
             'annual_diagnostics'=>['scope'=>'ANCHOR_YEAR_PARTITION_OF_FIXED_FORECASTS_NO_REFIT_NO_SELECTION','years'=>$annual],
             'coverage_diagnostics'=>['long_gaps'=>$gaps,'zero_volume_dates'=>$zeroVolume,'unresolved_forecast_windows'=>$unknownWindows,
                 'closure_evidence'=>array_diff_key($closures,['days'=>true]),
+                'nontrading_zero_evidence'=>array_replace(array_diff_key($nonTrading,['rows'=>true]),
+                    ['excluded'=>$reconcileNonTrading?$nonTrading['excluded']:[]]),
                 'calendar_verified'=>false,'gaps_confirmed_missing_sessions'=>false],
             'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY',
             'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
