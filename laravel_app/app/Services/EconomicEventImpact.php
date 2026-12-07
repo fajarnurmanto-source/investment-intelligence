@@ -111,6 +111,18 @@ final class EconomicEventImpact
         return ['source'=>$s['source'],'currency'=>$s['currency'],'price_basis'=>$s['price_basis'],'rows_sha256'=>$this->hash($s['rows']),'source_hashes'=>array_values(array_unique(array_column($s['rows'],'source_sha256'))),'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'observations'=>$s['observations']];
     }
 
+    /** Shared bounded acquisition scope derived from the reviewed calendar.
+     * Acquisition can start on review day; research still uses exclusive cutoff. */
+    public static function revenueCalendarScope():array{
+        $m=json_decode(file_get_contents(resource_path('data/tsmc-revenue-calendar-v2.json')),true,16,JSON_THROW_ON_ERROR);
+        $dates=array_column($m['rows'],'publication_date');
+        if(!$dates||count($dates)>120||count($dates)!==count($m['rows']))throw new \RuntimeException('II_REVENUE_CALENDAR_SCOPE');
+        foreach($dates as $d)if(!is_string($d)||!UnifiedHistoricalMarketData::date($d))throw new \RuntimeException('II_REVENUE_CALENDAR_SCOPE');
+        return ['identity'=>$m['identity'],'reviewed_on'=>$m['reviewed_on'],
+            'from'=>(new \DateTimeImmutable(min($dates)))->modify('-50 days')->format('Y-m'),
+            'to'=>(new \DateTimeImmutable(max($dates)))->modify('+21 days')->format('Y-m')];
+    }
+
     /** Fixed, manually reviewed public facts. Do not call the review date
      * an original observed timestamp or infer consensus from YoY growth. */
     public function revenueReleaseStudy(int $owner,string $cutoff,array $costs,bool $calendar=false,string $priceSource='TWSE_MONTHLY'):array{
@@ -152,12 +164,14 @@ final class EconomicEventImpact
             if($calendar){
                 $r['yoy_acceleration_pp']=$priorEvent!==null?$event['yoy_pct']-$priorEvent['yoy_pct']:null;
                 $r['pre_event_features']=null;
+                $r['coverage']=null;
             }
             if($from<=$to){
                 $start=$calendar?(new \DateTimeImmutable($day))->modify('-50 days')->format('Y-m-d'):$from;
                 $series=null;
                 try{$series=$this->series($owner,$m['identity'],$priceSource,$start,$to,$cutoff);}
                 catch(\RuntimeException $e){if($e->getMessage()!=='II_IMPACT_SOURCE_REVIEW')throw $e;$r['status']='HOLD_PRICE_SOURCE_REVIEW';}
+                if($calendar)$r['coverage']=$this->revenueCoverage($series['rows']??[],$start,$day,$to,$r['status']==='HOLD_PRICE_SOURCE_REVIEW');
                 if($series){
                     if($calendar)$r['pre_event_features']=$this->revenuePreFeatures($series['rows'],$day);
                     $r['measurement']=$this->revenueWindow($series['rows'],$day,$costs);
@@ -175,8 +189,33 @@ final class EconomicEventImpact
         $base['summary']=['release_count'=>count($m['rows']),'measured_count'=>$measured,'positive_net_count'=>$wins,
             'compounded_net_price_pct'=>$measured===count($m['rows'])?100*($capital-1):null,
             'reason'=>$calendar?'FIXED_CONSECUTIVE_CALENDAR_EXPLORATORY_NO_MODEL_FIT':'SMALL_CONVENIENCE_SAMPLE_NO_MODEL_FIT'];
-        if($calendar)$base['policy_comparison']=$this->revenuePolicies($base['rows']);
+        if($calendar){
+            $base['policy_comparison']=$this->revenuePolicies($base['rows']);
+            $base['coverage_summary']=['pre_feature_ready'=>count(array_filter($base['rows'],fn($r)=>$r['pre_event_features']!==null)),
+                'post_window_ready'=>$measured,
+                'paired_feature_and_outcome_ready'=>count(array_filter($base['rows'],fn($r)=>$r['pre_event_features']!==null&&$r['yoy_acceleration_pp']!==null&&$r['measurement']!==null)),
+                'source_review_events'=>count(array_filter($base['rows'],fn($r)=>$r['status']==='HOLD_PRICE_SOURCE_REVIEW')),
+                'session_completeness_verified'=>false];
+        }
         return $finish($base+['status'=>$measured?'EXPLORATORY_RELEASE_PRICE_REPLAY':'HOLD_MISSING_LOCAL_PRICE_WINDOWS']);
+    }
+
+    /** Missing observations are diagnostics, not a verified session calendar.
+     * Edge months without rows can be normal; no claim of missing sessions. */
+    private function revenueCoverage(array $rows,string $from,string $day,string $to,bool $review):array{
+        $pre=0;$post=0;$months=[];
+        foreach($rows as $r){
+            $d=$r['date'];
+            if($d<$from||$d>$to)continue;
+            $months[substr($d,0,7)]=true;
+            $pre+=(int)($d<$day);$post+=(int)($d>$day);
+        }
+        $empty=[];
+        for($m=new \DateTimeImmutable(substr($from,0,7).'-01');$m->format('Y-m')<=substr($to,0,7);$m=$m->modify('+1 month')){
+            $k=$m->format('Y-m');if(!isset($months[$k]))$empty[]=$k;
+        }
+        return ['from'=>$from,'to'=>$to,'pre_observations'=>$pre,'pre_minimum'=>21,'post_observations'=>$post,'post_minimum'=>5,
+            'months_without_rows'=>$review?null:$empty,'source_review_required'=>$review,'session_completeness_verified'=>false];
     }
 
     private function revenuePreFeatures(array $rows,string $day):?array{

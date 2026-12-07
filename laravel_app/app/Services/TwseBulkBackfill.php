@@ -53,14 +53,23 @@ final class TwseBulkBackfill
    }
   }
   $releaseMonths=null;
-  if($a[1]==='2330'&&now('UTC')->toDateString()>'2026-12-07'){
-   // Earliest month needed for 50-day pre-event window; latest
-   // post-window month is Dec 2026, only enqueue completed months.
-   $start='2024-12';$end=min('2026-12',$to);
-   $count=DB::table('ii_twse_bulk_jobs')->where(['user_id'=>$owner,'code'=>'2330'])->whereBetween('month',[$start,$end])->count();
-   $need=(new \DateTimeImmutable($start.'-01'))->diff(new \DateTimeImmutable($end.'-01'));
-   if($count<$need->y*12+$need->m+1)$this->seed($owner,$start,$end,1,['2330']);
-   $releaseMonths=[$start,$end];
+  if($a[1]==='2330'){
+   $scope=EconomicEventImpact::revenueCalendarScope();
+   if($scope['identity']===$p->target&&now('UTC')->toDateString()>=$scope['reviewed_on']){
+    $start=$scope['from'];$end=min($scope['to'],$to);
+    if($start<=$end){
+     $count=DB::table('ii_twse_bulk_jobs')->where(['user_id'=>$owner,'code'=>$a[1]])->whereBetween('month',[$start,$end])->count();
+     $need=(new \DateTimeImmutable($start.'-01'))->diff(new \DateTimeImmutable($end.'-01'));
+     if($count<$need->y*12+$need->m+1){
+      try{$this->seed($owner,$start,$end,1,[$a[1]]);}
+      catch(\InvalidArgumentException $e){
+       if($e->getMessage()!=='II_BULK_SELECTED_CODES')throw $e;
+       return null;
+      }
+     }
+     $releaseMonths=[$start,$end];
+    }
+   }
   }
   return ['codes'=>$codes,'from'=>$from,'to'=>$to,'release_months'=>$releaseMonths];
  }

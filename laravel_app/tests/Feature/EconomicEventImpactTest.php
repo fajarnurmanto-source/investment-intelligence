@@ -156,11 +156,33 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertSame('2026-07-13',$r['rows'][17]['publication_date']);
   self::assertEqualsWithDelta(37.8,$r['rows'][17]['yoy_acceleration_pp'],1e-10);
   self::assertNull($r['summary']['compounded_net_price_pct']);self::assertSame(0,$r['policy_comparison']['eligible_opportunities']);
+  self::assertSame(['identity'=>'2330@XTAI','reviewed_on'=>'2026-12-07','from'=>'2024-12','to'=>'2026-12'],EconomicEventImpact::revenueCalendarScope());
+  self::assertSame(0,$r['coverage_summary']['paired_feature_and_outcome_ready']);
+  self::assertSame(0,$r['rows'][0]['coverage']['pre_observations']);self::assertSame(21,$r['rows'][0]['coverage']['pre_minimum']);
+  self::assertContains('2025-01',$r['rows'][0]['coverage']['months_without_rows']);
+  self::assertFalse($r['rows'][0]['coverage']['session_completeness_verified']);
   $m=new \ReflectionMethod($s,'revenuePolicies');
   $a=['pre_event_features'=>['momentum_20_pct'=>2.0],'yoy_acceleration_pp'=>1.0,'yoy_pct'=>20.0,'measurement'=>['net_price_return_pct'=>5.0]];
   $v=$m->invoke($s,[$a,array_replace($a,['measurement'=>null]),array_replace($a,['yoy_acceleration_pp'=>-1.0,'measurement'=>['net_price_return_pct'=>-2.0]])]);
   self::assertSame(3,$v['eligible_opportunities']);self::assertNull($v['methods']['ACCELERATION_AND_MOMENTUM']['net_price_return_pct']);
   self::assertSame(1,$v['methods']['ACCELERATION_AND_MOMENTUM']['unresolved_active']);
   self::assertSame(0.0,$v['methods']['CASH']['net_price_return_pct']);Http::assertNothingSent();$this->travelBack();
+ }
+
+ public function test_calendar_distinguishes_partial_local_archive_from_complete_matched_sample():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+  $raw=['stat'=>'OK','title'=>'2026 2330 Fixture','fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],'data'=>[]];
+  foreach([14,15,16,17,20] as $day)$raw['data'][]=['115/07/'.$day,'1,000','100000','100','110','95','105','+5','1'];
+  Http::preventStrayRequests();Http::fake([\App\Services\TwseMonthlyHistorySource::URL.'*'=>Http::response($raw,200)]);
+  self::assertSame('STORED',app(\App\Services\TwseMonthlyHistorySource::class)->run($u->id,'2330','2026-07')['status']);
+  $this->travel(1)->days();
+  $v=app(EconomicEventImpact::class)->revenueReleaseStudy($u->id,'2026-12-08',['buy_bps'=>10,'sell_bps'=>30],true);
+  $j=$v['rows'][17];self::assertSame('2026-07-13',$j['publication_date']);
+  self::assertSame('RETROSPECTIVE_PRICE_SCENARIO',$j['status']);self::assertSame(5,$j['coverage']['post_observations']);
+  self::assertSame(0,$j['coverage']['pre_observations']);self::assertNull($j['pre_event_features']);
+  self::assertContains('2026-06',$j['coverage']['months_without_rows']);
+  self::assertSame(1,$v['coverage_summary']['post_window_ready']);self::assertSame(0,$v['coverage_summary']['paired_feature_and_outcome_ready']);
+  self::assertNull($v['summary']['compounded_net_price_pct']);self::assertFalse($v['predictive_admitted']);
+  Http::assertSentCount(1);$this->travelBack();
  }
 }
