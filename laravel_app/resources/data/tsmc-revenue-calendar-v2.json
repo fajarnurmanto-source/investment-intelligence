@@ -1,0 +1,252 @@
+{
+  "contract": "II_TSMC_REVENUE_CALENDAR_V2",
+  "identity": "2330@XTAI",
+  "reviewed_on": "2026-12-07",
+  "selection": "All consecutive January 2025 through October 2026 reported months; selected by calendar coverage, not price results. Historical calendar and current year tables are later reviewed metadata, not original vintages.",
+  "calendar_url": "https://investor.tsmc.com/english/financial-calendar",
+  "rows": [
+    {
+      "period": "2025-01",
+      "publication_date": "2025-02-10",
+      "revenue_million_twd": 293288,
+      "revenue_billion_twd": 293.288,
+      "yoy_pct": 35.9,
+      "mom_pct": null,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-02",
+      "publication_date": "2025-03-10",
+      "revenue_million_twd": 260009,
+      "revenue_billion_twd": 260.009,
+      "yoy_pct": 43.1,
+      "mom_pct": -11.346867243119396,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-03",
+      "publication_date": "2025-04-10",
+      "revenue_million_twd": 285957,
+      "revenue_billion_twd": 285.957,
+      "yoy_pct": 46.5,
+      "mom_pct": 9.979654550419404,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-04",
+      "publication_date": "2025-05-09",
+      "revenue_million_twd": 349567,
+      "revenue_billion_twd": 349.567,
+      "yoy_pct": 48.1,
+      "mom_pct": 22.244603209573466,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-05",
+      "publication_date": "2025-06-10",
+      "revenue_million_twd": 320516,
+      "revenue_billion_twd": 320.516,
+      "yoy_pct": 39.6,
+      "mom_pct": -8.31056707297886,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-06",
+      "publication_date": "2025-07-10",
+      "revenue_million_twd": 263709,
+      "revenue_billion_twd": 263.709,
+      "yoy_pct": 26.9,
+      "mom_pct": -17.72360818180684,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-07",
+      "publication_date": "2025-08-08",
+      "revenue_million_twd": 323166,
+      "revenue_billion_twd": 323.166,
+      "yoy_pct": 25.8,
+      "mom_pct": 22.54644323856978,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-08",
+      "publication_date": "2025-09-10",
+      "revenue_million_twd": 335772,
+      "revenue_billion_twd": 335.772,
+      "yoy_pct": 33.8,
+      "mom_pct": 3.9007816416331,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-09",
+      "publication_date": "2025-10-09",
+      "revenue_million_twd": 330980,
+      "revenue_billion_twd": 330.98,
+      "yoy_pct": 31.4,
+      "mom_pct": -1.4271589054477452,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-10",
+      "publication_date": "2025-11-10",
+      "revenue_million_twd": 367473,
+      "revenue_billion_twd": 367.473,
+      "yoy_pct": 16.9,
+      "mom_pct": 11.025741736660821,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-11",
+      "publication_date": "2025-12-10",
+      "revenue_million_twd": 343614,
+      "revenue_billion_twd": 343.614,
+      "yoy_pct": 24.5,
+      "mom_pct": -6.492721914263089,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2025-12",
+      "publication_date": "2026-01-09",
+      "revenue_million_twd": 335003,
+      "revenue_billion_twd": 335.003,
+      "yoy_pct": 20.4,
+      "mom_pct": -2.5060096503634943,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2025"
+    },
+    {
+      "period": "2026-01",
+      "publication_date": "2026-02-10",
+      "revenue_million_twd": 401255,
+      "revenue_billion_twd": 401.255,
+      "yoy_pct": 36.8,
+      "mom_pct": 19.776539314573306,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3284",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-02",
+      "publication_date": "2026-03-10",
+      "revenue_million_twd": 317657,
+      "revenue_billion_twd": 317.657,
+      "yoy_pct": 22.2,
+      "mom_pct": -20.834132908001145,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3290",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-03",
+      "publication_date": "2026-04-10",
+      "revenue_million_twd": 415191,
+      "revenue_billion_twd": 415.191,
+      "yoy_pct": 45.2,
+      "mom_pct": 30.704187220807345,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3294",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-04",
+      "publication_date": "2026-05-08",
+      "revenue_million_twd": 410726,
+      "revenue_billion_twd": 410.726,
+      "yoy_pct": 17.5,
+      "mom_pct": -1.0754086673362417,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3305",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-05",
+      "publication_date": "2026-06-10",
+      "revenue_million_twd": 416975,
+      "revenue_billion_twd": 416.975,
+      "yoy_pct": 30.1,
+      "mom_pct": 1.5214522577095213,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3320",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-06",
+      "publication_date": "2026-07-13",
+      "revenue_million_twd": 442680,
+      "revenue_billion_twd": 442.68,
+      "yoy_pct": 67.9,
+      "mom_pct": 6.164638167755854,
+      "date_evidence": "ISSUER_PAST_CALENDAR",
+      "source_url": "https://investor.tsmc.com/english/financial-calendar",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026",
+      "note": "Postponed from July 10 to July 13 due to typhoon holiday"
+    },
+    {
+      "period": "2026-07",
+      "publication_date": "2026-08-10",
+      "revenue_million_twd": 467580,
+      "revenue_billion_twd": 467.58,
+      "yoy_pct": 44.7,
+      "mom_pct": 5.624830577392248,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3329",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-08",
+      "publication_date": "2026-09-10",
+      "revenue_million_twd": 514806,
+      "revenue_billion_twd": 514.806,
+      "yoy_pct": 53.3,
+      "mom_pct": 10.10008982420121,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3340",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-09",
+      "publication_date": "2026-10-08",
+      "revenue_million_twd": 511857,
+      "revenue_billion_twd": 511.857,
+      "yoy_pct": 54.6,
+      "mom_pct": -0.572837146420202,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3343",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    },
+    {
+      "period": "2026-10",
+      "publication_date": "2026-11-10",
+      "revenue_million_twd": 586890,
+      "revenue_billion_twd": 586.89,
+      "yoy_pct": 59.7,
+      "mom_pct": 14.658977018972097,
+      "date_evidence": "ISSUER_RELEASE_AND_PAST_CALENDAR",
+      "source_url": "https://pr.tsmc.com/english/news/3349",
+      "revenue_source_url": "https://investor.tsmc.com/english/monthly-revenue/2026"
+    }
+  ]
+}

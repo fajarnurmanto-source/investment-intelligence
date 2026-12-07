@@ -52,7 +52,17 @@ final class TwseBulkBackfill
     return null;
    }
   }
-  return ['codes'=>$codes,'from'=>$from,'to'=>$to];
+  $releaseMonths=null;
+  if($a[1]==='2330'&&now('UTC')->toDateString()>'2026-12-07'){
+   // Earliest month needed for 50-day pre-event window; latest
+   // post-window month is Dec 2026, only enqueue completed months.
+   $start='2024-12';$end=min('2026-12',$to);
+   $count=DB::table('ii_twse_bulk_jobs')->where(['user_id'=>$owner,'code'=>'2330'])->whereBetween('month',[$start,$end])->count();
+   $need=(new \DateTimeImmutable($start.'-01'))->diff(new \DateTimeImmutable($end.'-01'));
+   if($count<$need->y*12+$need->m+1)$this->seed($owner,$start,$end,1,['2330']);
+   $releaseMonths=[$start,$end];
+  }
+  return ['codes'=>$codes,'from'=>$from,'to'=>$to,'release_months'=>$releaseMonths];
  }
  public function tick(int $owner):array {
   $this->owner($owner);
@@ -61,6 +71,7 @@ final class TwseBulkBackfill
    $priority=$this->researchScope($owner);
    $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
    if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
+   if($priority!==null&&$priority['release_months']!==null)$jobs->orderByRaw('CASE WHEN code = ? AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',['2330',...$priority['release_months']]);
    $j=$jobs->orderByDesc('month')->orderBy('id')->first();
    if(!$j)return ['status'=>'IDLE','requests'=>0];
    $t=DB::table('ii_twse_bulk_jobs')->where('id',$j->id);

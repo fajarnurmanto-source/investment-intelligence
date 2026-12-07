@@ -147,4 +147,20 @@ final class EconomicEventImpactTest extends TestCase {
   $rows[3]['volume']=0;self::assertNull($f->invoke($s,$rows,'2026-09-10',$cost));
   self::assertFalse($v['dividends_included']);Http::assertNothingSent();$this->travelBack();
  }
+
+ public function test_full_calendar_keeps_all_releases_and_never_selects_by_future_return():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  Http::preventStrayRequests();Http::fake();$s=app(EconomicEventImpact::class);$cost=['buy_bps'=>10,'sell_bps'=>30];
+  $r=$s->revenueReleaseStudy($u->id,'2026-12-08',$cost,true);
+  self::assertCount(22,$r['rows']);self::assertSame('2025-01',$r['rows'][0]['period']);self::assertSame('2026-10',end($r['rows'])['period']);
+  self::assertSame('2026-07-13',$r['rows'][17]['publication_date']);
+  self::assertEqualsWithDelta(37.8,$r['rows'][17]['yoy_acceleration_pp'],1e-10);
+  self::assertNull($r['summary']['compounded_net_price_pct']);self::assertSame(0,$r['policy_comparison']['eligible_opportunities']);
+  $m=new \ReflectionMethod($s,'revenuePolicies');
+  $a=['pre_event_features'=>['momentum_20_pct'=>2.0],'yoy_acceleration_pp'=>1.0,'yoy_pct'=>20.0,'measurement'=>['net_price_return_pct'=>5.0]];
+  $v=$m->invoke($s,[$a,array_replace($a,['measurement'=>null]),array_replace($a,['yoy_acceleration_pp'=>-1.0,'measurement'=>['net_price_return_pct'=>-2.0]])]);
+  self::assertSame(3,$v['eligible_opportunities']);self::assertNull($v['methods']['ACCELERATION_AND_MOMENTUM']['net_price_return_pct']);
+  self::assertSame(1,$v['methods']['ACCELERATION_AND_MOMENTUM']['unresolved_active']);
+  self::assertSame(0.0,$v['methods']['CASH']['net_price_return_pct']);Http::assertNothingSent();$this->travelBack();
+ }
 }

@@ -113,7 +113,7 @@ final class EconomicEventImpact
 
     /** Fixed, manually reviewed public facts. Do not call the review date
      * an original observed timestamp or infer consensus from YoY growth. */
-    public function revenueReleaseStudy(int $owner,string $cutoff,array $costs):array{
+    public function revenueReleaseStudy(int $owner,string $cutoff,array $costs,bool $calendar=false,string $priceSource='TWSE_MONTHLY'):array{
         $this->owner($owner);
         if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())throw new \InvalidArgumentException('II_IMPACT_CUTOFF');
         foreach(['buy_bps','sell_bps'] as $k){
@@ -122,11 +122,12 @@ final class EconomicEventImpact
             $costs[$k]=(float)$v;
         }
         $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
-        $raw=file_get_contents(resource_path('data/tsmc-revenue-release-specimen.json'));
+        if(!in_array($priceSource,['TWSE_MONTHLY','TWSE_DAILY','FINMIND'],true))throw new \InvalidArgumentException('II_REVENUE_PRICE_SOURCE');
+        $raw=file_get_contents(resource_path($calendar?'data/tsmc-revenue-calendar-v2.json':'data/tsmc-revenue-release-specimen.json'));
         $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
         $base=['contract'=>'II_REVENUE_EVENT_REPLAY_V1','identity'=>$m['identity'],'as_of'=>$cutoff,
             'reviewed_on'=>$m['reviewed_on'],'manifest_sha256'=>hash('sha256',$raw),'selection'=>$m['selection'],
-            'cost_assumptions'=>$costs,'horizon_observations'=>5,'rows'=>[],'summary'=>null,
+            'cost_assumptions'=>$costs,'horizon_observations'=>5,'price_source'=>$priceSource,'manifest_contract'=>$m['contract'],'rows'=>[],'summary'=>null,
             'original_publication_time_verified'=>false,'original_vintage_verified'=>false,'calendar_verified'=>false,
             'corporate_actions_verified'=>false,'dividends_included'=>false,'execution_verified'=>false,'causal_attribution_verified'=>false,
             'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
@@ -134,7 +135,7 @@ final class EconomicEventImpact
         if($cutoff<=$m['reviewed_on'])return $finish($base+['status'=>'HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF']);
         $revenue=app(FinMindRevenueHistory::class)->inspect($owner,'2330',$cutoff);
         $lookup=array_column($revenue['rows'],null,'period');
-        $capital=1.0;$wins=0;$measured=0;$lastExit=null;
+        $capital=1.0;$wins=0;$measured=0;$lastExit=null;$priorEvent=null;
         foreach($m['rows'] as $event){
             $day=$event['publication_date'];
             $from=(new \DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
@@ -142,15 +143,23 @@ final class EconomicEventImpact
             $r=$event+['publication_time'=>null,'consensus'=>null,'surprise'=>null,'status'=>'HOLD_NO_PRICE_SERIES','measurement'=>null,'revenue_crosscheck'=>null];
             $v=$lookup[$event['period']]??null;
             if($v){
-                $amountMatches=abs($v['revenue_reported']/1e9-$event['revenue_billion_twd'])<=.00500001;
+                $amountMatches=isset($event['revenue_million_twd'])?abs($v['revenue_reported']/1e6-$event['revenue_million_twd'])<=.500001:abs($v['revenue_reported']/1e9-$event['revenue_billion_twd'])<=.00500001;
                 $yoyMatches=$v['yoy_pct']!==null&&abs($v['yoy_pct']-$event['yoy_pct'])<=.05000001;
                 $r['revenue_crosscheck']=['status'=>$amountMatches&&$yoyMatches?'ROUNDED_VALUES_MATCH':'REVIEW_DIFFERENCE_OR_MISSING',
                     'source_sha256'=>$revenue['source_sha256'],'locally_observed_at'=>$revenue['locally_observed_at'],
                     'provider_ingestion_date'=>$v['provider_ingestion_date'],'amount_matches'=>$amountMatches,'yoy_matches'=>$yoyMatches];
             }
+            if($calendar){
+                $r['yoy_acceleration_pp']=$priorEvent!==null?$event['yoy_pct']-$priorEvent['yoy_pct']:null;
+                $r['pre_event_features']=null;
+            }
             if($from<=$to){
-                $series=$this->series($owner,$m['identity'],'TWSE_MONTHLY',$from,$to,$cutoff);
+                $start=$calendar?(new \DateTimeImmutable($day))->modify('-50 days')->format('Y-m-d'):$from;
+                $series=null;
+                try{$series=$this->series($owner,$m['identity'],$priceSource,$start,$to,$cutoff);}
+                catch(\RuntimeException $e){if($e->getMessage()!=='II_IMPACT_SOURCE_REVIEW')throw $e;$r['status']='HOLD_PRICE_SOURCE_REVIEW';}
                 if($series){
+                    if($calendar)$r['pre_event_features']=$this->revenuePreFeatures($series['rows'],$day);
                     $r['measurement']=$this->revenueWindow($series['rows'],$day,$costs);
                     $r['status']=$r['measurement']?'RETROSPECTIVE_PRICE_SCENARIO':'HOLD_INSUFFICIENT_OR_STALE_WINDOW';
                     if($r['measurement']){
@@ -161,14 +170,53 @@ final class EconomicEventImpact
                     }
                 }
             }
-            $base['rows'][]=$r;
+            $base['rows'][]=$r;$priorEvent=$event;
         }
         $base['summary']=['release_count'=>count($m['rows']),'measured_count'=>$measured,'positive_net_count'=>$wins,
             'compounded_net_price_pct'=>$measured===count($m['rows'])?100*($capital-1):null,
-            'reason'=>'SMALL_CONVENIENCE_SAMPLE_NO_MODEL_FIT'];
+            'reason'=>$calendar?'FIXED_CONSECUTIVE_CALENDAR_EXPLORATORY_NO_MODEL_FIT':'SMALL_CONVENIENCE_SAMPLE_NO_MODEL_FIT'];
+        if($calendar)$base['policy_comparison']=$this->revenuePolicies($base['rows']);
         return $finish($base+['status'=>$measured?'EXPLORATORY_RELEASE_PRICE_REPLAY':'HOLD_MISSING_LOCAL_PRICE_WINDOWS']);
     }
-    private function revenueWindow(array $rows,string $day,array $costs):?array{
+
+    private function revenuePreFeatures(array $rows,string $day):?array{
+        $pre=array_slice(array_values(array_filter($rows,fn($x)=>$x['date']<$day)),-21);
+        if(count($pre)!==21)return null;
+        foreach($pre as $i=>$v){
+            if($v['close']<=0||$v['volume']<=0||($i>0&&($v['date']<=$pre[$i-1]['date']||
+                (new \DateTimeImmutable($pre[$i-1]['date']))->diff(new \DateTimeImmutable($v['date']))->days>7)))return null;
+        }
+        if((new \DateTimeImmutable($pre[20]['date']))->diff(new \DateTimeImmutable($day))->days>7)return null;
+        return ['last_pre_event_date'=>$pre[20]['date'],'momentum_5_pct'=>100*($pre[20]['close']/$pre[15]['close']-1),
+            'momentum_20_pct'=>100*($pre[20]['close']/$pre[0]['close']-1),'volatility_20_pct'=>$this->sd($this->changes($pre)),
+            'source_hashes'=>array_values(array_unique(array_column($pre,'source_sha256')))];
+    }
+    /** Fixed simple challengers, same complete feature opportunities.
+     * Missing future outcome cannot be used to cancel a selected trade. */
+    private function revenuePolicies(array $rows):array{
+        $names=['CASH','ALWAYS','POSITIVE_GROWTH','ACCELERATING_GROWTH','POSITIVE_MOMENTUM','ACCELERATION_AND_MOMENTUM'];
+        $eligible=array_values(array_filter($rows,fn($r)=>$r['pre_event_features']!==null&&$r['yoy_acceleration_pp']!==null));
+        $out=[];
+        foreach($names as $m){
+            $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$missing=0;$resolved=0;
+            foreach($eligible as $r){
+                $acc=$r['yoy_acceleration_pp']>0;$trend=$r['pre_event_features']['momentum_20_pct']>0;
+                $take=match($m){'CASH'=>false,'ALWAYS'=>true,'POSITIVE_GROWTH'=>$r['yoy_pct']>0,
+                    'ACCELERATING_GROWTH'=>$acc,'POSITIVE_MOMENTUM'=>$trend,'ACCELERATION_AND_MOMENTUM'=>$acc&&$trend};
+                $net=$r['measurement']['net_price_return_pct']??null;
+                if($net===null){$missing+=(int)$take;continue;}
+                $resolved++;
+                if($take){$eq*=1+$net/100;$trades++;$wins+=(int)($net>0);}
+                $peak=max($peak,$eq);$dd=max($dd,100*(1-$eq/$peak));
+            }
+            $out[$m]=['resolved_opportunities'=>$resolved,'trades'=>$trades,'wins'=>$wins,'unresolved_active'=>$missing,
+                'net_price_return_pct'=>$resolved&&!$missing?100*($eq-1):null,'window_close_drawdown_pct'=>$resolved&&!$missing?$dd:null];
+        }
+        return ['eligible_opportunities'=>count($eligible),'missing_pre_event_features_or_prior_release'=>count($rows)-count($eligible),
+            'methods'=>$out,'scope'=>'FIXED_RULES_SAME_FEATURE_SAMPLE_NOT_VALIDATED_NO_MODEL_FIT'];
+    }
+
+    public function revenueWindow(array $rows,string $day,array $costs):?array{
         $after=array_values(array_filter($rows,fn($x)=>$x['date']>$day));
         if(count($after)<5)return null;
         $window=array_slice($after,0,5);$previous=$day;
