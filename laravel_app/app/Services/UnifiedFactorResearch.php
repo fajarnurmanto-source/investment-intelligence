@@ -315,6 +315,51 @@ final class UnifiedFactorResearch
         return $result+['report_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }
 
+    /** Evaluate post-decision price and conditional reported cash for both
+     * instruments using the immutable paired ledger. No labels are rewritten. */
+    public function prospectiveProfit(int $owner,int $protocol,string $asOf,array $costs):array{
+        $this->owner($owner);
+        if(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_DIVIDEND_OUTCOME_CUTOFF');
+        foreach(['buy_bps','sell_bps','dividend_tax_pct'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>($k==='dividend_tax_pct'?100:1000))throw new \InvalidArgumentException('II_DIVIDEND_STUDY_COSTS');
+            $costs[$k]=(float)$v;
+        }
+        $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps','dividend_tax_pct']));
+        $r=app(ShadowOutcomeLedger::class)->report($owner,$protocol);
+        $issues=array_column($r['issues'],null,'decision_cutoff');$out=[];$lastEnd=null;$skipped=0;
+        foreach($issues as $day=>$i){
+            if(!isset($i['research_contexts'])||$i['recorded_at']>=$asOf.' 00:00:00')continue;
+            if($lastEnd!==null&&$day<=$lastEnd){$skipped++;continue;}
+            $lastEnd=$i['planned_outcome_date'];
+            $out[$day]=['decision_cutoff'=>$day,'issue_sha256'=>$i['event_sha256'],'planned_outcome_date'=>$lastEnd,'status'=>'PENDING_OUTCOME_AT_CUTOFF',
+                'target'=>null,'proxy'=>null,'matched_price_net_excess_pp'=>null,'matched_conditional_cash_net_excess_pp'=>null];
+        }
+        $study=app(DividendCaptureStudy::class);
+        foreach($r['outcomes'] as $o){
+            $day=$o['decision_cutoff'];
+            if(!isset($out[$day])||!isset($o['benchmark_label_id'])||$o['recorded_at']>=$asOf.' 00:00:00')continue;
+            $a=$study->outcomeWindow($owner,$o['label_id'],$asOf,$costs);
+            $b=$study->outcomeWindow($owner,$o['benchmark_label_id'],$asOf,$costs);
+            $v=array_replace($out[$day],['status'=>'EXECUTION_SCENARIOS','target'=>$a,'proxy'=>$b,'outcome_sha256'=>$o['event_sha256']]);
+            if($a['entry']&&$b['entry']&&$a['entry']['date']===$b['entry']['date']&&$a['exit']['date']===$b['exit']['date']&&$a['currency']===$b['currency']&&$a['price_basis']===$b['price_basis']){
+                if($a['price_only_net_pct']!==null&&$b['price_only_net_pct']!==null)$v['matched_price_net_excess_pp']=$a['price_only_net_pct']-$b['price_only_net_pct'];
+                if($a['conditional_net_pct']!==null&&$b['conditional_net_pct']!==null)$v['matched_conditional_cash_net_excess_pp']=$a['conditional_net_pct']-$b['conditional_net_pct'];
+            }
+            $out[$day]=$v;
+        }
+        $rows=array_values($out);$summary=[];
+        foreach(['matched_price_net_excess_pp','matched_conditional_cash_net_excess_pp'] as $key){
+            $v=array_values(array_filter(array_column($rows,$key),fn($x)=>$x!==null));
+            $summary[$key]=['count'=>count($v),'mean'=>$v?array_sum($v)/count($v):null,'positive'=>count(array_filter($v,fn($x)=>$x>0))];
+        }
+        $report=['contract'=>'II_PROSPECTIVE_PROFIT_SCENARIOS_V1','protocol_id'=>$protocol,'ledger_sha256'=>$r['report_sha256'],'as_of'=>$asOf,
+            'cost_assumptions'=>$costs,'status'=>'RESEARCH_ONLY','nonoverlapping_windows'=>count($rows),'overlapping_windows_skipped'=>$skipped,
+            'rows'=>$rows,'summary'=>$summary,'actual_strategy_return_verified'=>false,'total_return_verified'=>false,
+            'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
+        return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
+    }
+
     /** Validate exact matured label linkage, but do not compute predictive IC
      * from data that have not passed scientific and rights admission. */
     public function evaluationReadiness(int $owner,array $ids,array $labels):array{

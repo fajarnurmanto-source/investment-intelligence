@@ -9,6 +9,86 @@ final class DividendCaptureStudy
     public const HORIZONS=[1,3,5];
     public const MAX_EVENTS=4;
 
+    /** Separate post-decision execution scenario from the sealed raw-close
+     * label. Never revise its outcome or use later dividend data as a feature. */
+    public function outcomeWindow(int $owner,int $labelId,string $asOf,array $costs):array
+    {
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||
+            !UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_DIVIDEND_OUTCOME_SCOPE');
+        foreach(['buy_bps','sell_bps','dividend_tax_pct'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>($k==='dividend_tax_pct'?100:1000))throw new \InvalidArgumentException('II_DIVIDEND_STUDY_COSTS');
+            $costs[$k]=(float)$v;
+        }
+        $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps','dividend_tax_pct']));
+        $store=app(PointInTimeFeatureStore::class);
+        $l=$store->readLabel($owner,$labelId);$p=$store->read($owner,$l['snapshot_id']);
+        if($asOf<$l['observation_cutoff'])throw new \InvalidArgumentException('II_DIVIDEND_OUTCOME_CUTOFF');
+        $base=['status'=>'NO_EXECUTION_WINDOW','identity'=>$l['identity'],'label_id'=>$labelId,'label_sha256'=>$l['label_sha256'],
+            'decision_cutoff'=>$l['decision_cutoff'],'outcome_date'=>$l['outcome_date'],'price_observation_cutoff'=>$l['observation_cutoff'],
+            'dividend_observation_cutoff'=>$asOf,'cost_assumptions'=>$costs,'entry'=>null,'exit'=>null,'price_change_pct'=>null,
+            'price_only_net_pct'=>null,'reported_cash_per_share'=>null,'conditional_gross_pct'=>null,'conditional_net_pct'=>null,
+            'dividend_status'=>'NOT_EVALUATED','dividend_source_sha256'=>null,'dividend_observed_at'=>null,'dividend_events'=>[],
+            'execution'=>'FIRST_OBSERVED_OPEN_STRICTLY_AFTER_DECISION_UTC_DAY_TO_EXACT_OUTCOME_CLOSE',
+            'conditional_scope'=>'ASSUME_UNADJUSTED_PRICES_AND_REPORTED_CASH_ENTITLEMENT_NO_OTHER_ACTIONS',
+            'execution_verified'=>false,'calendar_verified'=>false,'adjustment_basis_verified'=>false,'historical_identity_verified'=>false,
+            'action_coverage_verified'=>false,'payment_verified'=>false,'total_return_verified'=>false,
+            'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        if($l['decision_cutoff']>=$l['outcome_date'])return $base;
+        $from=(new \DateTimeImmutable($l['decision_cutoff']))->modify('+1 day')->format('Y-m-d');
+        $h=app(UnifiedHistoricalMarketData::class)->read($owner,$l['identity'],$from,$l['outcome_date'],$l['observation_cutoff']);
+        if(isset($h['source_errors'][$l['source']])||isset($h['source_errors']['TAIWAN_LOCAL']))return array_replace($base,['status'=>'PRICE_REVIEW_REQUIRED']);
+        $series=array_values(array_filter($h['series'],fn($s)=>$s['source']===$l['source']&&$s['integrity']==='RAW_HASH_VERIFIED'));
+        if(count($series)!==1)return $base;
+        $s=$series[0];$rows=$s['rows'];$entry=$rows[0];$exit=end($rows);
+        if($exit['date']!==$l['outcome_date']||$exit['source_sha256']!==$l['outcome']['source_sha256']||$exit['close']!==$l['outcome']['close']||
+            $s['currency']!==$p['market']['evidence']['currency']||$s['price_basis']!==$p['market']['evidence']['price_basis'])
+            return array_replace($base,['status'=>'PRICE_LABEL_PARITY_REVIEW']);
+        if($entry['volume']<=0||$exit['volume']<=0)return array_replace($base,['status'=>'NO_OBSERVED_LIQUID_ENTRY_OR_EXIT']);
+        // Same-day open/close is allowed but no entitlement on the entry
+        // ex-date. This is a price scenario, not evidence of actual execution.
+        $buy=$entry['open'];$sell=$exit['close'];$outlay=$buy*(1+$costs['buy_bps']/10000);
+        $proceeds=$sell*(1-$costs['sell_bps']/10000);
+        $base=array_replace($base,['status'=>'PRICE_SCENARIO_ONLY','entry'=>array_intersect_key($entry,array_flip(['date','open','source_sha256','locally_observed_at'])),
+            'exit'=>array_intersect_key($exit,array_flip(['date','close','source_sha256','locally_observed_at'])),
+            'price_change_pct'=>100*($sell/$buy-1),'price_only_net_pct'=>100*($proceeds-$outlay)/$outlay,
+            'price_basis'=>$s['price_basis'],'currency'=>$s['currency']]);
+        if($s['currency']!=='TWD'||!preg_match('/^([0-9]{4})@XTAI$/D',$l['identity'],$m))return array_replace($base,['dividend_status'=>'SOURCE_NOT_SUPPORTED']);
+        // Do not add cash to a known adjusted price series.
+        if(!in_array($s['price_basis'],['SOURCE_REPORTED_UNVERIFIED','unadjusted_close'],true))return array_replace($base,['dividend_status'=>'PRICE_BASIS_NOT_COMPATIBLE']);
+        try{$a=app(ExtendedMarketHistory::class)->read($owner,FinMindDividendHistory::SOURCE,$m[1],$asOf);}
+        catch(\Throwable){return array_replace($base,['dividend_status'=>'SOURCE_REVIEW_REQUIRED']);}
+        if(!$a)return array_replace($base,['dividend_status'=>'MISSING_LOCAL_DIVIDEND_HISTORY']);
+        $base['dividend_source_sha256']=$a['source_sha256'];$base['dividend_observed_at']=$a['acquired_at'];
+        if(!$a['temporal_observation_recorded']||$a['acquired_at']>=$asOf.' 00:00:00'||substr($a['acquired_at'],0,10)<=$exit['date'])
+            return array_replace($base,['dividend_status'=>'NO_POST_WINDOW_DIVIDEND_OBSERVATION']);
+        if($a['excluded_rows']>0||!$a['rows'])return array_replace($base,['dividend_status'=>'INCOMPLETE_OR_EMPTY_SOURCE']);
+        $events=[];$cash=0.0;
+        foreach($a['rows'] as $v){
+            $ex=$v['cash_ex_date_reported'];$stock=$v['stock_ex_date_reported'];
+            if($stock!==null&&$stock>=$entry['date']&&$stock<=$exit['date'])return array_replace($base,['dividend_status'=>'NONCASH_ACTION_IN_WINDOW']);
+            if($ex===null){
+                if($v['record_date_reported']>=$entry['date']&&($v['cash_per_share_reported']===null||$v['cash_per_share_reported']>0))
+                    return array_replace($base,['dividend_status'=>'UNLOCATED_CASH_EVENT']);
+                continue;
+            }
+            if($ex<=$entry['date']||$ex>$exit['date'])continue;
+            if(isset($events[$ex]))return array_replace($base,['dividend_status'=>'MULTIPLE_REPORTED_RECORDS']);
+            if($v['date_order_review']||$v['cash_per_share_reported']===null||$v['cash_per_share_reported']<=0||
+                $v['stock_earnings_reported']!==0.0||$v['stock_reserves_reported']!==0.0)
+                return array_replace($base,['dividend_status'=>'UNCERTAIN_OR_MIXED_DISTRIBUTION']);
+            $events[$ex]=$v;$cash+=$v['cash_per_share_reported'];
+        }
+        // An observed empty match is not evidence of a zero distribution.
+        // Return price-only result; no fabricated total-return label.
+        if(!$events)return array_replace($base,['dividend_status'=>'NO_MATCH_IN_OBSERVED_HISTORY']);
+        ksort($events);
+        return array_replace($base,['status'=>'CONDITIONAL_REPORTED_CASH_SCENARIO','dividend_status'=>'REPORTED_CASH_EVENTS',
+            'dividend_events'=>array_values($events),'reported_cash_per_share'=>$cash,
+            'conditional_gross_pct'=>100*($sell+$cash-$buy)/$buy,
+            'conditional_net_pct'=>100*($proceeds+$cash*(1-$costs['dividend_tax_pct']/100)-$outlay)/$outlay]);
+    }
+
     public function inspect(int $owner,string $identity,array $dividends,?string $cutoff,?array $costs=null):array
     {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||

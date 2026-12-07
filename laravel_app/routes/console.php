@@ -498,7 +498,7 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
 })->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
 
-Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=} {--series}',function(){
+Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression|prospective-profit} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=} {--series} {--as-of=} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=}',function(){
  try{
   $s=app(\App\Services\PredictiveModelCompetition::class);
   $r=match($this->argument('action')){
@@ -509,6 +509,7 @@ Artisan::command('ii:model-competition {action : definitions|synthetic|historica
    'similarity'=>$s->runSimilarityReplay((int)$this->option('user')),
    'portfolio-ablation'=>app(\App\Services\PortfolioAndDriftDiagnostics::class)->historicalOptimization((int)$this->option('user')),
    'prospective-regression'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression((int)$this->option('user'),(int)$this->option('protocol'),(bool)$this->option('series')),
+   'prospective-profit'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveProfit((int)$this->option('user'),(int)$this->option('protocol'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
    default=>throw new \InvalidArgumentException('II_MODEL_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
