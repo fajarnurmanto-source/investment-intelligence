@@ -677,4 +677,17 @@ final class AutonomousMarketDataTest extends TestCase
         $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.dividends.historical.study.events.0.first_price_recovery_date','2025-11-14');
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_historical_model_replay_uses_only_existing_local_qualified_sample():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        Http::preventStrayRequests();Http::fake();
+        $model=app(\App\Services\PredictiveModelCompetition::class);
+        $r=$model->runHistorical($u->id,'BBCA');
+        self::assertSame('MISSING_LOCAL_ARCHIVE',$r['status']);
+        self::assertFalse($r['predictive_admitted']);self::assertFalse($r['trading_authorized']);
+        self::assertSame(0,$r['requests']);
+        Http::assertNothingSent();
+    }
 }

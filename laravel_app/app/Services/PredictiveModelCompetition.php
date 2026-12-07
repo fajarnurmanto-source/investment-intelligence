@@ -3,9 +3,9 @@ namespace App\Services;
 
 use MathPHP\Statistics\Regression\Linear;
 
-/** GAP-07 development harness. Synthetic-only by construction.
- * No external row input, feature-store training, forecasts or trading endpoint.
- * Selection, calibration and evaluation are chronological and maturity-purged. */
+/** GAP-07 development harness. Existing synthetic competition and a fixed
+ * pinned-source historical research replay. No live forecasts, unrestricted
+ * training input or trading endpoint. Chronological, maturity-purged evaluation. */
 final class PredictiveModelCompetition
 {
     public const CONTRACT='II_MODEL_COMPETITION_V1';
@@ -165,6 +165,91 @@ final class PredictiveModelCompetition
         $report=['contract'=>self::CONTRACT,'scenario'=>$scenario,'input_scope'=>'INTERNAL_SYNTHETIC_ONLY','fixture_sha256'=>$this->hash($rows),'folds'=>$folds,'scientific_diagnostics'=>$scientific,
             'final_holdout_status'=>$final['test_mae_skill']!==null&&$final['test_mae_skill']>0?'SYNTHETIC_ABOVE_BASELINE':'SYNTHETIC_NOT_ABOVE_BASELINE',
             'decision'=>'ABSTAIN','reason'=>'NO_ADMITTED_REAL_FEATURES_AND_TOTAL_RETURN_LABELS','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        return $report+['report_sha256'=>$this->hash($report)];
+    }
+    /** Frozen research specimen: no model/threshold selection on test results.
+     * This is a chronological reconstructed historical experiment, not proof
+     * of original data vintage, adjusted total return or prospective skill.
+     * Uses the existing verified local archive and MathPHP regression. */
+    public function runHistorical(int $owner,string $code):array{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!in_array($code,['BBCA','BBRI','BMRI','TLKM'],true))throw new \InvalidArgumentException('II_MODEL_HISTORICAL_SCOPE');
+        $base=['contract'=>'II_HISTORICAL_OLS_REPLAY_V1','identity'=>$code.'@XIDX','source_commit'=>IdxHistoricalSnapshotSource::COMMIT,
+            'source_blob'=>IdxHistoricalSnapshotSource::BLOBS[$code],'source'=>'IDX_FULL_ARCHIVE','feature'=>'TRAILING_5_CLOSE_RETURN_PCT',
+            'initial_training_start'=>'2022-01-01','test_start'=>'2024-01-01','test_end'=>'2025-02-21',
+            'horizon_observations'=>5,'anchor_stride'=>5,'buy_bps'=>10,'sell_bps'=>30,'dividends_included'=>false,
+            'execution'=>'NEXT_OPEN_TO_FIFTH_CLOSE_LONG_OR_CASH','status'=>'MISSING_LOCAL_ARCHIVE','records'=>[],
+            'point_in_time_vintage_verified'=>false,'calendar_verified'=>false,'corporate_actions_verified'=>false,
+            'historical_identity_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        $data=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code);
+        if(!$data)return $base;
+        $base['source_sha256']=$data['source_sha256'];$base['observed_at']=$data['acquired_at'];
+        // Do not silently compress an invalid source date out of the fixed
+        // specimen. No forward filling or synthetic price construction.
+        foreach($data['excluded_dates'] as $date)if($date>='2022-01-01'&&$date<='2025-02-21')return array_replace($base,['status'=>'SOURCE_ROW_GAPS']);
+        $rows=array_values(array_filter($data['rows'],fn($r)=>$r['date']>='2022-01-01'&&$r['date']<='2025-02-21'));
+        if(count($rows)!==756||$rows[0]['date']!=='2022-01-03'||end($rows)['date']!=='2025-02-21')return array_replace($base,['status'=>'SOURCE_SCOPE_MISMATCH']);
+        $first=null;foreach($rows as $i=>$row)if($row['date']>='2024-01-01'){$first=$i;break;}
+        if($first===null)return array_replace($base,['status'=>'NO_TEST_WINDOW']);
+        $stable=static function(int $a,int $b)use($rows):bool{
+            $shares=$rows[$a]['listed_shares'];
+            for($i=$a;$i<=$b;$i++)if($rows[$i]['listed_shares']!==$shares||$rows[$i]['volume']<=0)return false;
+            return true;
+        };
+        $feature=static fn(int $i)=>$i>=5&&$stable($i-5,$i)?100*($rows[$i]['close']/$rows[$i-5]['close']-1):null;
+        $target=static fn(int $i)=>100*($rows[$i+5]['close']/$rows[$i+1]['open']-1);
+        $net=static fn(int $i)=>100*($rows[$i+5]['close']*0.997/($rows[$i+1]['open']*1.001)-1);
+        $threshold=100*(1.001/0.997-1);
+        $records=[];$skipped=['feature'=>0,'training'=>0,'outcome'=>0];
+        for($i=$first;$i+5<count($rows);$i+=5){
+            $x=$feature($i);
+            if($x===null){$skipped['feature']++;continue;}
+            $train=[];$lastMature=null;
+            for($j=5;$j+5<$i;$j++){
+                $v=$feature($j);
+                if($v===null||!$stable($j,$j+5))continue;
+                $train[]=['x'=>$v,'y'=>$target($j)];
+                $lastMature=$rows[$j+5]['date'];
+            }
+            if(count($train)<100){$skipped['training']++;continue;}
+            $fit=$this->fit($train);
+            if(!isset($fit['LINEAR'])){$skipped['training']++;continue;}
+            $prediction=$this->predict($fit,'LINEAR',$x);
+            $mean=$this->predict($fit,'HISTORICAL_MEAN',$x);
+            $record=['signal_date'=>$rows[$i]['date'],'entry_date'=>$rows[$i+1]['date'],'exit_date'=>$rows[$i+5]['date'],
+                'train_count'=>count($train),'train_last_mature'=>$lastMature,'feature_pct'=>$x,'prediction_pct'=>$prediction,
+                'historical_mean_pct'=>$mean,'simulated_signal'=>$prediction>$threshold?'SIMULATED_BUY':'CASH',
+                'mean_signal'=>$mean>$threshold?'SIMULATED_BUY':'CASH'];
+            // The outcome is inspected only after the forecast is fixed.
+            // A later share-basis break is a missing outcome, not a
+            // retrospectively cancelled prediction.
+            if(!$stable($i,$i+5)){
+                $skipped['outcome']++;$records[]=$record+['outcome_status'=>'UNRESOLVED','actual_pct'=>null,'net_pct'=>null];continue;
+            }
+            $records[]=$record+['outcome_status'=>'OBSERVED_RAW_CLOSE','actual_pct'=>$target($i),'net_pct'=>$net($i)];
+        }
+        $resolved=array_values(array_filter($records,fn($r)=>$r['actual_pct']!==null));
+        $n=count($resolved);
+        $stats=static function(callable $choose)use($resolved,$skipped):array{
+            $capital=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$sum=0.0;
+            foreach($resolved as $r){
+                if($choose($r)){$trades++;$wins+=(int)($r['net_pct']>0);$sum+=$r['net_pct'];$capital*=1+$r['net_pct']/100;}
+                $peak=max($peak,$capital);$dd=max($dd,100*(1-$capital/$peak));
+            }
+            return ['trades'=>$trades,'positive'=>$wins,'compounded_net_pct'=>$skipped['outcome']?null:100*($capital-1),
+                'trade_close_drawdown_pct'=>$skipped['outcome']?null:$dd,'mean_net_pct'=>$trades?$sum/$trades:null];
+        };
+        $avg=static fn(callable $f)=>$n?array_sum(array_map($f,$resolved))/$n:null;
+        $mae=$avg(fn($r)=>abs($r['prediction_pct']-$r['actual_pct']));
+        $zero=$avg(fn($r)=>abs($r['actual_pct']));
+        $meanMae=$avg(fn($r)=>abs($r['historical_mean_pct']-$r['actual_pct']));
+        $report=array_replace($base,['status'=>'RECONSTRUCTED_RESEARCH_REPLAY','source_rows'=>$data['source_rows'],'sample_rows'=>count($rows),
+            'records'=>$records,'resolved_predictions'=>$n,'skipped'=>$skipped,'roundtrip_break_even_pct'=>$threshold,
+            'mae_pct'=>$mae,'zero_mae_pct'=>$zero,'historical_mean_mae_pct'=>$meanMae,
+            'direction_accuracy'=>$avg(fn($r)=>(int)(($r['prediction_pct']>0)===($r['actual_pct']>0))),
+            'ols'=>$stats(fn($r)=>$r['simulated_signal']==='SIMULATED_BUY'),
+            'historical_mean'=>$stats(fn($r)=>$r['mean_signal']==='SIMULATED_BUY'),
+            'always_trade'=>$stats(fn($r)=>true),'cash_return_pct'=>0.0,
+            'decision'=>'ABSTAIN','reason'=>'EXPLORATORY_FIXED_SAMPLE_NOT_PROSPECTIVELY_VALIDATED']);
         return $report+['report_sha256'=>$this->hash($report)];
     }
     public function readiness(int $owner,array $snapshots,array $labels):array{

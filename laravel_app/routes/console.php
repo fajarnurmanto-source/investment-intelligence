@@ -498,17 +498,18 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
 })->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
 
-Artisan::command('ii:model-competition {action : definitions|synthetic} {--scenario=signal}',function(){
+Artisan::command('ii:model-competition {action : definitions|synthetic|historical} {--scenario=signal} {--user=} {--ticker=BBCA}',function(){
  try{
   $s=app(\App\Services\PredictiveModelCompetition::class);
   $r=match($this->argument('action')){
    'definitions'=>$s->definitions(),
    'synthetic'=>$s->runSynthetic((string)$this->option('scenario')),
+   'historical'=>$s->runHistorical((int)$this->option('user'),(string)$this->option('ticker')),
    default=>throw new \InvalidArgumentException('II_MODEL_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_MODEL_COMPETITION_FAILED');return 1;}
-})->purpose('Deterministic synthetic model competition; no real-data training or trading');
+})->purpose('Deterministic synthetic competition and pinned local historical regression replay; no live prediction or trading');
 
 Artisan::command('ii:event-impact {--user=} {--event-source=} {--subject=} {--identity=} {--price-source=} {--as-of=} {--post=3} {--benchmark=} {--benchmark-source=} {--accession=}',function(){
  try{
