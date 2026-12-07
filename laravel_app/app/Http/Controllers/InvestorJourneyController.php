@@ -28,6 +28,9 @@ final class InvestorJourneyController extends Controller
             'event'=>['nullable','string','max:170','regex:/^[A-Z0-9_]+:[a-f0-9]{64}:[a-f0-9]{64}$/D'],
             'price_source'=>['nullable','string','max:32'],
             'export'=>['nullable','in:dossier'],
+            'buy_bps'=>['nullable','required_with:sell_bps,dividend_tax_pct','numeric','min:0','max:1000'],
+            'sell_bps'=>['nullable','required_with:buy_bps,dividend_tax_pct','numeric','min:0','max:1000'],
+            'dividend_tax_pct'=>['nullable','required_with:buy_bps,sell_bps','numeric','min:0','max:100'],
         ]);
         $saving=$request->isMethod('post');
         // Render invalid case forms in the same response, rather than relying
@@ -59,6 +62,7 @@ final class InvestorJourneyController extends Controller
         try{$result=$catalog->countrySearch($owner,$q,$basis,$country,$page);}
         catch(\Throwable){$catalogErrors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
         $selected=$input['identity']??null;
+        $dividendCosts=isset($input['buy_bps'],$input['sell_bps'],$input['dividend_tax_pct'])?array_map('floatval',array_intersect_key($input,array_flip(['buy_bps','sell_bps','dividend_tax_pct']))):null;
         abort_if((isset($input['event'])||isset($input['price_source']))&&($selected===null||$result===null),422);
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
@@ -102,7 +106,7 @@ final class InvestorJourneyController extends Controller
                 }
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
-                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected,null,$detail['history']);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
+                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected,null,$detail['history'],$dividendCosts);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
                 try{$detail['issuer_lifecycle']=app(\App\Services\CorporateLifecycleSources::class)->inspectTaiwan($owner,$selected,$today->format('Y-m-d'));}catch(\Throwable){$detail['errors'][]='Riwayat pencatatan dan tindakan korporasi perlu diperiksa.';}
                 try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 foreach($detail['issuer_notices']['events']??[] as $event){

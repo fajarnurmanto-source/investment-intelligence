@@ -49,13 +49,13 @@
 <nav class="steps evidence-nav" aria-label="Navigasi bukti emiten"><a href="#market-evidence">Harga</a><a href="#financial-evidence">Fundamental</a><a href="#issuer-news">Pengumuman dan berita</a><a href="#index-evidence">Indeks pasar</a><a href="#reaction">Analisis peristiwa</a></nav>
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
-<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
+<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[],$detail['dividends']['historical']['study']['cost_assumptions']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
 <p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
 <details class="panel" @if($caseErrors->isNotEmpty()) open @endif><summary>Simpan sebagai kasus riset</summary>
 <p class="caption">Simpan evaluasi lokal terbaru beserta hipotesis Anda. Hasil tidak diperbarui diam-diam; kasus bukan rekomendasi investasi.</p>
 <form method="POST" action="{{ route('ii.investor.save-case') }}">
 @csrf
-@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[],$detail['dividends']['historical']['study']['cost_assumptions']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
 <div class="field"><label for="case-title">Judul penelitian</label><input id="case-title" name="title" required maxlength="120" value="{{ $caseForm['title']??('Riset '.$detail['candidate']['identity']) }}"></div>
 <div class="field"><label for="case-thesis">Hipotesis atau pertanyaan penelitian (opsional)</label><textarea id="case-thesis" name="thesis" maxlength="1000" rows="3">{{ $caseForm['thesis']??'' }}</textarea></div>
 <button type="submit">Simpan kasus riset</button>
@@ -199,6 +199,38 @@
 @elseif($dh['status']==='SOURCE_REPORTED_EMPTY')<p>Sumber mengembalikan catatan kosong untuk cakupan ini; tidak membuktikan dividen nol.</p>
 @else<p>{{ $dh['status']==='SOURCE_REVIEW_REQUIRED'?'Arsip histori perlu diperiksa.':'Histori belum tersedia secara lokal.' }}</p>@endif
 @if($dh['source_url'])<p class="caption"><a href="{{ $dh['source_url'] }}" target="_blank" rel="noopener noreferrer">FinMind</a> · diamati {{ $dh['observed_at'] }} UTC.</p>@endif
+@if(!empty($dh['study']))
+@php($ds=$dh['study'])
+<section id="dividend-study">
+<h4>Studi historis dividend capture</h4>
+<p class="caption">Maksimal empat ex-date terakhir sebelum cutoff harga {{ $ds['price_cutoff']??'—' }}. Harga masuk adalah penutupan terakhir yang tersedia sebelum ex-date; observasi 1 adalah penutupan pada ex-date. Observasi 3 dan 5 tidak dijamin sebagai sesi ke-3 dan ke-5 jika data berlubang. Satu seri harga per kejadian, tidak menggabungkan sumber.</p>
+<p class="caption">Skenario bersyarat, bukan backtest point-in-time atau keuntungan aktual: perhitungan kas mengasumsikan harga belum disesuaikan dividen, satu saham, hak atas dividen dan pembayaran sesuai laporan. Identitas historis, kelengkapan aksi korporasi, dan basis penyesuaian belum terverifikasi.</p>
+<form method="GET" action="{{ route('ii.investor') }}#dividend-study">
+@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+<div class="field"><label for="div-buy">Biaya beli total (basis poin; 100 = 1%)</label><input id="div-buy" name="buy_bps" type="number" min="0" max="1000" step="any" required value="{{ $ds['cost_assumptions']['buy_bps']??'' }}"></div>
+<div class="field"><label for="div-sell">Biaya jual total (basis poin)</label><input id="div-sell" name="sell_bps" type="number" min="0" max="1000" step="any" required value="{{ $ds['cost_assumptions']['sell_bps']??'' }}"></div>
+<div class="field"><label for="div-tax">Pajak dividen asumsi (%)</label><input id="div-tax" name="dividend_tax_pct" type="number" min="0" max="100" step="any" required value="{{ $ds['cost_assumptions']['dividend_tax_pct']??'' }}"></div>
+<button type="submit">Hitung skenario setelah biaya</button>
+</form>
+<p class="caption">Masukkan total biaya beli dan jual termasuk spread/slippage atau pungutan sesuai kebutuhan; tidak ada tarif bawaan yang diklaim sebagai tarif broker atau pajak yang berlaku. Biaya tetap, kurs, waktu penerimaan kas, reinvestasi dan pembiayaan belum dimodelkan.</p>
+@forelse($ds['events'] as $study)
+<details @if($loop->first) open @endif>
+<summary>Ex-date {{ $study['ex_date'] }} · {{ ['OBSERVED_WINDOW'=>'Lima observasi','PARTIAL_OBSERVED_WINDOW'=>'Jendela sebagian','NO_LOCAL_PRICE_WINDOW'=>'Harga belum tersedia','PRICE_REVIEW_REQUIRED'=>'Harga perlu diperiksa'][$study['status']]??'Perlu pemeriksaan' }}</summary>
+<p>Dividen dilaporkan {{ $study['cash_per_share']===null?'belum tersedia':number_format($study['cash_per_share'],8,'.','').' TWD/saham' }} · pembayaran dilaporkan {{ $study['payment_date_reported']??'belum tersedia' }}.</p>
+@if($study['entry'])
+<p class="caption">Harga masuk {{ $study['entry']['date'] }}: {{ number_format($study['entry']['close'],4,',','.') }} TWD · {{ $study['price_source'] }}</p>
+<div class="table-wrap"><table><thead><tr><th>Observasi</th><th>Tanggal</th><th>Harga</th><th>Harga saja</th><th>Harga + dividen</th><th>Setelah biaya asumsi</th></tr></thead><tbody>
+@foreach($study['outcomes'] as $outcome)
+<tr><td>{{ $outcome['observation'] }}</td><td>{{ $outcome['date'] }}</td><td>{{ number_format($outcome['close'],4,',','.') }}</td><td>{{ number_format($outcome['price_change_pct'],2,',','.') }}%</td><td>{{ $outcome['conditional_gross_return_pct']===null?'—':number_format($outcome['conditional_gross_return_pct'],2,',','.') . '%' }}</td><td>{{ $outcome['conditional_net_return_pct']===null?'—':number_format($outcome['conditional_net_return_pct'],2,',','.') . '%' }}</td></tr>
+@endforeach
+</tbody></table></div>
+<p class="caption">Pertama mencapai harga masuk: {{ $study['first_price_recovery_date']??'Belum teramati' }} · impas dengan dividen sebelum biaya: {{ $study['first_gross_break_even_date']??'Belum teramati / belum dapat dihitung' }} · setelah biaya: {{ $study['first_net_break_even_date']??'Belum teramati / belum dapat dihitung' }}.</p>
+@if($study['cash_status']!=='REPORTED_CASH_ONLY')<p class="caption">Komponen kas tidak dihitung: {{ ['MULTIPLE_REPORTED_RECORDS'=>'Beberapa catatan untuk tanggal yang sama','MISSING_OR_UNCERTAIN_CASH'=>'Nominal atau urutan tanggal belum jelas','NONCASH_OR_UNKNOWN_COMPONENT'=>'Aksi nonkas atau komponen belum diketahui','OTHER_REPORTED_ACTION_IN_WINDOW'=>'Ada aksi distribusi lain dalam jendela'][$study['cash_status']]??'Perlu pemeriksaan' }}. Perubahan harga tetap dapat diteliti.</p>@endif
+@endif
+</details>
+@empty<p>Belum tersedia ex-date historis untuk dianalisis, atau studi perlu diperiksa.</p>@endforelse
+</section>
+@endif
 </article>
 @endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>

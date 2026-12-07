@@ -620,4 +620,51 @@ final class AutonomousMarketDataTest extends TestCase
         try{$src::normalize('2330',json_encode(['status'=>200,'data'=>[array_replace($row,['stock_id'=>'2317'])]],JSON_THROW_ON_ERROR));self::fail('Wrong stock accepted');}catch(\RuntimeException $e){self::assertSame('II_FINMIND_DIVIDEND_IDENTITY',$e->getMessage());}
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_historical_dividend_capture_observations_and_explicit_costs():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        foreach(['20251107'=>100,'20251110'=>95,'20251111'=>96,'20251112'=>94,'20251113'=>97,'20251114'=>101] as $date=>$price){
+            app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>(string)$date,'Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>(string)$price,'HighestPrice'=>(string)($price+1),'LowestPrice'=>(string)($price-1),'ClosingPrice'=>(string)$price,'TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        }
+        $src=\App\Services\FinMindDividendHistory::class;
+        $row=['date'=>'2025-11-15','stock_id'=>'2330','year'=>'114年','CashEarningsDistribution'=>8,'CashStatutorySurplus'=>0,'CashExDividendTradingDate'=>'2025-11-10','CashDividendPaymentDate'=>'2025-12-01','StockEarningsDistribution'=>0,'StockStatutorySurplus'=>0,'StockExDividendTradingDate'=>'','AnnouncementDate'=>'2025-10-01','AnnouncementTime'=>'15:47:30'];
+        $raw=json_encode(['status'=>200,'data'=>[$row]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        Http::preventStrayRequests();Http::fake([$src::spec('2330')['url']=>Http::response($raw)]);
+        $a=app(ExtendedMarketHistory::class);
+        self::assertSame('STORED',$a->acquire($u->id,$src::SOURCE,'2330')['status']);
+        $this->travel(1)->days();
+        $s=app(\App\Services\TwseDividendDistributions::class);
+        $study=$s->inspect($u->id,'2330@XTAI')['historical']['study'];
+        $event=$study['events'][0];
+        self::assertSame('OBSERVED_WINDOW',$event['status']);
+        self::assertSame('TWSE_DAILY',$event['price_source']);
+        self::assertSame('2025-11-07',$event['entry']['date']);
+        self::assertSame([1,3,5],array_column($event['outcomes'],'observation'));
+        self::assertEqualsWithDelta(-5,$event['outcomes'][0]['price_change_pct'],1e-10);
+        self::assertEqualsWithDelta(3,$event['outcomes'][0]['conditional_gross_return_pct'],1e-10);
+        self::assertNull($event['outcomes'][0]['conditional_net_return_pct']);
+        self::assertSame('2025-11-14',$event['first_price_recovery_date']);
+        self::assertSame('2025-11-10',$event['first_gross_break_even_date']);
+        self::assertFalse($study['point_in_time_backtest']);self::assertFalse($study['predictive_admitted']);
+        $costs=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>10];
+        $net=$s->inspect($u->id,'2330@XTAI',null,null,$costs)['historical']['study'];
+        self::assertEqualsWithDelta(100*(101*0.997+8*0.9-100*1.001)/(100*1.001),$net['events'][0]['outcomes'][2]['conditional_net_return_pct'],1e-10);
+        self::assertSame('2025-11-10',$net['events'][0]['first_net_break_even_date']);
+        $local=$a->read($u->id,$src::SOURCE,'2330');
+        $reader=app(\App\Services\DividendCaptureStudy::class);
+        $conflict=$local;$conflict['rows'][]=array_replace($local['rows'][0],['cash_per_share_reported'=>9]);
+        $e=$reader->inspect($u->id,'2330@XTAI',$conflict,'2025-11-21',$costs)['events'][0];
+        self::assertSame('MULTIPLE_REPORTED_RECORDS',$e['cash_status']);self::assertNull($e['outcomes'][0]['conditional_gross_return_pct']);self::assertNotNull($e['outcomes'][0]['price_change_pct']);
+        $mixed=$local;$mixed['rows'][0]['stock_earnings_reported']=1;
+        self::assertNull($reader->inspect($u->id,'2330@XTAI',$mixed,'2025-11-21')['events'][0]['outcomes'][0]['conditional_gross_return_pct']);
+        self::assertSame('MISSING',$s->inspect($u->id,'2330@XTAI','2025-11-20')['historical']['status']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI']+$costs;
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Studi historis dividend capture')->assertSee('2025-11-14');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.dividends.historical.study.events.0.first_price_recovery_date','2025-11-14');
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }
