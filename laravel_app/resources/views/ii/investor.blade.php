@@ -173,6 +173,20 @@
 <p class="caption">Periode {{ $dividend['period_from']??'?' }} – {{ $dividend['period_to']??'?' }} · keputusan direksi {{ $dividend['board_date']??'Belum tersedia' }} · ex-date dan pembayaran belum terverifikasi.</p>
 @empty<p>Belum ada keputusan dividen untuk emiten ini dalam arsip terbaru. Bukan berarti dividen nol.</p>@endforelse
 <p class="caption">Diamati lokal: {{ $detail['dividends']['observed_at']??'Belum tersedia' }} · <a href="{{ $detail['dividends']['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a></p>
+@php($dc=$detail['dividends']['calendar'])
+<h4>Jadwal ex-dividend menurut pengumuman bursa</h4>
+<p class="caption">Jadwal terbaru yang tersimpan lokal; dapat berubah. Tidak otomatis dikaitkan dengan periode keputusan dividen di atas.</p>
+@if($dc['price_reference'])
+<p class="caption">Harga acuan penutupan TWSE {{ $dc['price_reference']['date'] }}: {{ number_format($dc['price_reference']['close'],2,',','.') }} TWD ({{ $dc['price_reference']['age_days'] }} hari kalender sebelum tanggal acuan {{ $dc['reference_date'] }}).</p>
+@endif
+@forelse($dc['events'] as $event)
+<p><strong>{{ $event['ex_date_reported'] }}</strong> · {{ $event['cash_per_share_reported']===null?'Nominal belum pasti':number_format($event['cash_per_share_reported'],8,'.','').' TWD/saham' }} · {{ ['CASH_NOTICE_ONLY'=>'Dividen kas dilaporkan','MIXED_OR_NONCASH_ACTION'=>'Aksi gabungan atau nonkas','CONFLICTING_REPORTED_AMOUNTS'=>'Nominal bertentangan','AMOUNT_NOT_AVAILABLE'=>'Nominal belum tersedia'][$event['status']]??'Perlu pemeriksaan' }}</p>
+@if($event['gross_cash_to_reference_price_pct']!==null)
+<p>Rasio kas terhadap harga acuan: {{ number_format($event['gross_cash_to_reference_price_pct'],4,',','.') }}% (bukan yield tahunan).</p>
+@if($event['break_even_exit_before_costs']!==null)<p class="caption">Titik impas ilustratif sebelum biaya/pajak: {{ number_format($event['break_even_exit_before_costs'],4,',','.') }} TWD, jika membeli pada harga acuan dan berhak atas seluruh kas yang dilaporkan. Bukan prediksi harga atau sinyal beli.</p>@endif
+@endif
+@empty<p>Jadwal belum tersedia untuk emiten ini dalam arsip terbaru.</p>@endforelse
+<p class="caption">Sumber jadwal: <a href="{{ $dc['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a> · diamati {{ $dc['observed_at']??'Belum tersedia' }} UTC. Tanggal pembayaran belum diketahui.</p>
 </article>
 @endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>

@@ -532,4 +532,46 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('ALREADY_STORED',app(OfficialMarketReferenceArchive::class)->acquire($u->id,$source::SOURCE,'ALL','')['status']);
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_dividend_calendar_reuses_local_notice_and_price_without_inventing_yield():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $notice=['Date'=>'1141125','Code'=>'2330','Name'=>'Fixture','Exdividend'=>'息','StockDividendRatio'=>'','SubscriptionRatio'=>'','SubscriptionPricePerShare'=>'','CashDividend'=>'7','SharesOffered'=>'','SharesEmpOwner'=>'','SharesholderOwner'=>'','StockHoldingRatio'=>''];
+        $rows=[$notice,$notice,array_replace($notice,['Date'=>'1141126','CashDividend'=>'5']),array_replace($notice,['Date'=>'1141126','CashDividend'=>'6']),array_replace($notice,['Date'=>'1141127','CashDividend'=>'']),array_replace($notice,['Date'=>'1141128','Exdividend'=>'權息','StockDividendRatio'=>'0.1']),array_replace($notice,['Date'=>'1141120']),array_replace($notice,['Date'=>'1141119'])];
+        $raw=json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        Http::preventStrayRequests();Http::fake([CorporateLifecycleSources::TWSE_ACTIONS=>Http::response($raw)]);
+        $a=app(OfficialMarketReferenceArchive::class);
+        self::assertSame('STORED',$a->acquire($u->id,'TWSE_ACTION_NOTICES','ALL','')['status']);
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20251119','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'98','ClosingPrice'=>'100','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $this->travel(1)->days();
+        $h=app(UnifiedHistoricalMarketData::class)->read($u->id,'2330@XTAI','2025-11-19','2025-11-20','2025-11-21');
+        $prices=[];
+        foreach($h['series'] as $p){$last=end($p['rows']);$prices[]=$p+['close'=>$last['close'],'last_source_sha256'=>$last['source_sha256']];}
+        $summary=['as_of'=>'2025-11-21','series'=>$prices];
+        $s=app(\App\Services\TwseDividendDistributions::class);
+        $r=$s->inspect($u->id,'2330@XTAI',null,$summary);
+        self::assertSame('MISSING',$r['status']); // decisions absent, calendar still available
+        $calendar=$r['calendar'];
+        self::assertSame('REPORTED_EX_DATE_CALENDAR',$calendar['status']);
+        self::assertSame(hash('sha256',$raw),$calendar['source_sha256']);
+        self::assertSame('2025-11-19',$calendar['price_reference']['date']);
+        self::assertCount(4,$calendar['events']);
+        [$cash,$conflict,$missing,$mixed]=$calendar['events'];
+        self::assertSame('2025-11-25',$cash['ex_date_reported']);
+        self::assertEqualsWithDelta(7,$cash['gross_cash_to_reference_price_pct'],1e-12);
+        self::assertEqualsWithDelta(93,$cash['break_even_exit_before_costs'],1e-12);
+        self::assertFalse($cash['paid_verified']);
+        self::assertSame('CONFLICTING_REPORTED_AMOUNTS',$conflict['status']);
+        self::assertSame('AMOUNT_NOT_AVAILABLE',$missing['status']);
+        self::assertSame('MIXED_OR_NONCASH_ACTION',$mixed['status']);
+        foreach([$conflict,$missing,$mixed] as $event)self::assertNull($event['gross_cash_to_reference_price_pct']);
+        self::assertNull($s->inspect($u->id,'2330@XTAI')['calendar']['events'][0]['gross_cash_to_reference_price_pct']);
+        self::assertSame('MISSING',$s->inspect($u->id,'2330@XTAI','2025-11-20',$summary)['calendar']['status']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Jadwal ex-dividend menurut pengumuman bursa')->assertSee('2025-11-25');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.dividends.calendar.events.0.ex_date_reported','2025-11-25');
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

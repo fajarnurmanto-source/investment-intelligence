@@ -102,7 +102,7 @@ final class InvestorJourneyController extends Controller
                 }
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
-                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
+                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected,null,$detail['history']);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
                 try{$detail['issuer_lifecycle']=app(\App\Services\CorporateLifecycleSources::class)->inspectTaiwan($owner,$selected,$today->format('Y-m-d'));}catch(\Throwable){$detail['errors'][]='Riwayat pencatatan dan tindakan korporasi perlu diperiksa.';}
                 try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 foreach($detail['issuer_notices']['events']??[] as $event){
