@@ -122,6 +122,86 @@ final class PortfolioAndDriftDiagnostics
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
+
+    /** Historical, aligned cross-sectional research. Separate forecasts from
+     * allocation and stress the same frozen weights, not retuned decisions. */
+    public function historicalOptimization(int $owner):array{
+        $r=app(PredictiveModelCompetition::class)->runRegimeReplay($owner,true);
+        $base=['contract'=>'II_PORTFOLIO_ABLATION_V1','status'=>$r['status'],'source_hashes'=>$r['source_hashes'],
+            'cohort'=>$r['cohort'],'missing'=>$r['missing'],'decision'=>'ABSTAIN','predictive_admitted'=>false,
+            'model_training_admitted'=>false,'trading_authorized'=>false,'dividends_included'=>false,
+            'point_in_time_vintage_verified'=>false,'calendar_verified'=>false,'corporate_actions_verified'=>false,'requests'=>0];
+        if($r['status']!=='RECONSTRUCTED_REGIME_REPLAY')return $base;
+        $groups=[];
+        foreach($r['records'] as $x)$groups[$x['date']][]=$x;
+        ksort($groups);
+        if(count($groups)!==54||array_sum($r['skipped_features_or_training'])!==0)return array_replace($base,['status'=>'INCOMPLETE_ALIGNED_SAMPLE']);
+        $methods=['CASH','EQUAL_PERIODIC','OLS5','FULL','NO_M5','NO_M20','NO_VOL','NO_VOLUME','TOP2','RISK_TOP2'];
+        $forecastMethods=['OLS5','FULL','NO_M5','NO_M20','NO_VOL','NO_VOLUME'];
+        $threshold=100*(1.001/.997-1);$frozen=[];$lastExit=null;$loss=array_fill_keys($forecastMethods,0.0);
+        foreach($groups as $date=>$xs){
+            if(count($xs)!==6||count(array_unique(array_column($xs,'symbol')))!==6||
+                count(array_unique(array_column($xs,'entry')))!==1||count(array_unique(array_column($xs,'exit')))!==1)
+                return array_replace($base,['status'=>'INCOMPLETE_ALIGNED_SAMPLE']);
+            $entry=$xs[0]['entry'];$exit=$xs[0]['exit'];
+            if($entry<=$date||$exit<$entry||($lastExit!==null&&$entry<=$lastExit))throw new \RuntimeException('II_PORTFOLIO_REPLAY_CHRONOLOGY');
+            $lastExit=$exit;$weights=[];
+            foreach($methods as $m){
+                $w=array_fill_keys(array_column($xs,'symbol'),0.0);
+                if($m==='EQUAL_PERIODIC')$w=array_fill_keys(array_keys($w),1/6);
+                elseif(in_array($m,['TOP2','RISK_TOP2'],true)){
+                    $eligible=array_values(array_filter($xs,fn($x)=>$x['forecasts']['FULL']>$threshold));
+                    $rank=fn($x)=>$m==='TOP2'?$x['forecasts']['FULL']:($x['forecasts']['FULL']-$threshold)/max($x['features']['vol'],.1);
+                    usort($eligible,fn($a,$b)=>($rank($b)<=>$rank($a))?:strcmp($a['symbol'],$b['symbol']));
+                    foreach(array_slice($eligible,0,2) as $x)$w[$x['symbol']]=$m==='TOP2'?1/3:min(1,2/max($x['features']['vol'],.1))/3;
+                }elseif($m!=='CASH')foreach($xs as $x)if($x['forecasts'][$m]>$threshold)$w[$x['symbol']]=1/6;
+                $weights[$m]=$w;
+            }
+            $frozen[$date]=['date'=>$date,'entry'=>$entry,'exit'=>$exit,'weights'=>$weights];
+        }
+        // A fixed portfolio rebalances from cash at each next-open and exits
+        // at fifth close. Common dated outcomes preserve co-movement.
+        $outcomes=[];$outcomeCount=0;
+        foreach($groups as $date=>$xs){
+            foreach($xs as $x){
+                if($x['actual']===null)return array_replace($base,['status'=>'UNRESOLVED_PRICE_OUTCOME']);
+                if($x['train_last_mature']>=$date)throw new \RuntimeException('II_PORTFOLIO_REPLAY_LEAKAGE');
+                foreach($forecastMethods as $m)$loss[$m]+=abs($x['forecasts'][$m]-$x['actual']);
+                $outcomeCount++;
+            }
+            $outcomes[$date]=array_column($xs,'actual','symbol');
+        }
+        $results=[];
+        foreach($methods as $m)foreach(['base'=>[10,30],'stress'=>[25,75]] as $scenario=>[$buy,$sell]){
+            $capital=1.0;$peak=1.0;$dd=0.0;$exposure=0.0;$positions=0;$positive=0;
+            foreach($frozen as $date=>$d){
+                $w=$d['weights'][$m];$net=0.0;
+                foreach($w as $code=>$weight){
+                    $net+=$weight*((1+$outcomes[$date][$code]/100)*(1-$sell/10000)/(1+$buy/10000)-1);
+                    $exposure+=$weight;$positions+=(int)($weight>0);
+                }
+                $positive+=(int)($net>0);$capital*=1+$net;$peak=max($peak,$capital);$dd=max($dd,100*(1-$capital/$peak));
+            }
+            $results[$m][$scenario]=['return_pct'=>100*($capital-1),'close_window_drawdown_pct'=>$dd,
+                'mean_exposure_pct'=>100*$exposure/count($frozen),'positions'=>$positions,'positive_windows'=>$positive];
+        }
+        $hold=$r['buy_hold_inputs'];$holdReturns=[];
+        foreach(['base'=>[10,30],'stress'=>[25,75]] as $scenario=>[$buy,$sell]){
+            $ratios=array_column($hold,'gross_ratio');$holdReturns[$scenario]=count($ratios)===6&&!in_array(null,$ratios,true)
+                ?100*(array_sum($ratios)/6*(1-$sell/10000)/(1+$buy/10000)-1):null;
+        }
+        $report=array_replace($base,['status'=>'EXPLORATORY_ALIGNED_PORTFOLIO_REPLAY','price_windows'=>count($frozen),
+            'forecast_count'=>$outcomeCount,'forecast_mae_pct'=>array_map(fn($v)=>$v/$outcomeCount,$loss),
+            'policies'=>$methods,'costs_bps'=>['base'=>[10,30],'stress'=>[25,75]],
+            'base_signal_break_even_pct'=>$threshold,'max_single_asset_pct'=>100/3,'max_top2_exposure_pct'=>200/3,
+            'policy_scope'=>'SAME_FIXED_WEIGHTS_AT_BOTH_COST_LEVELS_NO_LEVERAGE_NO_SHORTING',
+            'results'=>$results,'equal_initial_weight_buy_hold_return_pct'=>$holdReturns,
+            'frozen_weights_sha256'=>$this->sha($frozen),'outcomes_sha256'=>$this->sha($outcomes),
+            'limitations'=>'PREVIOUSLY_EXAMINED_COHORT_NO_DIVIDENDS_NO_INTRAWINDOW_DRAWDOWN_OR_EXECUTION_VERIFICATION',
+            'reason'=>'NO_PROSPECTIVE_VALIDATION']);
+        return $report+['report_sha256'=>$this->sha($report)];
+    }
+
     /** Owner-local readiness for decision use. Do not return a portfolio or
      * expected profit from unadmitted data, even if a protocol window ended. */
     public function decisionReadiness(int $owner,?int $protocol=null):array {

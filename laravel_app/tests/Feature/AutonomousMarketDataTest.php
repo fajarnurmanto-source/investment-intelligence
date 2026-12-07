@@ -694,6 +694,10 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('MISSING_LOCAL_ARCHIVES',$similarity['status']);
         self::assertSame(\App\Services\PredictiveModelCompetition::SIMILARITY_CODES,$similarity['missing']);
         self::assertFalse($similarity['predictive_admitted']);
+        $portfolio=app(\App\Services\PortfolioAndDriftDiagnostics::class)->historicalOptimization($u->id);
+        self::assertSame('MISSING_LOCAL_ARCHIVES',$portfolio['status']);
+        self::assertFalse($portfolio['predictive_admitted']);
+        self::assertSame(0,$portfolio['requests']);
         self::assertFalse($r['predictive_admitted']);self::assertFalse($r['trading_authorized']);
         self::assertSame(0,$r['requests']);
         Http::assertNothingSent();

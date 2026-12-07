@@ -258,7 +258,7 @@ final class PredictiveModelCompetition
 
     /** Research only: fixed cohort, expanding fits, prequential selection
      * with same-regime matured outcomes. Reuses existing archive and OLS. */
-    public function runRegimeReplay(int $owner):array{
+    public function runRegimeReplay(int $owner,bool $portfolioInputs=false):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_MODEL_HISTORICAL_SCOPE');
         $base=['contract'=>'II_REGIME_REPLAY_V1','status'=>'MISSING_LOCAL_ARCHIVES','cohort'=>self::REGIME_REPLAY_CODES,
             'source_commit'=>IdxHistoricalSnapshotSource::COMMIT,'source_hashes'=>[],'missing'=>[],
@@ -274,7 +274,7 @@ final class PredictiveModelCompetition
             $base['source_hashes'][$code]=$data['source_sha256'];$archives[$code]=$data;
         }
         if($base['missing'])return $base;
-        $all=[];$threshold=100*(1.001/0.997-1);$skips=[];
+        $all=[];$threshold=100*(1.001/0.997-1);$skips=[];$hold=[];
         foreach($archives as $code=>$data){
             foreach($data['excluded_dates'] as $date)if($date>='2022-01-01'&&$date<='2025-02-21')return array_replace($base,['status'=>'SOURCE_ROW_GAPS','affected'=>$code]);
             $rows=array_values(array_filter($data['rows'],fn($r)=>$r['date']>='2022-01-01'&&$r['date']<='2025-02-21'));
@@ -291,6 +291,7 @@ final class PredictiveModelCompetition
                 $rr=[];for($j=$i-19;$j<=$i;$j++)$rr[]=100*($rows[$j]['close']/$rows[$j-1]['close']-1);
                 $avg=array_sum($rr)/20;$vol=sqrt(array_sum(array_map(fn($x)=>($x-$avg)**2,$rr))/19);
                 $features[$i]=['m5'=>$m5,'m20'=>$m20,'vol'=>$vol,'regime'=>($m20>=0?'UP':'DOWN').'_'.($vol>=2?'HIGH':'LOW')];
+                if($portfolioInputs){$vv=array_column(array_slice($rows,$i-19,20),'volume');$features[$i]['volume']=log((array_sum(array_slice($vv,-5))/5)/(array_sum($vv)/20));}
             }
             $target=static fn(int $i)=>100*($rows[$i+5]['close']/$rows[$i+1]['open']-1);
             $net=static fn(int $i)=>100*($rows[$i+5]['close']*0.997/($rows[$i+1]['open']*1.001)-1);
@@ -298,12 +299,18 @@ final class PredictiveModelCompetition
             foreach([['2023-01-01','2023-12-31'],['2024-01-01','2025-02-21']] as [$start,$end]){
                 $first=null;foreach($rows as $i=>$row)if($row['date']>=$start){$first=$i;break;}
                 if($first===null)continue;
+                if($portfolioInputs&&$start==='2024-01-01'){
+                    $last=$first+5*intdiv(count($rows)-1-$first,5);
+                    $hold[$code]=['entry'=>$rows[$first+1]['date'],'exit'=>$rows[$last]['date'],
+                        'gross_ratio'=>$stable($first,$last)?$rows[$last]['close']/$rows[$first+1]['open']:null];
+                }
                 for($i=$first;$i+5<count($rows)&&$rows[$i+5]['date']<=$end;$i+=5){
                     $f=$features[$i];if(!$f){$skips[$code]++;continue;}
-                    $train5=[];$train20=[];$lastMature=null;
+                    $train5=[];$train20=[];$trainVol=[];$trainVolume=[];$lastMature=null;
                     for($j=20;$j+5<$i;$j++){
                         if(!$features[$j]||!$stable($j,$j+5))continue;
                         $y=$target($j);$train5[]=['x'=>$features[$j]['m5'],'y'=>$y];$train20[]=['x'=>$features[$j]['m20'],'y'=>$y];$lastMature=$rows[$j+5]['date'];
+                        if($portfolioInputs){$trainVol[]=['x'=>$features[$j]['vol'],'y'=>$y];$trainVolume[]=['x'=>$features[$j]['volume'],'y'=>$y];}
                     }
                     if(count($train5)<100){$skips[$code]++;continue;}
                     $fit5=$this->fit($train5);$fit20=$this->fit($train20);
@@ -312,9 +319,18 @@ final class PredictiveModelCompetition
                         'OLS5'=>$this->predict($fit5,isset($fit5['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$f['m5'])>$threshold,
                         'OLS20'=>$this->predict($fit20,isset($fit20['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$f['m20'])>$threshold,
                         'TREND'=>$f['m20']>0&&$f['m5']>0,'REVERSAL'=>$f['m5']<0];
-                    $all[]=['symbol'=>$code,'date'=>$rows[$i]['date'],'entry'=>$rows[$i+1]['date'],'exit'=>$rows[$i+5]['date'],
+                    $record=['symbol'=>$code,'date'=>$rows[$i]['date'],'entry'=>$rows[$i+1]['date'],'exit'=>$rows[$i+5]['date'],
                         'train_last_mature'=>$lastMature,'regime'=>$f['regime'],'features'=>$f,'signals'=>$signals,
                         'net'=>$stable($i,$i+5)?$net($i):null,'test'=>$start==='2024-01-01'];
+                    if($portfolioInputs&&$record['test']){
+                        $components=[];
+                        foreach(['M5'=>[$fit5,$f['m5']],'M20'=>[$fit20,$f['m20']],'VOL'=>[$this->fit($trainVol),$f['vol']],'VOLUME'=>[$this->fit($trainVolume),$f['volume']]] as $key=>[$fit,$value])
+                            $components[$key]=$this->predict($fit,isset($fit['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$value);
+                        $pred=['OLS5'=>$components['M5'],'FULL'=>array_sum($components)/4];
+                        foreach($components as $key=>$v)$pred['NO_'.$key]=(array_sum($components)-$v)/3;
+                        $record['forecasts']=$pred;$record['actual']=$record['net']===null?null:$target($i);
+                    }
+                    $all[]=$record;
                 }
             }
         }
@@ -370,6 +386,7 @@ final class PredictiveModelCompetition
         $r=array_replace($base,['status'=>'RECONSTRUCTED_REGIME_REPLAY','records'=>$test,'windows'=>count($test),'skipped_features_or_training'=>$skips,
             'by_issuer'=>$byIssuer,'overall'=>$overall,'regimes'=>$regimes,'decision'=>'ABSTAIN',
             'reason'=>'EXPLORATORY_COHORT_AND_REGIME_TRANSFER_NOT_PROSPECTIVELY_VALIDATED']);
+        if($portfolioInputs)$r['buy_hold_inputs']=$hold;
         return $r+['report_sha256'=>$this->hash($r)];
     }
 
