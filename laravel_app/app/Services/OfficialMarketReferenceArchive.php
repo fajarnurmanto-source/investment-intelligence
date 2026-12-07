@@ -23,6 +23,7 @@ final class OfficialMarketReferenceArchive
   if($source===TwseIncomeEvidence::SOURCE&&$subject==='ALL')return TwseIncomeEvidence::URL;
   if($source===TwseBalanceEvidence::SOURCE&&$subject==='ALL')return TwseBalanceEvidence::URL;
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&$subject==='ALL')return TwseMonthlyRevenueEvidence::URL;
+  if($source===TwseDividendDistributions::SOURCE&&$subject==='ALL')return TwseDividendDistributions::URL;
   if($source===TwseIndexObservation::SOURCE&&$subject==='ALL')return TwseIndexObservation::URL;
   if($source===TwseDailyIndexCloses::SOURCE&&$subject==='ALL')return TwseDailyIndexCloses::URL;
   if($source===TwseTradingSchedule::SOURCE&&$subject==='ALL')return TwseTradingSchedule::URL;
@@ -49,6 +50,8 @@ final class OfficialMarketReferenceArchive
    $rows=TwseIncomeEvidence::normalize($j);
   }elseif($source===TwseBalanceEvidence::SOURCE){
    $rows=TwseBalanceEvidence::normalize($j);
+  }elseif($source===TwseDividendDistributions::SOURCE){
+   $rows=TwseDividendDistributions::normalize($j);
   }elseif($source===TwseMonthlyRevenueEvidence::SOURCE){
    $rows=TwseMonthlyRevenueEvidence::normalize($j);
   }elseif($source===TwseIndexObservation::SOURCE){
@@ -122,6 +125,7 @@ final class OfficialMarketReferenceArchive
   if($source===TwseIndexObservation::SOURCE&&$rights!==TwseIndexObservation::RIGHTS)throw new \InvalidArgumentException('II_TWSE_INDEX_OPEN_PILOT_SCOPE');
   if($source===TwseTradingSchedule::SOURCE&&$rights!==TwseTradingSchedule::RIGHTS)throw new \InvalidArgumentException('II_TWSE_SCHEDULE_POLICY');
   if($source===TwseMaterialNotices::SOURCE&&$rights!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
+  if($source===TwseDividendDistributions::SOURCE&&$rights!==TwseDividendDistributions::RIGHTS)throw new \InvalidArgumentException('II_TWSE_DIVIDEND_RIGHTS');
   if($source===TwseMonthlyRevenueEvidence::SOURCE&&$rights!==TwseMonthlyRevenueEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
   if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS',SecDailyFilingIndex::SOURCE],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
@@ -141,7 +145,7 @@ final class OfficialMarketReferenceArchive
    }
    $lifecycle=isset(CorporateLifecycleSources::TWSE_RIGHTS[$source]);
    $notices=$source===TwseMaterialNotices::SOURCE;
-   if(($source===TwseMonthlyRevenueEvidence::SOURCE||$source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices||$source===TwseTradingSchedule::SOURCE)&&$refresh){
+   if(($source===TwseDividendDistributions::SOURCE||$source===TwseMonthlyRevenueEvidence::SOURCE||$source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices||$source===TwseTradingSchedule::SOURCE)&&$refresh){
     $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true,'rights_reference'=>$rights])->first();
     if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||(!$lifecycle&&!$notices&&$local['observations']<1)||$local['rights_reference']!==$rights)throw new \InvalidArgumentException(match($source){TwseDailyIndexCloses::SOURCE=>'II_TWSE_INDEX_CLOSE_PILOT_SCOPE',TwseIndexObservation::SOURCE=>'II_TWSE_INDEX_OPEN_PILOT_SCOPE',TwseBalanceEvidence::SOURCE=>'II_TWSE_BALANCE_PILOT_SCOPE',TwseMonthlyRevenueEvidence::SOURCE=>'II_TWSE_REVENUE_PILOT_SCOPE',default=>'II_TWSE_LIFECYCLE_PILOT_SCOPE'});
     if($local['acquired_at']>now('UTC')->subDays(ExtendedHistoryQueue::referenceIntervalDays($source))->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];

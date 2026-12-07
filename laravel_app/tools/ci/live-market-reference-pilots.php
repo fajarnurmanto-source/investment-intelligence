@@ -150,4 +150,14 @@ if(getenv('II_PROBE_FINMIND_DATED')!=='true'){
         $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>1,'date'=>$day,'source_sha256'=>$local['source_sha256'],'observed_at'=>$local['acquired_at'],'replay_requests'=>0,'separate_provider_series'=>true,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
     }
 }
+// First actual dividend source acceptance; use existing isolated scheduler.
+$source=\App\Services\TwseDividendDistributions::SOURCE;
+$queue->enrollPublicReferences($owner);
+$result=$queue->tick($owner,$source);
+if($result['status']==='STORED'){
+    $r=$archive->read($owner,$source,'ALL');
+    if(!$r||$r['source_sha256']!==$result['source_sha256']||!$r['temporal_observation_recorded']||$r['observations']<1)throw new RuntimeException('II_LIVE_DIVIDEND_PARITY');
+    $issuer=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,'2330@XTAI');
+    $receipt($source,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'tsmc_decisions'=>count($issuer['rows']),'payment_verified'=>false,'trading_authorized'=>false]);
+}else $receipt($source,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at'])));
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

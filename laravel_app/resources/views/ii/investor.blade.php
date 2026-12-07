@@ -165,6 +165,16 @@
 @endforeach
 </article>
 @endif
+@if(!empty($detail['dividends']))
+<article><h3>Dividen emiten</h3>
+<p class="caption">Keputusan pembagian menurut sumber resmi, bukan bukti pembayaran atau hak menerima dividen. Nilai per saham dalam TWD; tidak dijumlahkan sebagai yield tahunan.</p>
+@forelse($detail['dividends']['rows'] as $dividend)
+<p><strong>{{ $dividend['cash_per_share_reported']===null?'Nominal belum tersedia':number_format($dividend['cash_per_share_reported'],8,'.','').' TWD/saham' }}</strong> · {{ $dividend['decision_reported'] }}</p>
+<p class="caption">Periode {{ $dividend['period_from']??'?' }} – {{ $dividend['period_to']??'?' }} · keputusan direksi {{ $dividend['board_date']??'Belum tersedia' }} · ex-date dan pembayaran belum terverifikasi.</p>
+@empty<p>Belum ada keputusan dividen untuk emiten ini dalam arsip terbaru. Bukan berarti dividen nol.</p>@endforelse
+<p class="caption">Diamati lokal: {{ $detail['dividends']['observed_at']??'Belum tersedia' }} · <a href="{{ $detail['dividends']['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a></p>
+</article>
+@endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>
 @forelse($detail['fundamentals'] as $label=>$f)
 <p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>

@@ -63,7 +63,7 @@ final class InvestorJourneyController extends Controller
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'market_coverage'=>null,'historical_action_review'=>null,'linked_bulk'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'issuer_lifecycle'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'market_coverage'=>null,'historical_action_review'=>null,'linked_bulk'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'issuer_lifecycle'=>null,'dividends'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -102,6 +102,7 @@ final class InvestorJourneyController extends Controller
                 }
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
+                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
                 try{$detail['issuer_lifecycle']=app(\App\Services\CorporateLifecycleSources::class)->inspectTaiwan($owner,$selected,$today->format('Y-m-d'));}catch(\Throwable){$detail['errors'][]='Riwayat pencatatan dan tindakan korporasi perlu diperiksa.';}
                 try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 foreach($detail['issuer_notices']['events']??[] as $event){

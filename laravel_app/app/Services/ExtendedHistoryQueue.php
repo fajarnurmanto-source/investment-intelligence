@@ -12,8 +12,8 @@ final class ExtendedHistoryQueue
     public const IDENTITY_SOURCES=[GleifIsinIssuerSource::SOURCE,OpenFigiPairSource::SOURCE];
     public const IDENTITY_INTERVAL_DAYS=30;
     public const IDENTITY_SCOPE_LIMIT=20;
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,TwseMonthlyRevenueEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
-    public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE],true)?1:7;}
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,TwseMonthlyRevenueEvidence::SOURCE,TwseDividendDistributions::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
+    public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseDividendDistributions::SOURCE,TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE],true)?1:7;}
     public static function identityRights(string $source):string{
         return match($source){
             GleifIsinIssuerSource::SOURCE=>GleifIsinIssuerSource::RIGHTS,
@@ -29,6 +29,7 @@ final class ExtendedHistoryQueue
             TwseIncomeEvidence::SOURCE=>TwseIncomeEvidence::RIGHTS,
             TwseBalanceEvidence::SOURCE=>TwseBalanceEvidence::RIGHTS,
             TwseMonthlyRevenueEvidence::SOURCE=>TwseMonthlyRevenueEvidence::RIGHTS,
+            TwseDividendDistributions::SOURCE=>TwseDividendDistributions::RIGHTS,
             TwseIndexObservation::SOURCE=>TwseIndexObservation::RIGHTS,
             TwseDailyIndexCloses::SOURCE=>TwseDailyIndexCloses::RIGHTS,
             TwseMaterialNotices::SOURCE=>TwseMaterialNotices::RIGHTS,

@@ -505,4 +505,31 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertFalse($src::allowed(str_replace('QTR1','QTR2',$src::url($date))));
         Http::assertSentCount(2);$this->travelBack();
     }
+
+    public function test_dividend_decisions_are_collected_without_pilot_and_do_not_imply_payment():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $source=\App\Services\TwseDividendDistributions::class;
+        $row=['出表日期'=>'1141120','公司代號'=>'2330','公司名稱'=>'台積電','決議（擬議）進度'=>'董事會決議','股利年度'=>'114','股利所屬年(季)度'=>'第3季','股利所屬期間'=>'1140701~1140930','期別'=>'1','董事會（擬議）股利分派日'=>'1141110','股東會日期'=>'','股東配發-盈餘分配之現金股利(元/股)'=>'9.00000000','股東配發-法定盈餘公積發放之現金(元/股)'=>'0.0','股東配發-資本公積發放之現金(元/股)'=>'0.0'];
+        $unknown=array_replace($row,['公司代號'=>'2317','股東配發-盈餘分配之現金股利(元/股)'=>'']);
+        $raw=json_encode([$row,$row,$unknown],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        Http::preventStrayRequests();Http::fake([$source::URL=>Http::response($raw)]);
+        $q=app(ExtendedHistoryQueue::class);$q->enrollPublicReferences($u->id);
+        self::assertSame('STORED',$q->tick($u->id,$source::SOURCE)['status']);
+        $s=app($source);
+        $r=$s->inspect($u->id,'2330@XTAI');
+        self::assertCount(1,$r['rows']);
+        self::assertEqualsWithDelta(9,$r['rows'][0]['cash_per_share_reported'],1e-12);
+        self::assertSame('2025-09-30',$r['rows'][0]['period_to']);
+        self::assertFalse($r['rows'][0]['paid_verified']);
+        self::assertNull($r['rows'][0]['payment_date']);
+        self::assertSame(hash('sha256',$raw),$r['source_sha256']);
+        self::assertNull($s->inspect($u->id,'2317@XTAI')['rows'][0]['cash_per_share_reported']);
+        self::assertSame('MISSING',$s->inspect($u->id,'2330@XTAI','2025-11-20')['status']);
+        self::assertSame('ALREADY_STORED',app(OfficialMarketReferenceArchive::class)->acquire($u->id,$source::SOURCE,'ALL','')['status']);
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }
