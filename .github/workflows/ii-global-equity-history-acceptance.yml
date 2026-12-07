@@ -35,8 +35,8 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           base='https://raw.githubusercontent.com/AndyLongest/HistoricalIndexPrices/bdb5c01084b314a94edfad155547d9373d0d8191/data'
           review() {
-            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/data.csv" "$base/$2/prices_daily.csv"
-            php artisan ii:global-equity-review "$1" --file="$tmp/data.csv" > "$tmp/$3.json" || { cat "$tmp/$3.json"; exit 1; }
+            curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 2097152 --output "$tmp/$3.csv" "$base/$2/prices_daily.csv"
+            php artisan ii:global-equity-review "$1" --file="$tmp/$3.csv" > "$tmp/$3.json" || { cat "$tmp/$3.json"; exit 1; }
           }
           review AAPL@XNAS sp500/constituents/AAPL us
           review 00700@XHKG hsi/constituents/HK0700 hk
@@ -54,4 +54,8 @@ jobs:
           if($total!==13419 || $precision!==3 || count($identities)!==5) exit(1);
           echo "II_GLOBAL_EQUITY_HISTORY_ACCEPTANCE=PASS\n";
           ' "$tmp/us.json" "$tmp/hk.json" "$tmp/jp.json" "$tmp/cn.json" "$tmp/de.json"
+          # Reuse the five exact already-downloaded source files, no new requests.
+          export II_REPLAY_DIR="$tmp"
+          php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $s=app(App\Services\UnifiedFactorResearch::class); foreach(["us"=>"AAPL@XNAS","hk"=>"00700@XHKG","jp"=>"7203@XTKS","cn"=>"601318@XSHG","de"=>"SAP@XETR"] as $k=>$id){$r=$s->reviewPinnedReplay($id,file_get_contents(getenv("II_REPLAY_DIR")."/".$k.".csv"),"2016-01-01","2025-08-22",["buy_bps"=>10,"sell_bps"=>30]); if($r["status"]!=="EXPLORATORY_MATCHED_REPLAY"||$r["matched_matured_windows"]<40||$r["predictive_admitted"]||$r["trading_authorized"]||$r["requests"]!==0)throw new RuntimeException("II_PINNED_REPLAY_BOUNDARY"); echo "II_PINNED_MARKET_REPLAY ".json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;} echo "II_PINNED_MARKET_REPLAY=PASS".PHP_EOL;' | tee "$tmp/replay"
+          grep -qx 'II_PINNED_MARKET_REPLAY=PASS' "$tmp/replay"
           test ! -e database/database.sqlite

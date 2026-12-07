@@ -63,4 +63,28 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertSame('II_PIT_FEATURE_V1',$s->read($u->id,$id)['contract']);
   $r=app(UnifiedFactorResearch::class)->study($u->id,[$id]);self::assertNull($r['rows'][0]['raw']['growth']);self::assertNull($r['rows'][0]['raw']['liquidity_proxy']);
  }
+
+ public function test_pinned_comparison_retains_missing_markets_without_network():void{
+  $u=$this->owner();$s=app(UnifiedFactorResearch::class);
+  $r=$s->pinnedMarketComparison($u->id,'2020-01-01','2025-08-22','2025-12-01',['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertCount(5,$r['instruments']);
+  foreach($r['instruments'] as $x)self::assertSame('MISSING_LOCAL_ARCHIVE_AT_CUTOFF',$x['status']);
+  self::assertFalse($r['predictive_admitted']);self::assertFalse($r['total_return_verified']);Http::assertNothingSent();
+ }
+ public function test_pinned_replay_uses_common_matured_windows_and_local_currency_only():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedInstrumentReplay');
+  $a=['identity'=>'AAPL@XNAS','currency'=>'USD','source_price_basis'=>'split_and_dividend_adjusted',
+      'source_sha256'=>str_repeat('a',64),'source_blob'=>str_repeat('b',40),'source_commit'=>str_repeat('c',40),'rows'=>[]];
+  $d=new \DateTimeImmutable('2023-01-02');
+  while(count($a['rows'])<360){
+   if((int)$d->format('N')<=5){$i=count($a['rows']);$p=100+$i*.15+sin($i/4)*3;$a['rows'][]=['date'=>$d->format('Y-m-d'),'open'=>$p,'close'=>$p,'volume'=>1000];}
+   $d=$d->modify('+1 day');
+  }
+  $r=$m->invoke($s,$a,'2023-01-02','2025-01-01',['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertSame('EXPLORATORY_MATCHED_REPLAY',$r['status']);self::assertGreaterThan(0,$r['matched_matured_windows']);
+  self::assertSame(0.0,$r['methods']['CASH']['compounded_price_proxy_net_pct']);
+  foreach($r['methods'] as $v)self::assertSame($r['matched_matured_windows'],$v['resolved_windows']);
+  self::assertSame($r['matched_matured_windows'],$r['methods']['ALWAYS']['trades']);
+  self::assertSame('split_and_dividend_adjusted',$r['price_basis']);self::assertFalse($r['total_return_verified']);self::assertFalse($r['trading_authorized']);
+ }
 }

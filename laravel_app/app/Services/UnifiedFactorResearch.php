@@ -454,6 +454,91 @@ final class UnifiedFactorResearch
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }
 
+    /** Pinned multi-market research, using the same chronological regression
+     * and non-overlapping price windows as the SEC replay. No acquisition. */
+    public function pinnedMarketComparison(int $owner,string $from,string $to,string $asOf,array $costs):array{
+        $this->owner($owner);
+        $costs=$this->pinnedReplayScope($from,$to,$costs);
+        if(!UnifiedHistoricalMarketData::date($asOf)||$to>=$asOf||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_PINNED_REPLAY_CUTOFF');
+        $reports=[];
+        foreach(PinnedGlobalHistorySource::manifest()['series'] as $spec){
+            $id=$spec['id'];
+            try{$archive=app(GlobalStoredHistoryReader::class)->read($owner,$id,true,$asOf);}
+            catch(\RuntimeException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
+            catch(\InvalidArgumentException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
+            $reports[$id]=$archive?$this->pinnedInstrumentReplay($archive,$from,$to,$costs)+['locally_observed_at'=>$archive['locally_observed_at']]:['status'=>'MISSING_LOCAL_ARCHIVE_AT_CUTOFF'];
+        }
+        $report=['contract'=>'II_PINNED_MARKET_COMPARISON_V1','from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'cost_assumptions'=>$costs,
+            'instruments'=>$reports,'scope'=>'INDEPENDENT_LOCAL_CURRENCY_PRICE_PROXY_REPLAYS_NO_CROSS_MARKET_PORTFOLIO',
+            'information_mode'=>'LATER_ARCHIVE_RECONSTRUCTION_NOT_PIT','historical_identity_verified'=>false,'calendar_verified'=>false,
+            'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
+    }
+
+    /** Offline acceptance of exact pinned public bytes already acquired by
+     * the existing diagnostic job. Same engine as the local archive reader. */
+    public function reviewPinnedReplay(string $identity,string $raw,string $from,string $to,array $costs):array{
+        $costs=$this->pinnedReplayScope($from,$to,$costs);
+        $a=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true,true);
+        return $this->pinnedInstrumentReplay($a,$from,$to,$costs)+['archive_mode'=>'PINNED_RAW_DIAGNOSTIC_NOT_LOCALLY_STORED'];
+    }
+
+    private function pinnedReplayScope(string $from,string $to,array $costs):array{
+        if(!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to||$to>=now('UTC')->toDateString()||
+            (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>3660)throw new \InvalidArgumentException('II_PINNED_REPLAY_SCOPE');
+        foreach(['buy_bps','sell_bps'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>1000)throw new \InvalidArgumentException('II_PINNED_REPLAY_COSTS');
+            $costs[$k]=(float)$v;
+        }
+        return array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
+    }
+
+    private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs):array{
+        $rows=[];
+        foreach($archive['rows'] as $r)if($r['date']>=$from&&$r['date']<=$to)$rows[]=$r+['source_sha256'=>$archive['source_sha256']];
+        $panel=$this->historicalSecRows($rows,[]);
+        $family=$this->replayFamily($panel['rows'],[],self::HISTORICAL_TECH);
+        $by=array_column($panel['rows'],null,'issue_sha256');
+        // All compared rules use the same mature ridge/mean forecast windows.
+        // Retain missing outcomes and separate OLS availability in diagnostics.
+        $common=array_values(array_filter($family['records'],fn($r)=>$this->finite($r['predictions']['MEAN'])!==null&&$this->finite($r['predictions']['TECH_RIDGE'])!==null));
+        $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
+        $methods=[];
+        foreach(['CASH','ALWAYS','MOMENTUM','CONTRARIAN','MEAN','TECH_RIDGE'] as $name){
+            $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$missing=0;$resolved=0;
+            foreach($common as $r){
+                $trend=$by[$r['issue_sha256']]['x']['momentum_20'];
+                $take=match($name){
+                    'CASH'=>false,'ALWAYS'=>true,'MOMENTUM'=>$trend>0,'CONTRARIAN'=>$trend<0,
+                    'MEAN','TECH_RIDGE'=>$r['predictions'][$name]>$threshold
+                };
+                if($r['actual']===null){$missing+=(int)$take;continue;}
+                $resolved++;
+                if($take){
+                    $net=(1+$r['actual']/100)*(1-$costs['sell_bps']/10000)/(1+$costs['buy_bps']/10000)-1;
+                    $eq*=1+$net;$trades++;$wins+=(int)($net>0);
+                }
+                $peak=max($peak,$eq);$dd=max($dd,100*(1-$eq/$peak));
+            }
+            $methods[$name]=['resolved_windows'=>$resolved,'trades'=>$trades,'wins'=>$wins,'unresolved_active'=>$missing,
+                'compounded_price_proxy_net_pct'=>$resolved&&!$missing?100*($eq-1):null,
+                'window_close_drawdown_pct'=>$resolved&&!$missing?$dd:null];
+        }
+        return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
+            'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
+            'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
+            'from'=>$from,'to'=>$to,'cost_assumptions'=>$costs,'break_even_pct'=>$threshold,
+            'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],
+            'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],'minimum_training'=>self::MIN_TRAIN,
+            'matched_forecast_windows'=>count($common),'matched_matured_windows'=>count(array_filter($common,fn($r)=>$r['actual']!==null)),
+            'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
+            'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY',
+            'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
+            'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
+            'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
     /** Evaluate post-decision price and conditional reported cash for both
      * instruments using the immutable paired ledger. No labels are rewritten. */
     public function prospectiveProfit(int $owner,int $protocol,string $asOf,array $costs):array{
