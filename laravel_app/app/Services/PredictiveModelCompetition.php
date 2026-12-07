@@ -252,6 +252,126 @@ final class PredictiveModelCompetition
             'decision'=>'ABSTAIN','reason'=>'EXPLORATORY_FIXED_SAMPLE_NOT_PROSPECTIVELY_VALIDATED']);
         return $report+['report_sha256'=>$this->hash($report)];
     }
+
+    public const REGIME_REPLAY_CODES=['ASII','ANTM','ICBP','UNTR','KLBF','INDF'];
+    public const REGIME_METHODS=['CASH','MEAN','OLS5','OLS20','TREND','REVERSAL'];
+
+    /** Research only: fixed cohort, expanding fits, prequential selection
+     * with same-regime matured outcomes. Reuses existing archive and OLS. */
+    public function runRegimeReplay(int $owner):array{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_MODEL_HISTORICAL_SCOPE');
+        $base=['contract'=>'II_REGIME_REPLAY_V1','status'=>'MISSING_LOCAL_ARCHIVES','cohort'=>self::REGIME_REPLAY_CODES,
+            'source_commit'=>IdxHistoricalSnapshotSource::COMMIT,'source_hashes'=>[],'missing'=>[],
+            'training_start'=>'2022-01-01','selector_start'=>'2023-01-01','evaluation_start'=>'2024-01-01','evaluation_end'=>'2025-02-21',
+            'horizon_observations'=>5,'buy_bps'=>10,'sell_bps'=>30,'volatility_threshold_pct'=>2,
+            'regime_definition'=>'SIGN_20_CLOSE_RETURN_AND_SAMPLE_SD_20_DAILY_RETURNS','methods'=>self::REGIME_METHODS,
+            'self_min_prior_windows'=>8,'cross_min_prior_windows'=>24,'cross_min_other_issuers'=>3,
+            'point_in_time_vintage_verified'=>false,'calendar_verified'=>false,'corporate_actions_verified'=>false,
+            'dividends_included'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        $archives=[];foreach(self::REGIME_REPLAY_CODES as $code){
+            $data=app(ExtendedMarketHistory::class)->read($owner,'IDX',$code);
+            if(!$data){$base['missing'][]=$code;continue;}
+            $base['source_hashes'][$code]=$data['source_sha256'];$archives[$code]=$data;
+        }
+        if($base['missing'])return $base;
+        $all=[];$threshold=100*(1.001/0.997-1);$skips=[];
+        foreach($archives as $code=>$data){
+            foreach($data['excluded_dates'] as $date)if($date>='2022-01-01'&&$date<='2025-02-21')return array_replace($base,['status'=>'SOURCE_ROW_GAPS','affected'=>$code]);
+            $rows=array_values(array_filter($data['rows'],fn($r)=>$r['date']>='2022-01-01'&&$r['date']<='2025-02-21'));
+            if(count($rows)!==756||$rows[0]['date']!=='2022-01-03'||end($rows)['date']!=='2025-02-21'||min(array_column($rows,'volume'))<=0)return array_replace($base,['status'=>'SOURCE_SCOPE_MISMATCH','affected'=>$code]);
+            $stable=static function(int $a,int $b)use($rows):bool{
+                for($i=$a;$i<=$b;$i++)if($rows[$i]['listed_shares']!==$rows[$a]['listed_shares'])return false;
+                return true;
+            };
+            $features=[];
+            foreach($rows as $i=>$row){
+                $features[$i]=null;
+                if($i<20||!$stable($i-20,$i))continue;
+                $m5=100*($row['close']/$rows[$i-5]['close']-1);$m20=100*($row['close']/$rows[$i-20]['close']-1);
+                $rr=[];for($j=$i-19;$j<=$i;$j++)$rr[]=100*($rows[$j]['close']/$rows[$j-1]['close']-1);
+                $avg=array_sum($rr)/20;$vol=sqrt(array_sum(array_map(fn($x)=>($x-$avg)**2,$rr))/19);
+                $features[$i]=['m5'=>$m5,'m20'=>$m20,'vol'=>$vol,'regime'=>($m20>=0?'UP':'DOWN').'_'.($vol>=2?'HIGH':'LOW')];
+            }
+            $target=static fn(int $i)=>100*($rows[$i+5]['close']/$rows[$i+1]['open']-1);
+            $net=static fn(int $i)=>100*($rows[$i+5]['close']*0.997/($rows[$i+1]['open']*1.001)-1);
+            $skips[$code]=0;
+            foreach([['2023-01-01','2023-12-31'],['2024-01-01','2025-02-21']] as [$start,$end]){
+                $first=null;foreach($rows as $i=>$row)if($row['date']>=$start){$first=$i;break;}
+                if($first===null)continue;
+                for($i=$first;$i+5<count($rows)&&$rows[$i+5]['date']<=$end;$i+=5){
+                    $f=$features[$i];if(!$f){$skips[$code]++;continue;}
+                    $train5=[];$train20=[];$lastMature=null;
+                    for($j=20;$j+5<$i;$j++){
+                        if(!$features[$j]||!$stable($j,$j+5))continue;
+                        $y=$target($j);$train5[]=['x'=>$features[$j]['m5'],'y'=>$y];$train20[]=['x'=>$features[$j]['m20'],'y'=>$y];$lastMature=$rows[$j+5]['date'];
+                    }
+                    if(count($train5)<100){$skips[$code]++;continue;}
+                    $fit5=$this->fit($train5);$fit20=$this->fit($train20);
+                    $mean=$this->predict($fit5,'HISTORICAL_MEAN',$f['m5']);
+                    $signals=['CASH'=>false,'MEAN'=>$mean>$threshold,
+                        'OLS5'=>$this->predict($fit5,isset($fit5['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$f['m5'])>$threshold,
+                        'OLS20'=>$this->predict($fit20,isset($fit20['LINEAR'])?'LINEAR':'HISTORICAL_MEAN',$f['m20'])>$threshold,
+                        'TREND'=>$f['m20']>0&&$f['m5']>0,'REVERSAL'=>$f['m5']<0];
+                    $all[]=['symbol'=>$code,'date'=>$rows[$i]['date'],'entry'=>$rows[$i+1]['date'],'exit'=>$rows[$i+5]['date'],
+                        'train_last_mature'=>$lastMature,'regime'=>$f['regime'],'features'=>$f,'signals'=>$signals,
+                        'net'=>$stable($i,$i+5)?$net($i):null,'test'=>$start==='2024-01-01'];
+                }
+            }
+        }
+        // Independent selector for each target; cross-issuer transfer
+        // excludes the target's own past and weights each peer equally.
+        // A peer's outcome must have matured strictly before the signal.
+        $select=static function(array $x,bool $cross)use($all):array{
+            $peers=[];$n=0;$latest=null;
+            foreach($all as $p){
+                if($p['exit']>=$x['date']||$p['regime']!==$x['regime']||$p['net']===null||($cross?$p['symbol']===$x['symbol']:$p['symbol']!==$x['symbol']))continue;
+                $peers[$p['symbol']][]=$p;$n++;$latest=$latest===null?$p['exit']:max($latest,$p['exit']);
+            }
+            $scores=array_fill_keys(self::REGIME_METHODS,0.0);$chosen='CASH';
+            if($n>=($cross?24:8)&&count($peers)>=($cross?3:1)){
+                foreach(self::REGIME_METHODS as $m){
+                    foreach($peers as $group)$scores[$m]+=array_sum(array_map(fn($p)=>$p['signals'][$m]?$p['net']:0.0,$group))/count($group)/count($peers);
+                    if($scores[$m]>$scores[$chosen]+1e-12)$chosen=$m;
+                }
+            }
+            return ['chosen'=>$chosen,'prior_windows'=>$n,'peer_issuers'=>array_keys($peers),'latest_mature'=>$latest,'scores'=>$scores];
+        };
+        $test=[];foreach($all as $x)if($x['test']){
+            $x['self']=$select($x,false);$x['cross']=$select($x,true);$test[]=$x;
+        }
+        $methods=array_merge(self::REGIME_METHODS,['SELF','CROSS','ALWAYS']);
+        $take=static fn($x,$m)=>match($m){'SELF'=>$x['signals'][$x['self']['chosen']],'CROSS'=>$x['signals'][$x['cross']['chosen']],'ALWAYS'=>true,default=>$x['signals'][$m]};
+        $stats=static function(array $xs,string $m)use($take):array{
+            $capital=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$unresolved=0;
+            foreach($xs as $x){
+                if($x['net']===null){$unresolved++;continue;}
+                if($take($x,$m)){$capital*=1+$x['net']/100;$trades++;$wins+=(int)($x['net']>0);}
+                $peak=max($peak,$capital);$dd=max($dd,100*(1-$capital/$peak));
+            }
+            return ['return_pct'=>$unresolved?null:100*($capital-1),'trade_close_drawdown_pct'=>$unresolved?null:$dd,'trades'=>$trades,'wins'=>$wins,'unresolved'=>$unresolved];
+        };
+        $byIssuer=[];$overall=[];
+        foreach(self::REGIME_REPLAY_CODES as $code){
+            $xs=array_values(array_filter($test,fn($x)=>$x['symbol']===$code));$byIssuer[$code]=['windows'=>count($xs),'methods'=>[]];
+            foreach($methods as $m)$byIssuer[$code]['methods'][$m]=$stats($xs,$m);
+        }
+        foreach($methods as $m){
+            $v=array_map(fn($x)=>$x['methods'][$m],$byIssuer);
+            $ret=array_column($v,'return_pct');
+            $overall[$m]=['equal_initial_capital_return_pct'=>in_array(null,$ret,true)?null:array_sum($ret)/count($v),
+                'trades'=>array_sum(array_column($v,'trades')),'wins'=>array_sum(array_column($v,'wins'))];
+        }
+        $regimes=[];
+        foreach(['UP_LOW','UP_HIGH','DOWN_LOW','DOWN_HIGH'] as $regime){
+            $xs=array_values(array_filter($test,fn($x)=>$x['regime']===$regime&&$x['net']!==null));
+            $regimes[$regime]=['windows'=>count($xs),'mean_net_per_opportunity_pct'=>[]];
+            foreach($methods as $m)$regimes[$regime]['mean_net_per_opportunity_pct'][$m]=$xs?array_sum(array_map(fn($x)=>$take($x,$m)?$x['net']:0.0,$xs))/count($xs):null;
+        }
+        $r=array_replace($base,['status'=>'RECONSTRUCTED_REGIME_REPLAY','records'=>$test,'windows'=>count($test),'skipped_features_or_training'=>$skips,
+            'by_issuer'=>$byIssuer,'overall'=>$overall,'regimes'=>$regimes,'decision'=>'ABSTAIN',
+            'reason'=>'EXPLORATORY_COHORT_AND_REGIME_TRANSFER_NOT_PROSPECTIVELY_VALIDATED']);
+        return $r+['report_sha256'=>$this->hash($r)];
+    }
     public function readiness(int $owner,array $snapshots,array $labels):array{
         $r=app(UnifiedFactorResearch::class)->evaluationReadiness($owner,$snapshots,$labels);
         return ['contract'=>self::CONTRACT,'status'=>'HOLD_REAL_DATA_ADMISSION','factor_readiness'=>$r,'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];

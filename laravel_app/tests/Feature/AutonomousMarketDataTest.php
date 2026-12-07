@@ -686,6 +686,10 @@ final class AutonomousMarketDataTest extends TestCase
         $model=app(\App\Services\PredictiveModelCompetition::class);
         $r=$model->runHistorical($u->id,'BBCA');
         self::assertSame('MISSING_LOCAL_ARCHIVE',$r['status']);
+        $regime=$model->runRegimeReplay($u->id);
+        self::assertSame('MISSING_LOCAL_ARCHIVES',$regime['status']);
+        self::assertSame(\App\Services\PredictiveModelCompetition::REGIME_REPLAY_CODES,$regime['missing']);
+        self::assertFalse($regime['predictive_admitted']);
         self::assertFalse($r['predictive_admitted']);self::assertFalse($r['trading_authorized']);
         self::assertSame(0,$r['requests']);
         Http::assertNothingSent();
