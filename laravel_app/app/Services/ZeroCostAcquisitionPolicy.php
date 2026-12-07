@@ -67,6 +67,7 @@ class ZeroCostAcquisitionPolicy
         foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
         if (BulkMarketArchive::allowedUrl((string)$uri)) return;
         if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
+        if (SecDailyFilingIndex::allowed((string)$uri)) return;
         if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
         if ((string)$uri===IssuerReferenceProfiles::TWSE_URL) return;
         if ((string)$uri===TwseIncomeEvidence::URL) return;

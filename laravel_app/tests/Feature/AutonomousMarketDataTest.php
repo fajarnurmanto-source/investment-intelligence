@@ -457,19 +457,52 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame('REVIEW_REQUIRED',DB::table('ii_extended_history_jobs')->where($key)->value('status'));
         self::assertSame(3,(int)DB::table('ii_extended_history_jobs')->where($key)->value('attempts'));
         $q->configure($u->id,Dated::SOURCE,true);
-        $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE]);
-        self::assertSame(Dated::RIGHTS,$policy->value('rights_reference'));
+        $policy=fn()=>DB::table('ii_extended_history_policies')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE]);
+        self::assertSame(Dated::RIGHTS,$policy()->first()->rights_reference);
         $until=now('UTC')->addHour()->format('Y-m-d H:i:s');
-        $policy->update(['rights_reference'=>'Stale metadata fixture','next_at'=>$until]);
+        $policy()->update(['rights_reference'=>'Stale metadata fixture','next_at'=>$until]);
         self::assertSame('COOLDOWN',$q->tick($u->id,Dated::SOURCE)['status']);
-        self::assertSame(Dated::RIGHTS,$policy->value('rights_reference'));
-        self::assertSame($until,$policy->value('next_at'));
-        $policy->update(['rights_reference'=>'','status'=>'BLOCKED_COST']);
+        self::assertSame(Dated::RIGHTS,$policy()->first()->rights_reference);
+        self::assertSame($until,$policy()->first()->next_at);
+        $policy()->update(['rights_reference'=>'','status'=>'BLOCKED_COST']);
         self::assertSame('BLOCKED_COST',$q->tick($u->id,Dated::SOURCE)['status']);
-        self::assertSame('',$policy->value('rights_reference'));
+        self::assertSame('',$policy()->first()->rights_reference);
         $q->configure($u->id,Dated::SOURCE,false);
         self::assertSame('DISABLED',$q->tick($u->id,Dated::SOURCE)['status']);
         self::assertSame(50,DB::table('ii_extended_history_jobs')->where(['user_id'=>$u->id,'source'=>Dated::SOURCE,'status'=>'QUEUED'])->count());
         Http::assertNothingSent();$this->travelBack();
+    }
+
+    public function test_autonomous_public_collection_needs_no_manual_pilot():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        $q=app(ExtendedHistoryQueue::class);
+        $q->configure($u->id,'TWSE_DELISTINGS',false);
+        $date='2025-03-04';$src=\App\Services\SecDailyFilingIndex::class;
+        $raw="Description: Master Index\nCIK|Company Name|Form Type|Date Filed|Filename\n-----\n320193|APPLE INC|10-K|2025-03-04|edgar/data/320193/0000320193-25-000001.txt\n";
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        Http::preventStrayRequests();Http::fake([
+            $src::url($date)=>Http::response($raw),
+            TwseIndexObservation::URL=>Http::response(json_encode([['Date'=>'1140304','OpeningIndex'=>'1000','HighestIndex'=>'1020','LowestIndex'=>'990','ClosingIndex'=>'1001']],JSON_THROW_ON_ERROR)),
+        ]);
+        $result=$q->enrollPublicReferences($u->id);
+        self::assertGreaterThan(0,$result['inserted']);
+        self::assertSame(0,$q->enrollPublicReferences($u->id)['inserted']);
+        self::assertFalse($q->status($u->id,'TWSE_DELISTINGS')['enabled']);
+        self::assertSame('STORED',$q->tick($u->id,TwseIndexObservation::SOURCE)['status']);
+        $collector=app($src);
+        self::assertSame('HOLD_SEC_CONTACT_REQUIRED',$collector->collect($u->id,'')['status']);
+        self::assertSame('STORED',$collector->collect($u->id,'research@example.test')['status']);
+        $archive=app(OfficialMarketReferenceArchive::class);
+        $stored=$archive->read($u->id,$src::SOURCE,$date);
+        self::assertSame(hash('sha256',$raw),$stored['source_sha256']);
+        self::assertSame('SEC:0000320193',$stored['rows'][0]['issuer_id']);
+        self::assertTrue($stored['temporal_observation_recorded']);
+        self::assertNull($archive->read($u->id,$src::SOURCE,$date,'2025-03-05'));
+        self::assertSame(0,$archive->acquire($u->id,$src::SOURCE,$date,'','research@example.test')['requests']);
+        self::assertFalse($src::allowed(str_replace('QTR1','QTR2',$src::url($date))));
+        Http::assertSentCount(2);$this->travelBack();
     }
 }

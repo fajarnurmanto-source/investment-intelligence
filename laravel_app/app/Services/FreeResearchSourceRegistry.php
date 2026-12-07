@@ -7,6 +7,7 @@ final class FreeResearchSourceRegistry
     {
         $sources = [
             ['id'=>'twse_daily','market'=>'XTAI','kind'=>'daily_snapshot','url'=>TwseDailySource::URL,'rights'=>TwseDailySource::RIGHTS,'cost'=>'PUBLIC_NO_ACCOUNT','enabled'=>true],
+            ['id'=>'sec_daily_filings','market'=>'MULTI','kind'=>'public_filing_index','url'=>'https://www.sec.gov/Archives/edgar/daily-index/','rights'=>SecDailyFilingIndex::RIGHTS,'cost'=>'PUBLIC_NO_ACCOUNT_STOP_ON_PAYMENT','enabled'=>true],
             ['id'=>'twse_local','market'=>'XTAI','kind'=>'daily_snapshot','url'=>null,'rights'=>TwseDailySource::RIGHTS,'cost'=>'LOCAL_NO_REQUEST','enabled'=>true],
             ['id'=>'pinned_global','market'=>'MULTI','kind'=>'pinned_history','url'=>null,'rights'=>'Owner-specific archive authorization required','cost'=>'PUBLIC_NO_ACCOUNT','enabled'=>true],
             ['id'=>'twse_stock_day','market'=>'XTAI','kind'=>'monthly_history','url'=>'https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY','rights'=>'Owner-declared individual bulk permission; not redistribution','cost'=>'PUBLIC_NO_ACCOUNT_STOP_ON_PAYMENT','enabled'=>true],

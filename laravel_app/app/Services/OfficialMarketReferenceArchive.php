@@ -15,6 +15,7 @@ final class OfficialMarketReferenceArchive
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_OWNER');
  }
  public static function spec(string $source,string $subject):string{
+  if($source===SecDailyFilingIndex::SOURCE)return SecDailyFilingIndex::url($subject);
   if($source===OpenFigiPairSource::SOURCE){OpenFigiPairSource::spec($subject);return OpenFigiPairSource::URL;}
   if($source===GleifIsinIssuerSource::SOURCE)return GleifIsinIssuerSource::url($subject);
   if($source==='SEC_TICKERS'&&$subject==='ALL')return self::SEC_URL;
@@ -34,6 +35,10 @@ final class OfficialMarketReferenceArchive
  public static function normalize(string $source,string $subject,string $raw):array{
   self::spec($source,$subject);
   if($raw===''||strlen($raw)>self::MAX_BYTES)throw new \RuntimeException('II_OFFICIAL_REFERENCE_BYTES');
+  if($source===SecDailyFilingIndex::SOURCE){
+   $rows=SecDailyFilingIndex::normalize($subject,$raw);
+   return ['source'=>$source,'subject'=>$subject,'rows'=>$rows,'observations'=>count($rows),'source_sha256'=>hash('sha256',$raw),'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+  }
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);$rows=[];
   if(!is_array($j))throw new \RuntimeException('II_OFFICIAL_REFERENCE_JSON');
   if($source===OpenFigiPairSource::SOURCE){
@@ -107,6 +112,7 @@ final class OfficialMarketReferenceArchive
   $this->owner($owner);$url=self::spec($source,$subject);$rights=trim($rights);
   if($rights==='')$rights=ExtendedHistoryQueue::knownRights($source)??'';
   if(strlen($rights)<20||strlen($rights)>500)throw new \InvalidArgumentException('II_OFFICIAL_REFERENCE_RIGHTS');
+  if($source===SecDailyFilingIndex::SOURCE&&$rights!==SecDailyFilingIndex::RIGHTS)throw new \InvalidArgumentException('II_SEC_DAILY_INDEX_RIGHTS');
   if($source===OpenFigiPairSource::SOURCE&&$rights!==OpenFigiPairSource::RIGHTS)throw new \InvalidArgumentException('II_OPENFIGI_PILOT_SCOPE');
   if($source===GleifIsinIssuerSource::SOURCE&&$rights!==GleifIsinIssuerSource::RIGHTS)throw new \InvalidArgumentException('II_GLEIF_PILOT_SCOPE');
   if($source==='TWSE_LISTINGS'&&$rights!==CorporateLifecycleSources::TWSE_RIGHTS[$source])throw new \InvalidArgumentException('II_TWSE_LIFECYCLE_RIGHTS');
@@ -116,8 +122,8 @@ final class OfficialMarketReferenceArchive
   if($source===TwseIndexObservation::SOURCE&&$rights!==TwseIndexObservation::RIGHTS)throw new \InvalidArgumentException('II_TWSE_INDEX_OPEN_PILOT_SCOPE');
   if($source===TwseTradingSchedule::SOURCE&&$rights!==TwseTradingSchedule::RIGHTS)throw new \InvalidArgumentException('II_TWSE_SCHEDULE_POLICY');
   if($source===TwseMaterialNotices::SOURCE&&$rights!==TwseMaterialNotices::RIGHTS)throw new \InvalidArgumentException('II_TWSE_NOTICE_PILOT_SCOPE');
-  if($source===TwseMonthlyRevenueEvidence::SOURCE&&($rights!==TwseMonthlyRevenueEvidence::RIGHTS||$refresh))throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
-  if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
+  if($source===TwseMonthlyRevenueEvidence::SOURCE&&$rights!==TwseMonthlyRevenueEvidence::RIGHTS)throw new \InvalidArgumentException('II_TWSE_REVENUE_PILOT_SCOPE');
+  if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS',SecDailyFilingIndex::SOURCE],true)&&(!filter_var($contact,FILTER_VALIDATE_EMAIL)||strlen($contact)>180||preg_match('/[\r\n]/',$contact)))throw new \InvalidArgumentException('II_SEC_CONTACT');
   if($source==='SEC_OLDER_SUBMISSIONS'){
    $parent=$this->read($owner,'SEC_SUBMISSIONS',substr($subject,0,10));
    if(!$parent||!in_array($url,array_column(array_filter($parent['rows'],fn($v)=>$v['kind']==='OLDER_FILING_INDEX_CANDIDATE'),'source_url'),true))throw new \InvalidArgumentException('II_SEC_OLDER_NOT_DISCOVERED');
@@ -135,7 +141,7 @@ final class OfficialMarketReferenceArchive
    }
    $lifecycle=isset(CorporateLifecycleSources::TWSE_RIGHTS[$source]);
    $notices=$source===TwseMaterialNotices::SOURCE;
-   if(($source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices||$source===TwseTradingSchedule::SOURCE)&&$refresh){
+   if(($source===TwseMonthlyRevenueEvidence::SOURCE||$source===TwseBalanceEvidence::SOURCE||$source===TwseIndexObservation::SOURCE||$source===TwseDailyIndexCloses::SOURCE||$lifecycle||$notices||$source===TwseTradingSchedule::SOURCE)&&$refresh){
     $policy=DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source,'enabled'=>true,'rights_reference'=>$rights])->first();
     if(!$policy||!$local||!($local['temporal_observation_recorded']??false)||(!$lifecycle&&!$notices&&$local['observations']<1)||$local['rights_reference']!==$rights)throw new \InvalidArgumentException(match($source){TwseDailyIndexCloses::SOURCE=>'II_TWSE_INDEX_CLOSE_PILOT_SCOPE',TwseIndexObservation::SOURCE=>'II_TWSE_INDEX_OPEN_PILOT_SCOPE',TwseBalanceEvidence::SOURCE=>'II_TWSE_BALANCE_PILOT_SCOPE',default=>'II_TWSE_LIFECYCLE_PILOT_SCOPE'});
     if($local['acquired_at']>now('UTC')->subDays(ExtendedHistoryQueue::referenceIntervalDays($source))->format('Y-m-d H:i:s'))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'requests'=>0];
@@ -145,8 +151,8 @@ final class OfficialMarketReferenceArchive
    DB::table('ii_official_market_reference_runs')->updateOrInsert(['source'=>$source],['status'=>'PENDING','next_at'=>now('UTC')->addHours(6)]);
    $stage='TRANSPORT';
    try{
-    $headers=['Accept'=>'application/json'];
-    if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS'],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
+    $headers=['Accept'=>$source===SecDailyFilingIndex::SOURCE?'text/plain':'application/json'];
+    if(in_array($source,['SEC_TICKERS','SEC_SUBMISSIONS','SEC_OLDER_SUBMISSIONS',SecDailyFilingIndex::SOURCE],true))$headers['User-Agent']='Investment Intelligence Research '.$contact;
     $raw=$source===OpenFigiPairSource::SOURCE?app(GlobalProviderTransport::class)->publicOpenFigiPair($subject):app(GlobalProviderTransport::class)->publicBytes($url,self::MAX_BYTES,$headers);
     $stage='NORMALIZATION';
     $r=self::normalize($source,$subject,$raw);

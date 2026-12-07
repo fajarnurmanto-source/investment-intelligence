@@ -12,7 +12,7 @@ final class ExtendedHistoryQueue
     public const IDENTITY_SOURCES=[GleifIsinIssuerSource::SOURCE,OpenFigiPairSource::SOURCE];
     public const IDENTITY_INTERVAL_DAYS=30;
     public const IDENTITY_SCOPE_LIMIT=20;
-    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
+    public const REFERENCE_SOURCES=['TWSE_ISSUER_PROFILES',TwseIncomeEvidence::SOURCE,TwseBalanceEvidence::SOURCE,TwseMonthlyRevenueEvidence::SOURCE,'TWSE_ACTION_NOTICES','TWSE_DELISTINGS','TWSE_LISTINGS',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE,TwseTradingSchedule::SOURCE];
     public static function referenceIntervalDays(string $source):int{return in_array($source,['TWSE_ACTION_NOTICES',TwseIndexObservation::SOURCE,TwseDailyIndexCloses::SOURCE,TwseMaterialNotices::SOURCE],true)?1:7;}
     public static function identityRights(string $source):string{
         return match($source){
@@ -39,6 +39,7 @@ final class ExtendedHistoryQueue
             GleifIsinIssuerSource::SOURCE=>GleifIsinIssuerSource::RIGHTS,
             OpenFigiPairSource::SOURCE=>OpenFigiPairSource::RIGHTS,
             'SEC_FACTS'=>SecFundamentalArchive::RIGHTS,
+            SecDailyFilingIndex::SOURCE=>SecDailyFilingIndex::RIGHTS,
             default=>null
         };
     }
@@ -88,6 +89,24 @@ final class ExtendedHistoryQueue
     }
     private function lock(int $owner,string $source){
         return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
+    }
+    /** Standing single-owner authorization for qualified public reference
+     * sources. Enroll only absent policies; explicit disable and all provider
+     * stops are preserved. No manual pilot or permission string required. */
+    public function enrollPublicReferences(int $owner):array{
+        $this->owner($owner);$added=0;
+        foreach(self::REFERENCE_SOURCES as $source){
+            $rights=self::knownRights($source);
+            if($rights===null||$this->providerGate($source)['blocked_cost'])continue;
+            $key=['user_id'=>$owner,'source'=>$source];
+            $added+=DB::transaction(function()use($key,$rights){
+                if(DB::table('ii_extended_history_policies')->where($key)->exists())return 0;
+                $n=DB::table('ii_extended_history_policies')->insertOrIgnore($key+['enabled'=>true,'rights_reference'=>$rights,'status'=>'READY','next_at'=>null]);
+                if($n)DB::table('ii_extended_history_jobs')->insertOrIgnore($key+['identity'=>'ALL','status'=>'QUEUED','attempts'=>0]);
+                return $n;
+            });
+        }
+        return ['status'=>'PUBLIC_REFERENCES_ENROLLED','inserted'=>$added,'requests'=>0];
     }
     public function configure(int $owner,string $source,bool $enabled,string $rights=''):array{
         $this->owner($owner);$this->source($source);$rights=trim($rights);
@@ -294,12 +313,17 @@ final class ExtendedHistoryQueue
                     if(DB::table('ii_official_market_reference_runs')->where(['source'=>$source,'status'=>'BLOCKED_COST'])->exists()){
                         $r=['status'=>'BLOCKED_COST','requests'=>0];
                     }else{
+                        if($j->identity!=='ALL'||$p->rights_reference!==self::knownRights($source))throw new \RuntimeException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
+                        $local=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
+                        if(!$local){
+                            $r=app(OfficialMarketReferenceArchive::class)->acquire($owner,$source,'ALL',$p->rights_reference);
+                        }else{
                         $local=$this->referencePilot($owner,$source,true);
-                        if($j->identity!=='ALL'||$local['rights_reference']!==$p->rights_reference)throw new \RuntimeException('II_TWSE_REFERENCE_RIGHTS_MISMATCH');
                         if($local['acquired_at']>now('UTC')->subDays(self::referenceIntervalDays($source))->format('Y-m-d H:i:s')){
                             $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
                         }else{
                             $r=app(OfficialMarketReferenceArchive::class)->acquire($owner,$source,'ALL',$p->rights_reference,'',true);
+                        }
                         }
                     }
                 }elseif($this->isIdentityReference($source)){

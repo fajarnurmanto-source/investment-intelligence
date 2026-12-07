@@ -331,6 +331,17 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
   $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
   if($a==='scheduled'){
    $failed=false;
+   $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->where('id',1)->value('user_id');
+   if($owner>0&&app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner)){
+    try{
+     $this->line(json_encode($s->enrollPublicReferences($owner),JSON_THROW_ON_ERROR));
+     $this->line(json_encode(app(\App\Services\SecDailyFilingIndex::class)->collect($owner,(string)getenv('II_SEC_CONTACT')),JSON_THROW_ON_ERROR));
+    }catch(\Throwable $e){
+     $failed=true;
+     \Illuminate\Support\Facades\Log::warning('II_PUBLIC_COLLECTION_FAILED',['exception_class'=>get_class($e)]);
+     $this->error('II_PUBLIC_COLLECTION_FAILED');
+    }
+   }
    foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p){
     try{
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
