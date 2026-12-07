@@ -157,6 +157,18 @@ final class UnifiedPitContext
                 }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_REVENUE_REVIEW';}
                 try{$payload['twse_reported_factors']=$this->taiwanFactors($payload,$cutoff);}
                 catch(\Throwable){$payload['issues'][]='HOLD_TWSE_FACTOR_REVIEW';}
+                // Alternative historical monthly revenue is kept separate from
+                // official TWSE figures; actual local cutoff governs availability.
+                try{
+                    if(preg_match('/^([0-9]{4})@XTAI$/D',$identity,$fm)){
+                        $v=app(FinMindRevenueHistory::class)->inspect($owner,$fm[1],$cutoff);
+                        if($v['status']==='LOCALLY_OBSERVED_REVENUE_HISTORY'){
+                            $rows=$v['rows'];unset($v['rows']);
+                            $v['latest_row']=end($rows);$v['observations']=count($rows);
+                            $payload['finmind_revenue_context']=$v;
+                        }
+                    }
+                }catch(\Throwable){$payload['issues'][]='HOLD_FINMIND_REVENUE_REVIEW';}
                 // Announced ex-date information only, not realized payment or
                 // a retrospective dividend-study outcome in the feature set.
                 try{

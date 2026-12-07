@@ -702,4 +702,43 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertSame(0,$r['requests']);
         Http::assertNothingSent();
     }
+
+    public function test_finmind_revenue_archive_preserves_period_and_provider_availability():void{
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-06-15 12:00:00','UTC'));
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        $src=\App\Services\FinMindRevenueHistory::class;$history=app(ExtendedMarketHistory::class);
+        $make=fn($year,$month,$revenue,$created='')=>['date'=>(new \DateTimeImmutable(sprintf('%04d-%02d-01',$year,$month)))->modify('+1 month')->format('Y-m-d'),
+            'stock_id'=>'2330','country'=>'Taiwan','revenue'=>$revenue,'revenue_year'=>$year,'revenue_month'=>$month,'create_time'=>$created];
+        $rows=[$make(2025,4,100),$make(2026,3,120,'2026-04-21'),$make(2026,4,150,'2026-05-08'),$make(2026,5,180,'2026-06-09'),$make(2026,5,190,'2026-06-10')];
+        $raw=json_encode(['status'=>200,'data'=>$rows],JSON_THROW_ON_ERROR);
+        Http::preventStrayRequests();Http::fake([$src::spec('2330')['url']=>Http::response($raw)]);
+        self::assertSame('STORED',$history->acquire($u->id,$src::SOURCE,'2330')['status']);
+        self::assertSame('MISSING',app($src)->inspect($u->id,'2330','2026-06-15')['status']);
+        $v=app($src)->inspect($u->id,'2330');
+        self::assertSame(hash('sha256',$raw),$v['source_sha256']);
+        self::assertSame(['2026-05'],$v['conflicting_periods']);
+        self::assertNull($v['rows'][1]['provider_ingestion_date']);
+        self::assertSame('2026-05-08',$v['rows'][2]['provider_ingestion_date']);
+        self::assertNull($v['rows'][2]['official_publication_date']);
+        self::assertEqualsWithDelta(25,$v['rows'][2]['mom_pct'],1e-10);
+        self::assertEqualsWithDelta(50,$v['rows'][2]['yoy_pct'],1e-10);
+        self::assertNull($v['rows'][1]['mom_pct']);
+        self::assertFalse($v['predictive_admitted']);
+        $queue=app(ExtendedHistoryQueue::class);
+        self::assertSame('CONFIGURED',$queue->configure($u->id,$src::SOURCE,true)['status']);
+        self::assertSame(1,$queue->seed($u->id,$src::SOURCE,['2330'])['inserted']);
+        $this->travel(5)->minutes();
+        self::assertSame('ALREADY_STORED',$queue->tick($u->id,$src::SOURCE)['status']);
+        self::assertSame('STORED',DB::table('ii_extended_history_jobs')->where('source',$src::SOURCE)->value('status'));
+        self::assertNotNull(DB::table('ii_extended_history_jobs')->where('source',$src::SOURCE)->value('next_at'));
+        // A shared provider barrier applies even if the revenue job is already local.
+        DB::table('ii_market_history_runs')->where('source',$src::SOURCE)->update(['next_at'=>now('UTC')->addMinutes(5)]);
+        self::assertSame(0,$history->acquire($u->id,$src::SOURCE,'2330',true)['requests']);
+        self::assertSame('COOLDOWN',$history->acquire($u->id,\App\Services\FinMindDividendHistory::SOURCE,'2330')['status']);
+        DB::table('ii_market_history_runs')->where('source',$src::SOURCE)->update(['status'=>'BLOCKED_COST','next_at'=>null]);
+        self::assertSame('BLOCKED_COST',$history->acquire($u->id,\App\Services\FinMindDividendHistory::SOURCE,'2330')['status']);
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

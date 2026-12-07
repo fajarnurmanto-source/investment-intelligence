@@ -337,6 +337,7 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
     try{
      $this->line(json_encode($s->enrollPublicReferences($owner),JSON_THROW_ON_ERROR));
      $this->line(json_encode($s->enrollDividendHistory($owner),JSON_THROW_ON_ERROR));
+     $this->line(json_encode($s->enrollRevenueHistory($owner),JSON_THROW_ON_ERROR));
      $this->line(json_encode(app(\App\Services\SecDailyFilingIndex::class)->collect($owner,(string)getenv('II_SEC_CONTACT')),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
@@ -344,12 +345,12 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verif
      $this->error('II_PUBLIC_COLLECTION_FAILED');
     }
    }
-   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p){
+   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->orderByRaw("CASE WHEN source = 'FINMIND_REVENUE' THEN 0 ELSE 1 END")->get(['user_id','source']) as $p){
     try{
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR',\App\Services\BlsCpiSeriesSource::SOURCE,'SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE,\App\Services\FinMindDividendHistory::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES,\App\Services\ExtendedHistoryQueue::IDENTITY_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR',\App\Services\BlsCpiSeriesSource::SOURCE,'SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE,\App\Services\FinMindDividendHistory::SOURCE,\App\Services\FinMindRevenueHistory::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES,\App\Services\ExtendedHistoryQueue::IDENTITY_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }

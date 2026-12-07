@@ -160,45 +160,20 @@ if($result['status']==='STORED'){
     $issuer=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,'2330@XTAI');
     $receipt($source,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'tsmc_decisions'=>count($issuer['rows']),'payment_verified'=>false,'trading_authorized'=>false]);
 }else $receipt($source,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at'])));
-// A first one-symbol dividend-history probe; never bypass a shared
-// FinMind cooldown or send a paid all-symbol query.
-$source=\App\Services\FinMindDividendHistory::SOURCE;$id='2330';
+// Single bounded revenue probe, replacing repeated prior dividend pilot
+// for this revision. No contact credential, paid request or cooldown reset.
+$source=\App\Services\FinMindRevenueHistory::SOURCE;$id='2330';
 $result=$history->acquire($owner,$source,$id);
 if($result['status']==='STORED'){
     $local=$history->read($owner,$source,$id);
-    if(!$local||!$local['temporal_observation_recorded']||$local['source_sha256']!==$result['source_sha256']||
-        $history->read($owner,$source,$id,now('UTC')->toDateString())!==null||$history->acquire($owner,$source,$id)['requests']!==0)throw new RuntimeException('II_LIVE_FINMIND_DIVIDEND_PARITY');
-    $receipt($source.':'.$id,$local['observations']?'SOURCE_ARCHIVE_VERIFIED':'EMPTY_SOURCE_REPORTED',['observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'observed_at'=>$local['acquired_at'],'reported_payment_dates'=>count(array_filter(array_column($local['rows'],'payment_date_reported'))),'payment_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
+    $v=app(\App\Services\FinMindRevenueHistory::class)->inspect($owner,$id);
+    if(!$local||!$local['temporal_observation_recorded']||$v['source_sha256']!==$result['source_sha256']||
+        $history->read($owner,$source,$id,now('UTC')->toDateString())!==null||$history->acquire($owner,$source,$id)['requests']!==0||
+        $v['predictive_admitted']||$v['official_publication_vintage_verified'])throw new RuntimeException('II_LIVE_FINMIND_REVENUE_PARITY');
+    $receipt($source.':'.$id,$v['rows']?'SOURCE_ARCHIVE_VERIFIED':'EMPTY_OR_CONFLICTING',['observations'=>$local['observations'],'usable_periods'=>count($v['rows']),
+        'first_period'=>$v['rows'][0]['period']??null,'latest_period'=>$v['rows']?end($v['rows'])['period']:null,
+        'latest_row'=>$v['rows']?end($v['rows']):null,'provider_ingestion_dates'=>count(array_filter(array_column($v['rows'],'provider_ingestion_date'))),
+        'conflicting_periods'=>$v['conflicting_periods'],'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['locally_observed_at'],
+        'official_publication_vintage_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
 }else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
-// Bounded empirical dividend scenario on one completed historical month.
- // Use the actual latest cash-only event whose full window is in that month.
- // Preserve actual archive timestamps and never fake the system clock.
-if($source===\App\Services\FinMindDividendHistory::SOURCE&&$result['status']==='STORED'){
-    $eligible=[];
-    $recentDates=array_values(array_unique(array_filter(array_column($local['rows'],'cash_ex_date_reported'),fn($day)=>is_string($day)&&$day<now('UTC')->toDateString())));rsort($recentDates);$recentDates=array_slice($recentDates,0,\App\Services\DividendCaptureStudy::MAX_EVENTS);
-    foreach($local['rows'] as $row){
-        $day=$row['cash_ex_date_reported'];
-        if(!in_array($day,$recentDates,true))continue;
-        if(!$day||$day>=now('UTC')->toDateString()||$row['cash_per_share_reported']<=0||$row['date_order_review']||
-            $row['stock_earnings_reported']!==0.0||$row['stock_reserves_reported']!==0.0||$row['stock_ex_date_reported']!==null)continue;
-        $dt=new DateTimeImmutable($day);$month=$dt->format('Y-m');
-        if($month>=now('Asia/Taipei')->format('Y-m')||$dt->modify('-7 days')->format('Y-m')!==$month||$dt->modify('+14 days')->format('Y-m')!==$month)continue;
-        $eligible[$day]=$month;
-    }
-    krsort($eligible);
-    if(!$eligible){
-        $receipt('DIVIDEND_CAPTURE:2330','NO_BOUNDED_MONTH_SAMPLE',['requests'=>0]);
-    }else{
-        $month=reset($eligible);
-        $price=app(\App\Services\TwseMonthlyHistorySource::class)->run($owner,'2330',$month);
-        if(!in_array($price['status'],['STORED','ALREADY_STORED'],true)){
-            $receipt('DIVIDEND_CAPTURE:2330','PRICE_SOURCE_NOT_VERIFIED',['month'=>$month,'price_result'=>$price]);
-        }else{
-            $study=app(\App\Services\DividendCaptureStudy::class)->inspect($owner,'2330@XTAI',$local,null,['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>10]);
-            $measured=array_values(array_filter($study['events'],fn($e)=>count($e['outcomes'])>0));
-            if($study['predictive_admitted']||$study['trading_authorized']||$study['point_in_time_backtest']||$study['requests']!==0)throw new RuntimeException('II_LIVE_DIVIDEND_STUDY_BOUNDARY');
-            $receipt('DIVIDEND_CAPTURE:2330',$measured?'RETROSPECTIVE_PRICE_WINDOW_VERIFIED':'NO_MEASURED_WINDOW',['month'=>$month,'price_result'=>$price,'events'=>$measured,'dividend_source_sha256'=>$study['dividend_source_sha256'],'archive_read_mode'=>$study['archive_read_mode'],'cost_assumptions'=>$study['cost_assumptions'],'payment_verified'=>false,'predictive_admitted'=>false,'requests'=>$price['requests']]);
-        }
-    }
-}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

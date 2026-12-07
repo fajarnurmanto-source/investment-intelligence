@@ -25,6 +25,7 @@ final class ExtendedMarketHistory
     public static function spec(string $source,string $id):array{
         if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::spec($id);
         if($source===FinMindDividendHistory::SOURCE)return FinMindDividendHistory::spec($id);
+        if($source===FinMindRevenueHistory::SOURCE)return FinMindRevenueHistory::spec($id);
         if($source===EcbReferenceRates::SOURCE)return ['url'=>EcbReferenceRates::url($id),'max'=>EcbReferenceRates::MAX_BYTES];
         if($source==='BLS_CPI_RELEASE')return ['url'=>BlsCpiReleaseSource::url($id),'max'=>5000000];
         if($source===BlsCpiSeriesSource::SOURCE)return ['url'=>BlsCpiSeriesSource::url($id),'max'=>BlsCpiSeriesSource::MAX_BYTES];
@@ -39,6 +40,7 @@ final class ExtendedMarketHistory
         $spec=self::spec($source,$id);
         if($source===FinMindDatedRecovery::SOURCE)return FinMindDatedRecovery::normalize($id,$raw);
         if($source===FinMindDividendHistory::SOURCE)return FinMindDividendHistory::normalize($id,$raw);
+        if($source===FinMindRevenueHistory::SOURCE)return FinMindRevenueHistory::normalize($id,$raw);
         if($source===EcbReferenceRates::SOURCE)return EcbReferenceRates::normalize($id,$raw);
         if($source==='BLS_CPI_RELEASE')return BlsCpiReleaseSource::normalize($id,$raw);
         if($source===BlsCpiSeriesSource::SOURCE)return BlsCpiSeriesSource::normalize($id,$raw);
@@ -101,15 +103,15 @@ final class ExtendedMarketHistory
     public function acquire(int $owner,string $source,string $id,bool $refresh=false):array{
         $this->owner($owner);$spec=self::spec($source,$id);
         if($source===FinMindDatedRecovery::SOURCE){if($refresh)throw new \InvalidArgumentException('II_FINMIND_DATED_REFRESH');return app(FinMindDatedRecovery::class)->acquire($owner,$id);}
-        $lock=$source===FinMindDividendHistory::SOURCE?'ii-finmind-history-global':'ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE','FRED','IDX',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)?'':'-'.$id);
+        $lock=in_array($source,[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)?'ii-finmind-history-global':'ii-extended-'.$source.(in_array($source,['BLS_CPI_RELEASE','FRED','IDX',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)?'':'-'.$id);
         return Cache::lock($lock,120)->block(2,function()use($owner,$source,$id,$spec,$refresh){
             $this->owner($owner);
             $local=$this->read($owner,$source,$id);
-            if($source===FinMindDividendHistory::SOURCE&&$local&&!$local['temporal_observation_recorded'])throw new \RuntimeException('II_FINMIND_DIVIDEND_LINEAGE');
-            if($local&&($source==='IDX'||!$refresh||($source===FinMindDividendHistory::SOURCE&&$local['acquired_at']>now('UTC')->subDays(FinMindDividendHistory::INTERVAL_DAYS)->format('Y-m-d H:i:s'))))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
+            if(in_array($source,[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)&&$local&&!$local['temporal_observation_recorded'])throw new \RuntimeException('II_FINMIND_DIVIDEND_LINEAGE');
+            if($local&&($source==='IDX'||!$refresh||(in_array($source,[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)&&$local['acquired_at']>now('UTC')->subDays(FinMindDividendHistory::INTERVAL_DAYS)->format('Y-m-d H:i:s'))))return ['status'=>'ALREADY_STORED','observations'=>$local['observations'],'requests'=>0,'source_sha256'=>$local['source_sha256']];
             // Cost/entitlement applies to the provider, not merely one series.
             // Local verified reuse above remains available despite provider restrictions.
-            if($source===FinMindDividendHistory::SOURCE){
+            if(in_array($source,[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)){
                 $stop=FinMindDatedRecovery::providerStop();if($stop)return ['status'=>$stop,'requests'=>0];
             }
             if(in_array($source,['FRED','IDX'],true)){
@@ -129,7 +131,7 @@ final class ExtendedMarketHistory
             }
             $key=['user_id'=>$owner,'source'=>$source,'identity'=>$id];$q=DB::table('ii_market_history_runs')->where($key);$run=$q->first();
             if($run&&($run->status==='BLOCKED_COST'||($run->next_at&&$run->next_at>now('UTC')->format('Y-m-d H:i:s'))))return ['status'=>$run->status==='BLOCKED_COST'?'BLOCKED_COST':'COOLDOWN','requests'=>0];
-            DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>$source===FinMindDividendHistory::SOURCE?now('UTC')->addMinutes(5):now('UTC')->addDay()]);
+            DB::table('ii_market_history_runs')->updateOrInsert($key,['status'=>'PENDING','next_at'=>in_array($source,[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)?now('UTC')->addMinutes(5):now('UTC')->addDay()]);
             $stage='TRANSPORT';
             try{
                 $raw=app(GlobalProviderTransport::class)->publicBytes($spec['url'],$spec['max']);
@@ -140,7 +142,7 @@ final class ExtendedMarketHistory
                     $observed=now('UTC')->format('Y-m-d H:i:s');
                     DB::table('ii_market_history_evidence')->insertOrIgnore($key+['sha256'=>$r['source_sha256'],'compressed_base64'=>MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>$spec['url'],'acquired_at'=>$observed]);
                     app(TemporalEvidence::class)->record($key['user_id'],'MARKET',$key['source'],$key['identity'],$r['source_sha256'],$observed);
-                    DB::table('ii_market_history_runs')->where($key)->update(['status'=>'STORED','next_at'=>$key['source']===FinMindDividendHistory::SOURCE?now('UTC')->addMinute():now('UTC')->addDay()]);
+                    DB::table('ii_market_history_runs')->where($key)->update(['status'=>'STORED','next_at'=>in_array($key['source'],[FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE],true)?now('UTC')->addMinute():now('UTC')->addDay()]);
                 });
                 return ['status'=>'STORED','requests'=>1,'observations'=>$r['observations'],'excluded'=>count($r['excluded_dates']),'source_sha256'=>$r['source_sha256']];
             }catch(\Throwable $e){
