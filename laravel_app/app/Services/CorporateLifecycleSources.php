@@ -118,6 +118,64 @@ final class CorporateLifecycleSources
   }
   return ['identity'=>$identity,'as_of'=>$asOf,'sources'=>$sources,'historical_identity_verified'=>false,'corporate_action_coverage_verified'=>false,'total_return_verified'=>false,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
  }
+ /** Operational review of all distinct locally observed listing/delisting
+  * originals, not a certification of listing intervals. Later listing fields
+  * and earlier delisting reports can make an alias historically ambiguous.
+  * An empty or absent source cannot certify continuous listing. */
+ public function taiwanListingReview(int $owner,string $identity,string $from,string $to,?string $asOf):array{
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}@XTAI$/D',$identity)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to||($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$to>=$asOf)))throw new \InvalidArgumentException('II_LIFECYCLE_HISTORY_SCOPE');
+  return \Illuminate\Support\Facades\DB::transaction(function()use($owner,$identity,$from,$to,$asOf){
+   $base=['status'=>'SOURCE_REPORTED_CONTEXT_ONLY','versions_examined'=>0,'reported_boundaries'=>[],'source_errors'=>[],'historical_identity_verified'=>false,'continuous_listing_verified'=>false,'requests'=>0];
+   $bytes=0;
+   foreach(['TWSE_LISTINGS','TWSE_DELISTINGS'] as $source){
+    try{
+     $scope=['user_id'=>$owner,'source'=>$source,'subject'=>'ALL'];
+     $originals=\Illuminate\Support\Facades\DB::table('ii_official_market_reference_archives')->where($scope);
+     $events=\Illuminate\Support\Facades\DB::table('ii_temporal_observations')->where($scope+['domain'=>'REFERENCE']);
+     if($asOf!==null){$originals->where('acquired_at','<',$asOf.' 00:00:00');$events->where('observed_at','<',$asOf.' 00:00:00');}
+     $meta=$originals->orderBy('id')->limit(101)->get(['id','sha256','raw_bytes','acquired_at']);
+     $observations=$events->select('content_sha256')->selectRaw('MIN(observed_at) as first_observed_at')->groupBy('content_sha256')->limit(101)->get()->keyBy('content_sha256');
+     if($meta->count()>100||$observations->count()>100)throw new \RuntimeException('II_LIFECYCLE_VERSION_LIMIT');
+     if($meta->count()!==$observations->count())throw new \RuntimeException('II_LIFECYCLE_TEMPORAL_PARITY');
+     foreach($meta as $m){
+      $obs=$observations->get($m->sha256);
+      if(!$obs||$obs->first_observed_at!==$m->acquired_at)throw new \RuntimeException('II_LIFECYCLE_TEMPORAL_PARITY');
+      $bytes+=(int)$m->raw_bytes;
+      if((int)$m->raw_bytes<1||$bytes>20000000)throw new \RuntimeException('II_LIFECYCLE_BYTE_LIMIT');
+      $a=\Illuminate\Support\Facades\DB::table('ii_official_market_reference_archives')->where($scope+['id'=>$m->id,'sha256'=>$m->sha256])->first();
+      if(!$a||$a->source_url!==self::url($source,'ALL')||$a->rights_reference!==self::TWSE_RIGHTS[$source])throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
+      $raw=MarketHistoryCompression::decode($a->compressed_base64,OfficialMarketReferenceArchive::MAX_BYTES);
+      if(strlen($raw)!==(int)$m->raw_bytes||!hash_equals($m->sha256,hash('sha256',$raw)))throw new \RuntimeException('II_LIFECYCLE_INTEGRITY');
+      $rows=OfficialMarketReferenceArchive::normalize($source,'ALL',$raw)['rows'];
+      $base['versions_examined']++;
+      foreach($rows as $row){
+       if($row['candidate_identity']!==$identity)continue;
+       $date=$source==='TWSE_LISTINGS'?$row['listing_date_field_reported']:$row['effective_date'];
+       // Only the reported listing date, never approval or application.
+       // Retain boundary evidence even if a later archive omits the row.
+       if($date===null||($source==='TWSE_LISTINGS'&&$date<$from)||($source==='TWSE_DELISTINGS'&&$date>$to))continue;
+       $key=$source.':'.$date.':'.$m->sha256;
+       $base['reported_boundaries'][$key]=['source'=>$source,'reported_date'=>$date,'source_sha256'=>$m->sha256,'observed_at'=>$obs->first_observed_at];
+       if(count($base['reported_boundaries'])>2000)throw new \RuntimeException('II_LIFECYCLE_BOUNDARY_LIMIT');
+      }
+     }
+    }catch(\Throwable $e){
+     $base['source_errors'][$source]=preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_LIFECYCLE_REVIEW_REQUIRED';
+    }
+   }
+   $base['reported_boundaries']=array_values($base['reported_boundaries']);
+   if($base['source_errors'])$base['status']='SOURCE_REVIEW_REQUIRED';
+   elseif($base['reported_boundaries'])$base['status']='REPORTED_BOUNDARY_REVIEW';
+   return $base;
+  });
+ }
+
+ /** A reported date is a veto for isolated recovery only, not proof of
+  * an executed event or permanent identity. No inferred relisting. */
+ public static function listingReviewForDate(array $review,string $date):array{
+  $boundaries=array_values(array_filter($review['reported_boundaries'],fn($r)=>$r['source']==='TWSE_LISTINGS'?$r['reported_date']>=$date:$r['reported_date']<=$date));
+  return ['status'=>$review['source_errors']?'SECURITY_OFFICIAL_LIFECYCLE_REVIEW':($boundaries?'SECURITY_REPORTED_LISTING_BOUNDARY':'ELIGIBLE_RESEARCH_ONLY'),'reported_boundaries'=>$boundaries,'source_errors'=>$review['source_errors'],'versions_examined'=>$review['versions_examined'],'historical_identity_verified'=>false,'requests'=>0];
+ }
  private static function sec(string $cik,array $j):array{
   if(!isset($j['cik'])||(!is_int($j['cik'])&&!is_string($j['cik']))||!preg_match('/^[0-9]{1,10}$/D',(string)$j['cik'])||str_pad((string)$j['cik'],10,'0',STR_PAD_LEFT)!==$cik)throw new \RuntimeException('II_LIFECYCLE_CIK');
   $issuer='SEC:'.$cik;$name=self::text($j['name']??null);if($name==='')throw new \RuntimeException('II_LIFECYCLE_NAME');

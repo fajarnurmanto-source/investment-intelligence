@@ -381,4 +381,47 @@ final class AutonomousMarketDataTest extends TestCase
         self::assertDatabaseCount('ii_pit_feature_snapshots',0);
         Http::assertNothingSent();$this->travelBack();
     }
+
+    public function test_reported_listing_boundaries_veto_recovery_even_after_later_omissions():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-03-05 12:00:00','UTC'));
+        $a=app(OfficialMarketReferenceArchive::class);$p=app(TaiwanMarketCoverage::class);
+        $identity='2330@XTAI';$date='2025-02-03';$id='2330:'.$date;
+        Http::preventStrayRequests();Http::fake([TwseIndexObservation::URL=>Http::response(json_encode([['Date'=>'1140203','OpeningIndex'=>'1000','HighestIndex'=>'1020','LowestIndex'=>'990','ClosingIndex'=>'1001']],JSON_THROW_ON_ERROR))]);
+        self::assertSame('STORED',$a->acquire($u->id,TwseIndexObservation::SOURCE,'ALL',TwseIndexObservation::RIGHTS)['status']);
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20250204','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'99','ClosingPrice'=>'101','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $this->travel(1)->days();$cutoff=now('UTC')->toDateString();
+        self::assertSame([$id],$p->inspect($u->id,$identity,$date,$date,$cutoff)['recovery_candidates']);
+        $q=app(ExtendedHistoryQueue::class);$q->seed($u->id,Dated::SOURCE,[$id]);$q->configure($u->id,Dated::SOURCE,true,Dated::RIGHTS);
+        // Store one older reported delisting, then six distinct later
+        // originals without this alias. The display's five-entry sample
+        // cannot be used as the operational gate.
+        $source='TWSE_DELISTINGS';$scope=['user_id'=>$u->id,'source'=>$source,'subject'=>'ALL'];
+        $put=function(array $rows)use($u,$source,$scope){
+            $raw=json_encode($rows,JSON_THROW_ON_ERROR);$sha=hash('sha256',$raw);
+            DB::transaction(function()use($u,$source,$scope,$raw,$sha){
+                DB::table('ii_official_market_reference_archives')->insert($scope+['sha256'=>$sha,'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($raw),'raw_bytes'=>strlen($raw),'source_url'=>CorporateLifecycleSources::TWSE_DELISTINGS,'rights_reference'=>CorporateLifecycleSources::TWSE_RIGHTS[$source],'acquired_at'=>now('UTC')->format('Y-m-d H:i:s')]);
+                app(\App\Services\TemporalEvidence::class)->record($u->id,'REFERENCE',$source,'ALL',$sha);
+            });
+            return $sha;
+        };
+        $sha=$put([['DelistingDate'=>'114/02/01','Company'=>'Fixture','Code'=>'2330']]);
+        for($i=0;$i<6;$i++){$this->travel(1)->minutes();$put([['DelistingDate'=>'114/02/01','Company'=>'Other '.$i,'Code'=>'9999']]);}
+        self::assertSame([$id],$p->inspect($u->id,$identity,$date,$date,$cutoff)['recovery_candidates']);
+        self::assertSame('SECURITY_REPORTED_LISTING_BOUNDARY',$p->dispatchEvidence($u->id,$id,true)['status']);
+        $r=$q->tick($u->id,Dated::SOURCE);
+        self::assertSame('REVIEW_REQUIRED',$r['status']);self::assertSame('SECURITY_REPORTED_LISTING_BOUNDARY',$r['reason']);self::assertSame(0,$r['requests']);
+        $this->travel(1)->days();
+        $r=$p->inspect($u->id,$identity,$date,$date,now('UTC')->toDateString());
+        self::assertSame([],$r['recovery_candidates']);
+        $review=$r['identity_recovery_holds'][$date]['official_listing_review'];
+        self::assertSame(7,$review['versions_examined']);self::assertSame($sha,$review['reported_boundaries'][0]['source_sha256']);self::assertFalse($review['historical_identity_verified']);
+        // An unrecorded original must not silently turn into no evidence.
+        DB::table('ii_temporal_observations')->where($scope+['domain'=>'REFERENCE','content_sha256'=>$sha])->delete();
+        self::assertSame('SECURITY_OFFICIAL_LIFECYCLE_REVIEW',$p->dispatchEvidence($u->id,$id,true)['status']);
+        self::assertSame(7,DB::table('ii_official_market_reference_archives')->where($scope)->count());
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

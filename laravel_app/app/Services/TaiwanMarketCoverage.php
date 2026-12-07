@@ -22,7 +22,7 @@ final class TaiwanMarketCoverage
             foreach($s['rows'] as $row)$available[$row['date']][]=$s['source'];
             $coverage[]=['source'=>$s['source'],'observations'=>$s['observations'],'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'missing_observed_index_dates'=>array_values(array_diff(array_keys($index),array_column($s['rows'],'date')))];
         }
-        $gaps=[];$jobs=[];$identityHolds=[];
+        $gaps=[];$jobs=[];$identityHolds=[];$listingReview=null;
         foreach($index as $date=>$v){
             if(isset($errors[$date]))continue;
             if(isset($available[$date]))continue; // Any verified local source before cutoff: do not spend quota.
@@ -31,8 +31,13 @@ final class TaiwanMarketCoverage
             $gaps[]=['date'=>$date,'daily_status'=>$status,'index_sha256'=>$v['source_sha256'],'index_observed_at'=>$v['observed_at']];
             if(!$h['source_errors']&&!$referenceErrors&&!$scheduleErrors&&$status==='NO_LOCAL_DAILY_ARCHIVE'&&$date>='2010-01-01'){
                 $identityCheck=$this->identityEvidence($owner,$identity,$date,$asOf);
-                if($identityCheck['status']==='ELIGIBLE_RESEARCH_ONLY')$jobs[]=$m[1].':'.$date;
-                else $identityHolds[$date]=$identityCheck;
+                if($identityCheck['status']==='ELIGIBLE_RESEARCH_ONLY'){
+                    // Read source originals once for the whole planning window.
+                    $listingReview??=app(CorporateLifecycleSources::class)->taiwanListingReview($owner,$identity,$from,$to,$asOf);
+                    $official=CorporateLifecycleSources::listingReviewForDate($listingReview,$date);
+                    if($official['status']==='ELIGIBLE_RESEARCH_ONLY')$jobs[]=$m[1].':'.$date;
+                    else $identityHolds[$date]=array_replace($identityCheck,['status'=>$official['status'],'official_listing_review'=>$official]);
+                }else $identityHolds[$date]=$identityCheck;
             }
         }
         $schedule=$archive->read($owner,TwseTradingSchedule::SOURCE,'ALL',$asOf);
@@ -151,6 +156,11 @@ final class TaiwanMarketCoverage
         if($status==='ELIGIBLE'){
             $identityCheck=$this->identityEvidence($owner,$spec['code'].'@XTAI',$date,null);
             if($identityCheck['status']!=='ELIGIBLE_RESEARCH_ONLY')$status=$identityCheck['status'];
+            else{
+                $official=CorporateLifecycleSources::listingReviewForDate(app(CorporateLifecycleSources::class)->taiwanListingReview($owner,$spec['code'].'@XTAI',$date,$date,null),$date);
+                $identityCheck['official_listing_review']=$official;
+                if($official['status']!=='ELIGIBLE_RESEARCH_ONLY')$status=$official['status'];
+            }
         }
         return ['status'=>$status,'date'=>$date,'identity_evidence'=>$identityCheck,'requests'=>0,'historical_identity_verified'=>false];
     }
