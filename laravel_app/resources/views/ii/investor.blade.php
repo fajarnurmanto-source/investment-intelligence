@@ -203,7 +203,7 @@
 @php($ds=$dh['study'])
 <section id="dividend-study">
 <h4>Studi historis dividend capture</h4>
-<p class="caption">Maksimal empat ex-date terakhir sebelum cutoff harga {{ $ds['price_cutoff']??'—' }}. Harga masuk adalah penutupan terakhir yang tersedia sebelum ex-date; observasi 1 adalah penutupan pada ex-date. Observasi 3 dan 5 tidak dijamin sebagai sesi ke-3 dan ke-5 jika data berlubang. Satu seri harga per kejadian, tidak menggabungkan sumber.</p>
+<p class="caption">Maksimal empat ex-date terakhir sebelum {{ $ds['price_cutoff']??'—' }}. Mode {{ ($ds['archive_read_mode']??null)==='CURRENT_LOCAL_RESEARCH'?'riset lokal terkini':'cutoff UTC eksklusif' }}; arsip yang digunakan mengikuti waktu observasi sebenarnya. Harga masuk adalah penutupan terakhir yang tersedia sebelum ex-date; observasi 1 adalah penutupan pada ex-date. Observasi 3 dan 5 tidak dijamin sebagai sesi ke-3 dan ke-5 jika data berlubang. Satu seri harga per kejadian, tidak menggabungkan sumber.</p>
 <p class="caption">Skenario bersyarat, bukan backtest point-in-time atau keuntungan aktual: perhitungan kas mengasumsikan harga belum disesuaikan dividen, satu saham, hak atas dividen dan pembayaran sesuai laporan. Identitas historis, kelengkapan aksi korporasi, dan basis penyesuaian belum terverifikasi.</p>
 <form method="GET" action="{{ route('ii.investor') }}#dividend-study">
 @foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
@@ -213,6 +213,16 @@
 <button type="submit">Hitung skenario setelah biaya</button>
 </form>
 <p class="caption">Masukkan total biaya beli dan jual termasuk spread/slippage atau pungutan sesuai kebutuhan; tidak ada tarif bawaan yang diklaim sebagai tarif broker atau pajak yang berlaku. Biaya tetap, kurs, waktu penerimaan kas, reinvestasi dan pembiayaan belum dimodelkan.</p>
+@if(!empty($ds['summary']))
+<h5>Ringkasan sampel menurut horizon observasi</h5>
+<div class="table-wrap"><table><thead><tr><th>Observasi</th><th>Harga tersedia</th><th>Rata-rata harga saja</th><th>Sampel kas</th><th>Rata-rata harga + dividen</th><th>Sampel net</th><th>Median net</th><th>Net positif</th><th>Net terendah</th></tr></thead><tbody>
+@foreach($ds['summary'] as $stat)
+@php($net=$stat['conditional_net_return_pct'])
+<tr><td>{{ $stat['observation'] }}</td><td>{{ $stat['price_observations'] }}/{{ $stat['events_examined'] }}</td><td>{{ $stat['price_change_pct']['mean']===null?'—':number_format($stat['price_change_pct']['mean'],2,',','.') . '%' }}</td><td>{{ $stat['conditional_gross_return_pct']['count'] }}</td><td>{{ $stat['conditional_gross_return_pct']['mean']===null?'—':number_format($stat['conditional_gross_return_pct']['mean'],2,',','.') . '%' }}</td><td>{{ $net['count'] }}</td><td>{{ $net['median']===null?'—':number_format($net['median'],2,',','.') . '%' }}</td><td>{{ $net['count']?$net['positive'].'/'.$net['count']:'—' }}</td><td>{{ $net['worst']===null?'—':number_format($net['worst'],2,',','.') . '%' }}</td></tr>
+@endforeach
+</tbody></table></div>
+<p class="caption">Jumlah sampel berbeda menurut ketersediaan harga dan data dividen. Statistik deskriptif dari sampel kecil, bukan estimasi peluang profit atau pemeringkatan strategi.</p>
+@endif
 @forelse($ds['events'] as $study)
 <details @if($loop->first) open @endif>
 <summary>Ex-date {{ $study['ex_date'] }} · {{ ['OBSERVED_WINDOW'=>'Lima observasi','PARTIAL_OBSERVED_WINDOW'=>'Jendela sebagian','NO_LOCAL_PRICE_WINDOW'=>'Harga belum tersedia','PRICE_REVIEW_REQUIRED'=>'Harga perlu diperiksa'][$study['status']]??'Perlu pemeriksaan' }}</summary>

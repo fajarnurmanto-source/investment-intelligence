@@ -636,8 +636,15 @@ final class AutonomousMarketDataTest extends TestCase
         Http::preventStrayRequests();Http::fake([$src::spec('2330')['url']=>Http::response($raw)]);
         $a=app(ExtendedMarketHistory::class);
         self::assertSame('STORED',$a->acquire($u->id,$src::SOURCE,'2330')['status']);
-        $this->travel(1)->days();
         $s=app(\App\Services\TwseDividendDistributions::class);
+        $current=$s->inspect($u->id,'2330@XTAI')['historical']['study'];
+        self::assertSame('CURRENT_LOCAL_RESEARCH',$current['archive_read_mode']);
+        self::assertSame('OBSERVED_WINDOW',$current['events'][0]['status']);
+        self::assertSame(1,$current['summary'][0]['price_observations']);
+        self::assertEqualsWithDelta(3,$current['summary'][0]['conditional_gross_return_pct']['mean'],1e-10);
+        self::assertSame(0,$current['summary'][0]['conditional_net_return_pct']['count']);
+        self::assertNull($current['summary'][0]['conditional_net_return_pct']['median']);
+        $this->travel(1)->days();
         $study=$s->inspect($u->id,'2330@XTAI')['historical']['study'];
         $event=$study['events'][0];
         self::assertSame('OBSERVED_WINDOW',$event['status']);
@@ -654,6 +661,9 @@ final class AutonomousMarketDataTest extends TestCase
         $net=$s->inspect($u->id,'2330@XTAI',null,null,$costs)['historical']['study'];
         self::assertEqualsWithDelta(100*(101*0.997+8*0.9-100*1.001)/(100*1.001),$net['events'][0]['outcomes'][2]['conditional_net_return_pct'],1e-10);
         self::assertSame('2025-11-10',$net['events'][0]['first_net_break_even_date']);
+        self::assertSame(1,$net['summary'][0]['conditional_net_return_pct']['positive']);
+        self::assertEqualsWithDelta(-5,$net['summary'][0]['matched_price_mean_pct'],1e-10);
+        self::assertEqualsWithDelta($net['events'][0]['outcomes'][0]['conditional_net_return_pct'],$net['summary'][0]['conditional_net_return_pct']['median'],1e-10);
         $local=$a->read($u->id,$src::SOURCE,'2330');
         $reader=app(\App\Services\DividendCaptureStudy::class);
         $conflict=$local;$conflict['rows'][]=array_replace($local['rows'][0],['cash_per_share_reported'=>9]);

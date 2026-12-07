@@ -9,11 +9,19 @@ final class DividendCaptureStudy
     public const HORIZONS=[1,3,5];
     public const MAX_EVENTS=4;
 
-    public function inspect(int $owner,string $identity,array $dividends,string $cutoff,?array $costs=null):array
+    public function inspect(int $owner,string $identity,array $dividends,?string $cutoff,?array $costs=null):array
     {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||
             !preg_match('/^([0-9]{4})@XTAI$/D',$identity,$m)||
-            !UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())throw new \InvalidArgumentException('II_DIVIDEND_STUDY_SCOPE');
+            ($cutoff!==null&&(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_DIVIDEND_STUDY_SCOPE');
+        // Current research may use today's actual acquisitions of historical
+        // prices. An explicit historical cutoff remains exclusive midnight UTC.
+        $evaluated=now('UTC')->format('Y-m-d H:i:s');
+        $current=$cutoff===null;
+        $priceCutoff=$cutoff??now('UTC')->addDay()->toDateString();
+        $eventCutoff=$cutoff??now('UTC')->toDateString();
+        $observed=$dividends['acquired_at']??null;
+        if(!is_string($observed)||($current?$observed>$evaluated:$observed>=$cutoff.' 00:00:00'))throw new \InvalidArgumentException('II_DIVIDEND_STUDY_OBSERVATION');
         if($costs!==null){
             foreach(['buy_bps','sell_bps','dividend_tax_pct'] as $k){
                 $v=$costs[$k]??null;
@@ -22,14 +30,14 @@ final class DividendCaptureStudy
             }
             $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps','dividend_tax_pct']));
         }
-        $base=['status'=>'NO_HISTORICAL_EX_DATES','identity'=>$identity,'price_cutoff'=>$cutoff,'dividend_source_sha256'=>$dividends['source_sha256']??null,
-            'dividend_observed_at'=>$dividends['acquired_at']??null,'cost_assumptions'=>$costs,'events'=>[],
+        $base=['status'=>'NO_HISTORICAL_EX_DATES','identity'=>$identity,'price_cutoff'=>$eventCutoff,'archive_read_mode'=>$current?'CURRENT_LOCAL_RESEARCH':'EXCLUSIVE_UTC_CUTOFF','evaluated_at_utc'=>$evaluated,'dividend_source_sha256'=>$dividends['source_sha256']??null,
+            'dividend_observed_at'=>$dividends['acquired_at']??null,'cost_assumptions'=>$costs,'events'=>[],'summary'=>[],
             'scope'=>'RETROSPECTIVE_CONDITIONAL_CASH_SCENARIO','historical_identity_verified'=>false,'calendar_verified'=>false,
             'adjustment_basis_verified'=>false,'payment_verified'=>false,'point_in_time_backtest'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         $groups=[];
         foreach($dividends['rows']??[] as $row){
             $date=$row['cash_ex_date_reported']??null;
-            if(is_string($date)&&UnifiedHistoricalMarketData::date($date)&&$date<$cutoff)$groups[$date][]=$row;
+            if(is_string($date)&&UnifiedHistoricalMarketData::date($date)&&$date<$eventCutoff)$groups[$date][]=$row;
         }
         krsort($groups);
         foreach(array_slice($groups,0,self::MAX_EVENTS,true) as $date=>$rows){
@@ -43,12 +51,12 @@ final class DividendCaptureStudy
                 $rows[0]['stock_earnings_reported']>0||$rows[0]['stock_reserves_reported']>0||$rows[0]['stock_ex_date_reported']!==null)$event['cash_status']='NONCASH_OR_UNKNOWN_COMPONENT';
             $day=new \DateTimeImmutable($date);
             $from=$day->modify('-7 days')->format('Y-m-d');
-            $to=min($day->modify('+14 days')->format('Y-m-d'),(new \DateTimeImmutable($cutoff))->modify('-1 day')->format('Y-m-d'));
-            try{$local=app(TaiwanLocalHistory::class)->at($owner,$m[1],$from,$to,$cutoff);}
+            $to=min($day->modify('+14 days')->format('Y-m-d'),(new \DateTimeImmutable($eventCutoff))->modify('-1 day')->format('Y-m-d'));
+            try{$local=app(TaiwanLocalHistory::class)->at($owner,$m[1],$from,$to,$priceCutoff);}
             catch(\Throwable){$base['events'][]=array_replace($event,['status'=>'PRICE_REVIEW_REQUIRED']);continue;}
             $candidates=[];
             foreach(['TWSE_MONTHLY','TWSE_DAILY','FINMIND'] as $source){
-                $series=$local['provider_series'][$source]['rows']??[];
+                $series=array_values(array_filter($local['provider_series'][$source]['rows']??[],fn($p)=>is_string($p['locally_observed_at']??null)&&($current?$p['locally_observed_at']<=$evaluated:$p['locally_observed_at']<$cutoff.' 00:00:00')));
                 $pre=array_values(array_filter($series,fn($v)=>$v['date']<$date));
                 $post=array_values(array_filter($series,fn($v)=>$v['date']>=$date));
                 if(!$pre||!$post||$post[0]['date']!==$date)continue;
@@ -103,6 +111,23 @@ final class DividendCaptureStudy
             $base['events'][]=$event;
         }
         if($base['events'])$base['status']='RETROSPECTIVE_EVENTS';
+        // Independent horizon summaries. Matched price/cash/net observations
+        // only; no annualization, extrapolation or ranking from small samples.
+        foreach(self::HORIZONS as $n){
+            $sample=[];
+            foreach($base['events'] as $e)foreach($e['outcomes'] as $o)if($o['observation']===$n)$sample[]=$o;
+            $group=['observation'=>$n,'events_examined'=>count($base['events']),'price_observations'=>count($sample)];
+            foreach(['price_change_pct','conditional_gross_return_pct','conditional_net_return_pct'] as $metric){
+                $values=array_values(array_filter(array_column($sample,$metric),fn($x)=>$x!==null));
+                sort($values,SORT_NUMERIC);$count=count($values);
+                $group[$metric]=['count'=>$count,'mean'=>$count?array_sum($values)/$count:null,
+                    'median'=>$count?($values[intdiv($count-1,2)]+$values[intdiv($count,2)])/2:null,
+                    'positive'=>count(array_filter($values,fn($x)=>$x>0)),'worst'=>$count?$values[0]:null];
+            }
+            $matched=array_values(array_filter($sample,fn($o)=>$o['conditional_net_return_pct']!==null));
+            $group['matched_price_mean_pct']=$matched?array_sum(array_column($matched,'price_change_pct'))/count($matched):null;
+            $base['summary'][]=$group;
+        }
         return $base;
     }
 }

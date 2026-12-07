@@ -112,7 +112,7 @@ final class TwseDividendDistributions
             if(!$r)return $base;
             if(!$r['temporal_observation_recorded'])return array_replace($base,['status'=>'SOURCE_REVIEW_REQUIRED']);
             $study=null;
-            try{$study=app(DividendCaptureStudy::class)->inspect($owner,$identity,$r,$asOf??now('UTC')->toDateString(),$costs);}
+            try{$study=app(DividendCaptureStudy::class)->inspect($owner,$identity,$r,$asOf,$costs);}
             catch(\Throwable){$study=['status'=>'REVIEW_REQUIRED','events'=>[],'cost_assumptions'=>$costs];}
             return array_replace($base,['status'=>$r['status'],'observations'=>$r['observations'],'rows'=>array_slice($r['rows'],0,24),'excluded_rows'=>$r['excluded_rows'],'study'=>$study,
                 'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'source_url'=>$r['source_url']]);
