@@ -59,6 +59,18 @@ final class HistoricalMarketReferenceEvidence
                 if(!in_array($type,['SPLIT','REVERSE_SPLIT','BONUS','CASH_DIVIDEND','STOCK_DIVIDEND','COMBINED','RIGHTS','MERGER','SPINOFF','DELISTING','OTHER'],true))throw new \InvalidArgumentException('II_REFERENCE_ACTION');
                 if(in_array($type,['RIGHTS','MERGER','SPINOFF','DELISTING','OTHER'],true))continue;
                 if(!self::number($r['new_per_old']??null)||$r['new_per_old']<=0||!self::number($r['cash_per_old']??null)||$r['cash_per_old']<0||($type==='CASH_DIVIDEND'&&($r['new_per_old']!=1||$r['cash_per_old']<=0)))throw new \InvalidArgumentException('II_REFERENCE_RATIO');
+                // The ratio is total new shares per old share, not a
+                // reported dividend percentage. Reject contradictory labels:
+                // cash-in-lieu and other mixed terms need explicit review.
+                $ratio=$r['new_per_old'];$cash=$r['cash_per_old'];
+                $consistent=match($type){
+                    'SPLIT','BONUS','STOCK_DIVIDEND'=>$ratio>1&&$cash==0,
+                    'REVERSE_SPLIT'=>$ratio<1&&$cash==0,
+                    'CASH_DIVIDEND'=>$ratio==1&&$cash>0,
+                    'COMBINED'=>$ratio!=1&&$cash>0,
+                    default=>false,
+                };
+                if(!$consistent)throw new \InvalidArgumentException('II_REFERENCE_ACTION_TERMS');
             }
         }
     }

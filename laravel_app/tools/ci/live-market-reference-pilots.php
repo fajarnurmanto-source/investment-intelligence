@@ -121,4 +121,27 @@ if($result['status']!=='STORED'){
     $receipt($source.':'.$id,$r['status']==='CURRENT_COMPOSITE_PAIR_CORROBORATED'?'COMPOSITE_PAIR_VERIFIED':'MAPPING_REVIEW_REQUIRED',['query_scope'=>$r['query_scope'],'mapping_status'=>$r['status'],'ticker_candidate_count'=>$r['ticker_candidate_count'],'isin_candidate_count'=>$r['isin_candidate_count'],'ticker_lookup_status'=>$r['ticker_lookup_status'],'isin_lookup_status'=>$r['isin_lookup_status'],'shared_figis'=>$r['shared_figis'],'source_sha256'=>$r['source_sha256'],'request_sha256'=>$r['request_sha256'],'observed_at'=>$r['observed_at'],'change_review_status'=>$r['change_review']['status'],'distinct_content_versions'=>$r['change_review']['distinct_content_versions'],'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
     if($r['status']==='CURRENT_COMPOSITE_PAIR_CORROBORATED')$continuity($source,$rights,[$id],$r['source_sha256']);
 }
+// One exact missing historical date, using the real latest TWSE identity
+// already stored by this isolated job. No synthetic listing or price input,
+// no token, no all-symbol query and no automatic repeat after a failure.
+$source=\App\Services\FinMindDatedRecovery::SOURCE;$id='2330:2026-12-03';$day='2026-12-03';
+if(now('UTC')->toDateString()<=$day){
+    $receipt($source.':'.$id,'NOT_RUN_DATE_NOT_HISTORICAL',['requests'=>0]);
+}else{
+    $dated=app(\App\Services\FinMindDatedRecovery::class);
+    $result=$dated->acquire($owner,$id,false);
+    if($result['status']!=='STORED'){
+        $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests'])));
+    }else{
+        $local=$history->read($owner,$source,$id);
+        $series=$dated->series($owner,'2330',$day,$day,null);
+        if(!$local||$result['requests']!==1||!$local['temporal_observation_recorded']||
+            $local['source_sha256']!==$result['source_sha256']||$local['observations']!==1||
+            array_column($series['rows'],'date')!==[$day]||
+            $history->read($owner,$source,$id,now('UTC')->toDateString())!==null||
+            $dated->acquire($owner,$id,false)['requests']!==0||
+            $queue->status($owner,$source)['enabled'])throw new RuntimeException('II_LIVE_FINMIND_DATED_PARITY');
+        $receipt($source.':'.$id,'SOURCE_ARCHIVE_VERIFIED',['observations'=>1,'date'=>$day,'source_sha256'=>$local['source_sha256'],'observed_at'=>$local['acquired_at'],'replay_requests'=>0,'separate_provider_series'=>true,'historical_identity_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+    }
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

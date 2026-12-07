@@ -397,4 +397,34 @@ final class UnifiedFoundationEvidenceTest extends TestCase
         self::assertSame(3,DB::table('ii_market_reference_evidence')->where(['user_id'=>$u->id,'kind'=>'calendar'])->count());
         $this->travelBack();
     }
+
+    public function test_corporate_action_type_must_match_economic_terms():void
+    {
+        $u=$this->owner();$s=app(HistoricalMarketReferenceEvidence::class);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-01-08 12:00:00','UTC'));
+        Http::fake();
+        $common=['kind'=>'actions','subject'=>'AAPL@XNAS','from'=>'2025-01-02','to'=>'2025-01-03','source_url'=>'https://example.test/reference','rights_confirmed'=>true,'coverage_attested'=>true];
+        $pack=fn($type,$ratio,$cash)=>$common+['rows'=>[['date'=>'2025-01-03','type'=>$type,'new_per_old'=>$ratio,'cash_per_old'=>$cash]]];
+        foreach([['SPLIT',0.5,0],['SPLIT',1,0],['SPLIT',2,1],['REVERSE_SPLIT',2,0],['REVERSE_SPLIT',0.5,1],['BONUS',1,0],['STOCK_DIVIDEND',0.1,0],['COMBINED',1,2],['COMBINED',2,0]] as [$type,$ratio,$cash]){
+            $error=null;
+            try{$s->import($u->id,json_encode($pack($type,$ratio,$cash),JSON_THROW_ON_ERROR));}
+            catch(\InvalidArgumentException $e){$error=$e->getMessage();}
+            self::assertSame('II_REFERENCE_ACTION_TERMS',$error);
+        }
+        self::assertDatabaseCount('ii_market_reference_evidence',0);
+        foreach([['SPLIT',4,0],['REVERSE_SPLIT',0.25,0],['BONUS',1.5,0],['STOCK_DIVIDEND',1.1,0],['CASH_DIVIDEND',1,2],['COMBINED',2,2]] as [$type,$ratio,$cash]){
+            HistoricalMarketReferenceEvidence::validate($pack($type,$ratio,$cash));
+        }
+        // Existing contradictory originals must fail closed on read, not
+        // be rewritten or silently reclassified after a code upgrade.
+        $bad=json_encode($pack('SPLIT',0.5,0),JSON_THROW_ON_ERROR);
+        DB::table('ii_market_reference_evidence')->insert(['user_id'=>$u->id,'kind'=>'actions','subject'=>'AAPL@XNAS','sha256'=>hash('sha256',$bad),'from_date'=>$common['from'],'to_date'=>$common['to'],'payload'=>$bad,'observed_at'=>now('UTC')]);
+        $error=null;
+        try{$s->covering($u->id,'actions','AAPL@XNAS',$common['from'],$common['to'],'2025-01-09');}
+        catch(\InvalidArgumentException $e){$error=$e->getMessage();}
+        self::assertSame('II_REFERENCE_ACTION_TERMS',$error);
+        self::assertSame($bad,DB::table('ii_market_reference_evidence')->value('payload'));
+        self::assertDatabaseCount('ii_pit_feature_snapshots',0);
+        Http::assertNothingSent();$this->travelBack();
+    }
 }
