@@ -52,9 +52,45 @@ final class ShadowResearchContinuityTest extends TestCase{
   self::assertSame(10.0,$r['outcomes'][0]['benchmark_raw_close_change_pct']);
   self::assertSame(0.0,$r['outcomes'][0]['raw_excess_change_pp']);
   self::assertDatabaseCount('ii_pit_outcome_labels',2);
+  $replay=app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression($owner,$id);
+  self::assertSame('INSUFFICIENT_MATURED_MATCHED_SAMPLE',$replay['status']);
+  self::assertSame(1,$replay['nonoverlapping_issue_rows']);
+  self::assertSame(0,$replay['families']['FULL']['predictions']);
+  self::assertFalse($replay['predictive_admitted']);
   self::assertNull($r['mae']);self::assertSame('NOT_MEASURABLE_NO_ADMITTED_PREDICTIONS',$r['drift']);
   self::assertSame([],$s->tick($owner,$id)['matured_ids']);
   $s->configure($owner,$id,false);self::assertSame('DISABLED',$s->enrollLocalResearch($owner,$id)['status']);self::assertSame('DISABLED',$s->tick($owner,$id)['status']);
   self::assertDatabaseCount('ii_shadow_decision_events',2);Http::assertNothingSent();
+ }
+
+ public function test_regularized_multivariate_solver_and_matched_maturity_replay():void{
+    $s=app(\App\Services\UnifiedFactorResearch::class);
+    $fit=new \ReflectionMethod($s,'regression');$rows=[];
+    for($i=0;$i<48;$i++){
+        $a=($i%4)-1.5;$b=(intdiv($i,4)%4)-1.5;
+        $rows[]=['x'=>['a'=>$a,'b'=>$b,'duplicate'=>$a],'y'=>2+3*$a-4*$b];
+    }
+    $x=['a'=>1.0,'b'=>.5,'duplicate'=>1.0];
+    self::assertEqualsWithDelta(3.0,$fit->invoke($s,$rows,['a','b'],$x,0.0),1e-10);
+    self::assertEqualsWithDelta(2.8,$fit->invoke($s,$rows,['a','b'],$x,.25),1e-10);
+    self::assertNull($fit->invoke($s,$rows,['a','duplicate'],$x,0.0));
+    self::assertNotNull($fit->invoke($s,$rows,['a','duplicate'],$x,.25));
+    $replay=new \ReflectionMethod($s,'replayFamily');$sample=[];
+    for($i=0;$i<44;$i++){
+        $d=(new \DateTimeImmutable('2024-01-01'))->modify('+'.($i*10).' days');
+        $a=$i%3-1;$b=$i%5-2;$v=$i%7-3;$g=$i%11-5;
+        $sample[]=['date'=>$d->format('Y-m-d'),'end'=>$d->modify('+7 days')->format('Y-m-d'),
+            'mature_at'=>$d->modify('+8 days')->format('Y-m-d').' 12:00:00','issue_sha256'=>hash('sha256',(string)$i),
+            'x'=>['momentum_5_gap'=>$a,'momentum_20_gap'=>$b,'volatility_gap'=>$v,'margin_gap'=>$g],'y'=>2*$a+3*$g];
+    }
+    // One label arrives too late for the last prediction; one factor absent.
+    $sample[0]['mature_at']='2026-01-01 12:00:00';$sample[1]['x']['margin_gap']=null;
+    $v=$replay->invoke($s,$sample,['margin_gap']);
+    self::assertSame(43,$v['complete_feature_rows']);
+    self::assertSame(2,$v['predictions']);
+    self::assertSame(2,$v['matched_ablation']['RIDGE']['n']);
+    self::assertGreaterThan(0,$v['matched_ablation']['RIDGE']['mae_improvement_pp']);
+    self::assertSame(40,$v['records'][0]['train_count']);
+    self::assertLessThan($v['records'][0]['date'].' 00:00:00',$v['records'][0]['last_mature_at']);
  }
 }

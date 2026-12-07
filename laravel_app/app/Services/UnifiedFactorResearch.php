@@ -4,7 +4,7 @@ namespace App\Services;
 use Illuminate\Support\Facades\DB;
 
 /** Deterministic research transformations of immutable PIT snapshots.
- * No model training, prediction, security recommendation or live IC export. */
+ * Offline exploratory regression replay only; no admitted model, live signal or order. */
 final class UnifiedFactorResearch
 {
     public const CONTRACT='II_FACTOR_V1';
@@ -123,6 +123,150 @@ final class UnifiedFactorResearch
             return $result+['study_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION)),'requests'=>0];
         });
     }
+
+    // Fixed research family. Compare technical-only to added factors on
+    // the exact same eligible rows, not on different complete-case cohorts.
+    public const REPLAY_FAMILIES=[
+        'FUNDAMENTAL'=>['margin_gap','revenue_yoy_gap'],
+        'MACRO'=>['us_10y','usd_twd'],
+        'DIVIDEND'=>['announced_cash_ratio'],
+        'FULL'=>['margin_gap','revenue_yoy_gap','us_10y','usd_twd','announced_cash_ratio']
+    ];
+    private const BASE_FEATURES=['momentum_5_gap','momentum_20_gap','volatility_gap'];
+    private const MIN_TRAIN=40;
+
+    private function finite(mixed $v):?float{
+        return (is_int($v)||is_float($v))&&is_finite((float)$v)?(float)$v:null;
+    }
+    private function difference(mixed $a,mixed $b):?float{
+        $a=$this->finite($a);$b=$this->finite($b);
+        return $a===null||$b===null?null:$this->finite($a-$b);
+    }
+    private function pairedFeatures(array $a,array $b,string $end):array{
+        $f=[];
+        foreach(['momentum_5_gap'=>'close_change_5_observations_pct','momentum_20_gap'=>'close_change_20_observations_pct','volatility_gap'=>'volatility_20_observations_pct'] as $k=>$v)
+            $f[$k]=$this->difference($a['market']['values'][$v]??null,$b['market']['values'][$v]??null);
+        foreach(['margin_gap'=>'twse_operating_margin_pct','revenue_yoy_gap'=>'twse_month_revenue_yoy_pct'] as $k=>$v){
+            $aa=$a['twse_reported_factors']??[];$bb=$b['twse_reported_factors']??[];
+            $period=$aa['periods'][$v]??null;
+            $f[$k]=$period!==null&&$period===($bb['periods'][$v]??null)&&
+                ($aa['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'&&($bb['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'
+                ?$this->difference($aa['values'][$v]??null,$bb['values'][$v]??null):null;
+        }
+        foreach(['us_10y'=>'DGS10','usd_twd'=>'DEXTAUS'] as $k=>$v){
+            $m=$a['cross_asset_context']['series'][$v]??[];
+            $f[$k]=($m['status']??null)==='LOCALLY_OBSERVED_REVISED_SERIES'&&($m['age_days']??PHP_INT_MAX)<=14?$this->finite($m['value']??null):null;
+        }
+        // A missing schedule is not a zero dividend. Only a single clear
+        // announced cash event within the planned horizon is represented.
+        $events=array_values(array_filter($a['dividend_announcement_context']['events']??[],fn($x)=>$x['ex_date_reported']<=$end));
+        $f['announced_cash_ratio']=count($events)===1&&$events[0]['status']==='CASH_NOTICE_ONLY'
+            ?$this->finite($events[0]['gross_cash_to_reference_price_pct']??null):null;
+        return $f;
+    }
+
+    /** Small standardized least-squares solver, unpenalized intercept.
+     * Ridge lambda=0.25*n fixed in standardized units. OLS reports
+     * unavailable at numerical rank deficiency rather than fake estimates. */
+    private function regression(array $rows,array $fields,array $x,float $penalty):?float{
+        $n=count($rows);if($n<self::MIN_TRAIN)return null;
+        $meanY=array_sum(array_column($rows,'y'))/$n;
+        $columns=[];$z=[];
+        foreach($fields as $field){
+            $col=array_map(fn($r)=>$r['x'][$field],$rows);
+            $mu=array_sum($col)/$n;$sd=sqrt(array_sum(array_map(fn($v)=>($v-$mu)**2,$col))/$n);
+            if($sd<=1e-10)continue; // constant in training, never learn from test
+            $columns[]=array_map(fn($v)=>($v-$mu)/$sd,$col);
+            $z[]=($x[$field]-$mu)/$sd;
+        }
+        $p=count($columns);if(!$p)return $meanY;
+        $a=[];
+        for($i=0;$i<$p;$i++){
+            $a[$i]=[];
+            for($j=0;$j<$p;$j++){
+                $sum=0.0;for($k=0;$k<$n;$k++)$sum+=$columns[$i][$k]*$columns[$j][$k];
+                $a[$i][$j]=$sum/$n+($i===$j?$penalty:0.0);
+            }
+            $sum=0.0;for($k=0;$k<$n;$k++)$sum+=$columns[$i][$k]*($rows[$k]['y']-$meanY);
+            $a[$i][$p]=$sum/$n;
+        }
+        for($i=0;$i<$p;$i++){
+            $pivot=$i;for($j=$i+1;$j<$p;$j++)if(abs($a[$j][$i])>abs($a[$pivot][$i]))$pivot=$j;
+            if(abs($a[$pivot][$i])<1e-10)return null;
+            [$a[$i],$a[$pivot]]=[$a[$pivot],$a[$i]];
+            $d=$a[$i][$i];for($j=$i;$j<=$p;$j++)$a[$i][$j]/=$d;
+            for($k=0;$k<$p;$k++)if($k!==$i){
+                $d=$a[$k][$i];for($j=$i;$j<=$p;$j++)$a[$k][$j]-=$d*$a[$i][$j];
+            }
+        }
+        $prediction=$meanY;foreach($z as $i=>$v)$prediction+=$v*$a[$i][$p];
+        return $this->finite($prediction);
+    }
+
+    private function replayFamily(array $rows,array $extra):array{
+        $fields=array_merge(self::BASE_FEATURES,$extra);
+        $complete=fn($r)=>!array_filter($fields,fn($f)=>$this->finite($r['x'][$f]??null)===null);
+        $coverage=count(array_filter($rows,$complete));$records=[];$skipped=['missing_features'=>0,'insufficient_training'=>0];
+        $models=['ZERO','MEAN','TECH_OLS','TECH_RIDGE','EXTENDED_OLS','EXTENDED_RIDGE'];
+        foreach($rows as $r){
+            if(!$complete($r)){$skipped['missing_features']++;continue;}
+            $train=array_values(array_filter($rows,fn($v)=>$complete($v)&&$this->finite($v['y'])!==null&&
+                $v['date']<$r['date']&&$v['end']<$r['date']&&is_string($v['mature_at'])&&$v['mature_at']<$r['date'].' 00:00:00'));
+            if(count($train)<self::MIN_TRAIN){$skipped['insufficient_training']++;continue;}
+            $pred=['ZERO'=>0.0,'MEAN'=>array_sum(array_column($train,'y'))/count($train),
+                'TECH_OLS'=>$this->regression($train,self::BASE_FEATURES,$r['x'],0.0),
+                'TECH_RIDGE'=>$this->regression($train,self::BASE_FEATURES,$r['x'],.25),
+                'EXTENDED_OLS'=>$this->regression($train,$fields,$r['x'],0.0),
+                'EXTENDED_RIDGE'=>$this->regression($train,$fields,$r['x'],.25)];
+            $records[]=['date'=>$r['date'],'issue_sha256'=>$r['issue_sha256'],'train_count'=>count($train),
+                'last_mature_at'=>max(array_column($train,'mature_at')),'predictions'=>$pred,'actual'=>$r['y']];
+        }
+        $metrics=[];$matched=[];
+        // Strict common sample for ridge ablation; an unavailable OLS
+        // challenger must not discard otherwise useful matched ridge pairs.
+        $common=array_values(array_filter($records,fn($r)=>$this->finite($r['actual'])!==null));
+        foreach($models as $m){
+            $v=array_values(array_filter($common,fn($r)=>$r['predictions'][$m]!==null));
+            $metrics[$m]=['n'=>count($v),'mae_pp'=>$v?array_sum(array_map(fn($r)=>abs($r['actual']-$r['predictions'][$m]),$v))/count($v):null];
+        }
+        foreach(['OLS','RIDGE'] as $m){
+            $v=array_values(array_filter($common,fn($r)=>$r['predictions']['TECH_'.$m]!==null&&$r['predictions']['EXTENDED_'.$m]!==null));
+            $matched[$m]=['n'=>count($v),'mae_improvement_pp'=>$v?array_sum(array_map(fn($r)=>abs($r['actual']-$r['predictions']['TECH_'.$m])-abs($r['actual']-$r['predictions']['EXTENDED_'.$m]),$v))/count($v):null];
+        }
+        return ['fields'=>$fields,'complete_feature_rows'=>$coverage,'skipped'=>$skipped,'predictions'=>count($records),
+            'matured_predictions'=>count($common),'metrics'=>$metrics,'matched_ablation'=>$matched,'records'=>$records];
+    }
+
+    /** Read-only research replay of already sealed prospective samples.
+     * Not a total-return backtest: target is observed price change minus proxy.
+     * Existing registered competition code is not changed. */
+    public function prospectiveRegression(int $owner,int $protocol):array{
+        $this->owner($owner);
+        $ledger=app(ShadowOutcomeLedger::class)->report($owner,$protocol);
+        $outcomes=array_column($ledger['outcomes'],null,'decision_cutoff');
+        $issues=$ledger['issues'];usort($issues,fn($a,$b)=>strcmp($a['decision_cutoff'],$b['decision_cutoff']));
+        $rows=[];$lastEnd=null;$overlap=0;
+        foreach($issues as $i){
+            if(!isset($i['research_contexts']))continue;
+            // Greedy calendar windows fixed from issue dates alone,
+            // independent of future results and factor availability.
+            if($lastEnd!==null&&$i['decision_cutoff']<=$lastEnd){$overlap++;continue;}
+            $lastEnd=$i['planned_outcome_date'];
+            [$a,$b]=array_map(fn($v)=>app(UnifiedPitContext::class)->read($owner,$v['context_id']),$i['research_contexts']);
+            $o=$outcomes[$i['decision_cutoff']]??null;
+            $rows[]=['date'=>$i['decision_cutoff'],'end'=>$lastEnd,'x'=>$this->pairedFeatures($a,$b,$lastEnd),
+                'issue_sha256'=>$i['event_sha256'],'y'=>$o['raw_excess_change_pp']??null,'mature_at'=>$o['recorded_at']??null];
+        }
+        $families=[];foreach(self::REPLAY_FAMILIES as $key=>$extra)$families[$key]=$this->replayFamily($rows,$extra);
+        $result=['contract'=>'II_PROSPECTIVE_FACTOR_REGRESSION_V1','protocol_id'=>$protocol,'ledger_sha256'=>$ledger['report_sha256'],
+            'status'=>count(array_filter($families,fn($f)=>$f['matured_predictions']>0))?'EXPLORATORY_PRICE_RELATIVE_REPLAY':'INSUFFICIENT_MATURED_MATCHED_SAMPLE',
+            'target'=>'RAW_CLOSE_CHANGE_MINUS_PROXY_NOT_TOTAL_RETURN','minimum_training'=>self::MIN_TRAIN,'ridge_penalty_standardized'=>.25,
+            'nonoverlapping_issue_rows'=>count($rows),'overlapping_issues_skipped'=>$overlap,'families'=>$families,
+            'original_release_vintage_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,
+            'decision'=>'ABSTAIN','requests'=>0];
+        return $result+['report_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
+    }
+
     /** Validate exact matured label linkage, but do not compute predictive IC
      * from data that have not passed scientific and rights admission. */
     public function evaluationReadiness(int $owner,array $ids,array $labels):array{

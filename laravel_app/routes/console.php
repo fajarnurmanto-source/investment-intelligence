@@ -498,7 +498,7 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
 })->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
 
-Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation} {--scenario=signal} {--user=} {--ticker=BBCA}',function(){
+Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=}',function(){
  try{
   $s=app(\App\Services\PredictiveModelCompetition::class);
   $r=match($this->argument('action')){
@@ -508,6 +508,7 @@ Artisan::command('ii:model-competition {action : definitions|synthetic|historica
    'regime'=>$s->runRegimeReplay((int)$this->option('user')),
    'similarity'=>$s->runSimilarityReplay((int)$this->option('user')),
    'portfolio-ablation'=>app(\App\Services\PortfolioAndDriftDiagnostics::class)->historicalOptimization((int)$this->option('user')),
+   'prospective-regression'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression((int)$this->option('user'),(int)$this->option('protocol')),
    default=>throw new \InvalidArgumentException('II_MODEL_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
