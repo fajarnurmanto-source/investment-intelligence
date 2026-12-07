@@ -85,6 +85,27 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertSame(0.0,$r['methods']['CASH']['compounded_price_proxy_net_pct']);
   foreach($r['methods'] as $v)self::assertSame($r['matched_matured_windows'],$v['resolved_windows']);
   self::assertSame($r['matched_matured_windows'],$r['methods']['ALWAYS']['trades']);
+  self::assertSame($r['methods'],$r['resolved_only_diagnostics']['methods']);
+  self::assertSame($r['matched_forecast_windows'],array_sum(array_column($r['annual_diagnostics']['years'],'forecast_windows')));
+  self::assertSame([],$r['coverage_diagnostics']['long_gaps']);
+  self::assertFalse($r['coverage_diagnostics']['calendar_verified']);
   self::assertSame('split_and_dividend_adjusted',$r['price_basis']);self::assertFalse($r['total_return_verified']);self::assertFalse($r['trading_authorized']);
+ }
+
+ public function test_pinned_diagnostics_keep_unknown_windows_out_of_all_resolved_only_methods():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedPolicyMetrics');
+  $by=['a'=>['x'=>['momentum_20'=>1.0]],'b'=>['x'=>['momentum_20'=>-1.0]],'c'=>['x'=>['momentum_20'=>1.0]]];
+  $sample=[['issue_sha256'=>'a','actual'=>2.0,'predictions'=>['MEAN'=>1.0,'TECH_RIDGE'=>1.0]],
+      ['issue_sha256'=>'b','actual'=>-1.0,'predictions'=>['MEAN'=>1.0,'TECH_RIDGE'=>-1.0]],
+      ['issue_sha256'=>'c','actual'=>null,'predictions'=>['MEAN'=>1.0,'TECH_RIDGE'=>1.0]]];
+  $costs=['buy_bps'=>10,'sell_bps'=>30];
+  $strict=$m->invoke($s,$sample,$by,$costs);
+  self::assertNull($strict['ALWAYS']['compounded_price_proxy_net_pct']);
+  self::assertSame(1,$strict['MOMENTUM']['unresolved_active']);
+  self::assertSame(0,$strict['CONTRARIAN']['unresolved_active']);
+  $resolved=$m->invoke($s,array_slice($sample,0,2),$by,$costs);
+  foreach($resolved as $v){self::assertSame(2,$v['resolved_windows']);self::assertSame(0,$v['unresolved_active']);}
+  self::assertSame(2,$resolved['ALWAYS']['trades']);self::assertSame(1,$resolved['MOMENTUM']['trades']);
+  self::assertGreaterThan(0,$resolved['MOMENTUM']['compounded_price_proxy_net_pct']);
  }
 }

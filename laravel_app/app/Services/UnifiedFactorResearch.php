@@ -504,6 +504,58 @@ final class UnifiedFactorResearch
         // Retain missing outcomes and separate OLS availability in diagnostics.
         $common=array_values(array_filter($family['records'],fn($r)=>$this->finite($r['predictions']['MEAN'])!==null&&$this->finite($r['predictions']['TECH_RIDGE'])!==null));
         $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
+        $methods=$this->pinnedPolicyMetrics($common,$by,$costs);
+        // An explicitly incomplete-case diagnostic is not a continuous
+        // portfolio trajectory. All policies exclude the SAME unknown
+        // outcome windows, without retraining or changing any decisions.
+        $resolved=array_values(array_filter($common,fn($r)=>$r['actual']!==null));
+        $years=[];
+        foreach($common as $r)$years[substr($r['date'],0,4)][]=$r;
+        $annual=[];
+        foreach($years as $year=>$sample){
+            $known=array_values(array_filter($sample,fn($r)=>$r['actual']!==null));
+            $annual[]=['anchor_year'=>(string)$year,'forecast_windows'=>count($sample),'resolved_windows'=>count($known),
+                'strict_methods'=>$this->pinnedPolicyMetrics($sample,$by,$costs),
+                'resolved_only_methods'=>$this->pinnedPolicyMetrics($known,$by,$costs)];
+        }
+        $gaps=[];$zeroVolume=[];
+        foreach($rows as $i=>$r){
+            if($r['volume']<=0)$zeroVolume[]=$r['date'];
+            if($i===0)continue;
+            $previous=$rows[$i-1]['date'];
+            $days=(new \DateTimeImmutable($previous))->diff(new \DateTimeImmutable($r['date']))->days;
+            if($days>7)$gaps[]=['previous_observation'=>$previous,'next_observation'=>$r['date'],'elapsed_calendar_days'=>$days,
+                'status'=>'UNEXPLAINED_LONG_GAP_NOT_VERIFIED_MISSING_SESSIONS'];
+        }
+        $unknownWindows=[];
+        foreach($common as $r)if($r['actual']===null){
+            $w=$by[$r['issue_sha256']];
+            $unknownWindows[]=['anchor'=>$w['date'],'entry'=>$w['entry'],'end'=>$w['end'],
+                'issue_sha256'=>$r['issue_sha256'],'status'=>'UNRESOLVED_OUTCOME_WINDOW'];
+        }
+        return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
+            'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
+            'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
+            'from'=>$from,'to'=>$to,'cost_assumptions'=>$costs,'break_even_pct'=>$threshold,
+            'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],
+            'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],'minimum_training'=>self::MIN_TRAIN,
+            'matched_forecast_windows'=>count($common),'matched_matured_windows'=>count(array_filter($common,fn($r)=>$r['actual']!==null)),
+            'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
+            'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
+                'excluded_unknown_outcomes'=>count($common)-count($resolved),
+                'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
+            'annual_diagnostics'=>['scope'=>'ANCHOR_YEAR_PARTITION_OF_FIXED_FORECASTS_NO_REFIT_NO_SELECTION','years'=>$annual],
+            'coverage_diagnostics'=>['long_gaps'=>$gaps,'zero_volume_dates'=>$zeroVolume,'unresolved_forecast_windows'=>$unknownWindows,
+                'calendar_verified'=>false,'gaps_confirmed_missing_sessions'=>false],
+            'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY',
+            'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
+            'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
+            'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Shared policy evaluation, retaining strict unknown-outcome guards. */
+    private function pinnedPolicyMetrics(array $common,array $by,array $costs):array{
+        $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
         $methods=[];
         foreach(['CASH','ALWAYS','MOMENTUM','CONTRARIAN','MEAN','TECH_RIDGE'] as $name){
             $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$missing=0;$resolved=0;
@@ -525,18 +577,7 @@ final class UnifiedFactorResearch
                 'compounded_price_proxy_net_pct'=>$resolved&&!$missing?100*($eq-1):null,
                 'window_close_drawdown_pct'=>$resolved&&!$missing?$dd:null];
         }
-        return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
-            'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
-            'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
-            'from'=>$from,'to'=>$to,'cost_assumptions'=>$costs,'break_even_pct'=>$threshold,
-            'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],
-            'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],'minimum_training'=>self::MIN_TRAIN,
-            'matched_forecast_windows'=>count($common),'matched_matured_windows'=>count(array_filter($common,fn($r)=>$r['actual']!==null)),
-            'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
-            'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY',
-            'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
-            'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
-            'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        return $methods;
     }
 
     /** Evaluate post-decision price and conditional reported cash for both
