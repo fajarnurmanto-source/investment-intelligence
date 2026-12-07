@@ -142,7 +142,12 @@ final class EconomicEventImpact
             if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>1000)throw new \InvalidArgumentException('II_REVENUE_EVENT_COSTS');
             $costs[$k]=(float)$v;
         }
+        $tax=$costs['dividend_tax_pct']??null;
         $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
+        if($tax!==null){
+            if(!is_numeric($tax)||!is_finite((float)$tax)||$tax<0||$tax>100)throw new \InvalidArgumentException('II_REVENUE_EVENT_COSTS');
+            $costs['dividend_tax_pct']=(float)$tax;
+        }
         if(!in_array($priceSource,['TWSE_MONTHLY','TWSE_DAILY','FINMIND'],true))throw new \InvalidArgumentException('II_REVENUE_PRICE_SOURCE');
         $raw=file_get_contents(resource_path($calendar?'data/tsmc-revenue-calendar-v2.json':'data/tsmc-revenue-release-specimen.json'));
         $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
@@ -179,6 +184,7 @@ final class EconomicEventImpact
             $from=(new \DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
             $to=min((new \DateTimeImmutable($day))->modify('+21 days')->format('Y-m-d'),(new \DateTimeImmutable($cutoff))->modify('-1 day')->format('Y-m-d'));
             $r=$event+['publication_time'=>null,'consensus'=>null,'surprise'=>null,'status'=>'HOLD_NO_PRICE_SERIES','measurement'=>null,'revenue_crosscheck'=>null];
+            if($tax!==null)$r['conditional_cash_scenario']=null;
             $v=$lookup[$event['period']]??null;
             if($v){
                 $amountMatches=isset($event['revenue_million_twd'])?abs($v['revenue_reported']/1e6-$event['revenue_million_twd'])<=.500001:abs($v['revenue_reported']/1e9-$event['revenue_billion_twd'])<=.00500001;
@@ -215,6 +221,11 @@ final class EconomicEventImpact
                         if($lastExit!==null&&$v['entry']['date']<=$lastExit)throw new \RuntimeException('II_REVENUE_EVENT_OVERLAP');
                         $lastExit=$v['exit']['date'];$measured++;$wins+=(int)($v['net_price_return_pct']>0);
                         $capital*=1+$v['net_price_return_pct']/100;
+                        if($tax!==null){
+                            $r['conditional_cash_scenario']=app(DividendCaptureStudy::class)->cashWindow($owner,$m['identity'],
+                                $v['entry'],$v['exit'],$series['price_basis']??'SOURCE_REPORTED_UNVERIFIED',$series['currency']??'TWD',
+                                $current?null:$cutoff,$costs);
+                        }
                     }
                 }
             }
@@ -223,6 +234,13 @@ final class EconomicEventImpact
         $base['summary']=['release_count'=>count($m['rows']),'measured_count'=>$measured,'positive_net_count'=>$wins,
             'compounded_net_price_pct'=>$measured===count($m['rows'])?100*($capital-1):null,
             'reason'=>$calendar?'FIXED_CONSECUTIVE_CALENDAR_EXPLORATORY_NO_MODEL_FIT':'SMALL_CONVENIENCE_SAMPLE_NO_MODEL_FIT'];
+        if($tax!==null){
+            $resolved=array_values(array_filter($base['rows'],fn($r)=>($r['conditional_cash_scenario']['conditional_net_pct']??null)!==null));
+            $base['conditional_cash_summary']=['measured_price_windows'=>$measured,'conditional_cash_windows'=>count($resolved),
+                'matched_price_only_net_mean_pct'=>$resolved?array_sum(array_column(array_column($resolved,'measurement'),'net_price_return_pct'))/count($resolved):null,
+                'matched_conditional_net_mean_pct'=>$resolved?array_sum(array_column(array_column($resolved,'conditional_cash_scenario'),'conditional_net_pct'))/count($resolved):null,
+                'compounded_total_return_pct'=>null,'total_return_verified'=>false,'scope'=>'REPORTED_CASH_WINDOWS_ONLY_NO_ZERO_IMPUTATION'];
+        }
         if($calendar){
             $base['policy_comparison']=$this->revenuePolicies($base['rows']);
             $base['coverage_summary']=['pre_feature_ready'=>count(array_filter($base['rows'],fn($r)=>$r['pre_event_features']!==null)),

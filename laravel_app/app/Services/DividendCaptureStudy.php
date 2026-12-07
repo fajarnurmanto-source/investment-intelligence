@@ -56,11 +56,38 @@ final class DividendCaptureStudy
         if($s['currency']!=='TWD'||!preg_match('/^([0-9]{4})@XTAI$/D',$l['identity'],$m))return array_replace($base,['dividend_status'=>'SOURCE_NOT_SUPPORTED']);
         // Do not add cash to a known adjusted price series.
         if(!in_array($s['price_basis'],['SOURCE_REPORTED_UNVERIFIED','unadjusted_close'],true))return array_replace($base,['dividend_status'=>'PRICE_BASIS_NOT_COMPATIBLE']);
+        return array_replace($base,$this->cashWindow($owner,$l['identity'],$entry,$exit,$s['price_basis'],$s['currency'],$asOf,$costs));
+    }
+
+    /** Shared retrospective entitlement scenario for already verified price
+     * windows. No acquisition; unknown cash never becomes a zero dividend. */
+    public function cashWindow(int $owner,string $identity,array $entry,array $exit,string $basis,string $currency,?string $asOf,array $costs):array{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||
+            ($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString()))||
+            !UnifiedHistoricalMarketData::date($entry['date'])||!UnifiedHistoricalMarketData::date($exit['date'])||
+            $entry['date']>$exit['date']||$exit['date']>=($asOf??now('UTC')->toDateString())||
+            !is_numeric($entry['open'])||!is_finite((float)$entry['open'])||$entry['open']<=0||
+            !is_numeric($exit['close'])||!is_finite((float)$exit['close'])||$exit['close']<=0)
+            throw new \InvalidArgumentException('II_DIVIDEND_OUTCOME_SCOPE');
+        foreach(['buy_bps','sell_bps','dividend_tax_pct'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>($k==='dividend_tax_pct'?100:1000))
+                throw new \InvalidArgumentException('II_DIVIDEND_STUDY_COSTS');
+        }
+        $evaluated=now('UTC')->toDateTimeString();
+        $buy=$entry['open'];$sell=$exit['close'];
+        $outlay=$buy*(1+$costs['buy_bps']/10000);$proceeds=$sell*(1-$costs['sell_bps']/10000);
+        $base=['status'=>'PRICE_SCENARIO_ONLY','dividend_status'=>'NOT_EVALUATED','dividend_source_sha256'=>null,
+            'dividend_observed_at'=>null,'dividend_events'=>[],'reported_cash_per_share'=>null,
+            'conditional_gross_pct'=>null,'conditional_net_pct'=>null,'total_return_verified'=>false,'payment_verified'=>false,
+            'action_coverage_verified'=>false,'adjustment_basis_verified'=>false,'requests'=>0];
+        if($currency!=='TWD'||!preg_match('/^([0-9]{4})@XTAI$/D',$identity,$m))return array_replace($base,['dividend_status'=>'SOURCE_NOT_SUPPORTED']);
+        if(!in_array($basis,['SOURCE_REPORTED_UNVERIFIED','unadjusted_close'],true))return array_replace($base,['dividend_status'=>'PRICE_BASIS_NOT_COMPATIBLE']);
         try{$a=app(ExtendedMarketHistory::class)->read($owner,FinMindDividendHistory::SOURCE,$m[1],$asOf);}
         catch(\Throwable){return array_replace($base,['dividend_status'=>'SOURCE_REVIEW_REQUIRED']);}
         if(!$a)return array_replace($base,['dividend_status'=>'MISSING_LOCAL_DIVIDEND_HISTORY']);
         $base['dividend_source_sha256']=$a['source_sha256'];$base['dividend_observed_at']=$a['acquired_at'];
-        if(!$a['temporal_observation_recorded']||$a['acquired_at']>=$asOf.' 00:00:00'||substr($a['acquired_at'],0,10)<=$exit['date'])
+        if(!$a['temporal_observation_recorded']||($asOf===null?$a['acquired_at']>$evaluated:$a['acquired_at']>=$asOf.' 00:00:00')||substr($a['acquired_at'],0,10)<=$exit['date'])
             return array_replace($base,['dividend_status'=>'NO_POST_WINDOW_DIVIDEND_OBSERVATION']);
         if($a['excluded_rows']>0||!$a['rows'])return array_replace($base,['dividend_status'=>'INCOMPLETE_OR_EMPTY_SOURCE']);
         $events=[];$cash=0.0;

@@ -194,4 +194,31 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertNull($v['summary']['compounded_net_price_pct']);self::assertFalse($v['predictive_admitted']);
   Http::assertSentCount(1);$this->travelBack();
  }
+
+ public function test_revenue_cash_scenario_excludes_entry_ex_date_and_never_imputes_zero():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+  $raw=['stat'=>'OK','title'=>'2026 2330 Fixture','fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],'data'=>[]];
+  foreach([14,15,16,17,20] as $day)$raw['data'][]=['115/07/'.$day,'1,000','100000','100','110','95','105','+5','1'];
+  $div=['stock_id'=>'2330','date'=>'2026-07-21','year'=>'2026','CashEarningsDistribution'=>5,'CashStatutorySurplus'=>0,
+      'CashExDividendTradingDate'=>'2026-07-16','CashDividendPaymentDate'=>'2026-08-01','StockEarningsDistribution'=>0,'StockStatutorySurplus'=>0];
+  $entryEx=array_replace($div,['date'=>'2026-07-15','CashExDividendTradingDate'=>'2026-07-14','CashEarningsDistribution'=>100]);
+  Http::preventStrayRequests();Http::fake([
+      \App\Services\TwseMonthlyHistorySource::URL.'*'=>Http::response($raw,200),
+      \App\Services\FinMindDividendHistory::spec('2330')['url']=>Http::response(['status'=>200,'data'=>[$div,$entryEx]],200)
+  ]);
+  self::assertSame('STORED',app(\App\Services\TwseMonthlyHistorySource::class)->run($u->id,'2330','2026-07')['status']);
+  self::assertSame('STORED',app(\App\Services\ExtendedMarketHistory::class)->acquire($u->id,\App\Services\FinMindDividendHistory::SOURCE,'2330')['status']);
+  $cost=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>20];
+  $s=app(EconomicEventImpact::class);$r=$s->currentRevenueCalendar($u->id,$cost);
+  $v=$r['rows'][17]['conditional_cash_scenario'];
+  self::assertSame('REPORTED_CASH_EVENTS',$v['dividend_status']);self::assertSame(5.0,$v['reported_cash_per_share']);
+  self::assertCount(1,$v['dividend_events']);
+  self::assertEqualsWithDelta(100*(105*.997+4-100*1.001)/(100*1.001),$v['conditional_net_pct'],1e-10);
+  self::assertSame(1,$r['conditional_cash_summary']['conditional_cash_windows']);self::assertNull($r['conditional_cash_summary']['compounded_total_return_pct']);
+  self::assertFalse($r['dividends_included']);self::assertFalse($v['payment_verified']);self::assertFalse($v['total_return_verified']);
+  $w=app(\App\Services\DividendCaptureStudy::class);
+  $none=$w->cashWindow($u->id,'2330@XTAI',['date'=>'2026-07-17','open'=>100],['date'=>'2026-07-20','close'=>105],'SOURCE_REPORTED_UNVERIFIED','TWD',null,$cost);
+  self::assertSame('NO_MATCH_IN_OBSERVED_HISTORY',$none['dividend_status']);self::assertNull($none['reported_cash_per_share']);self::assertNull($none['conditional_net_pct']);
+  Http::assertSentCount(2);$this->travelBack();
+ }
 }
