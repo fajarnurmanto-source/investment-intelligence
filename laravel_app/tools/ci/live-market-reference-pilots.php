@@ -209,11 +209,12 @@ if($v['as_of']!==null||$v['predictive_admitted']||$v['trading_authorized']||$v['
 $receipt('REVENUE_CALENDAR:2330',$stop?'PARTIAL_SOURCE_HOLD':($v['coverage_summary']['post_window_ready']===22?'RETROSPECTIVE_CALENDAR_VERIFIED':'PARTIAL_PRICE_COVERAGE'),
     ['months_stored'=>$stored,'requests'=>$requests,'stop'=>$stop,'evaluated_at'=>$v['evaluated_at'],'report_sha256'=>$v['report_sha256'],
      'summary'=>$v['summary'],'coverage'=>$v['coverage_summary'],'policies'=>$v['policy_comparison'],
+     'cost_sensitivity'=>$v['policy_cost_sensitivity'],
      'rows'=>array_map(fn($r)=>['period'=>$r['period'],'publication_date'=>$r['publication_date'],'yoy_pct'=>$r['yoy_pct'],
        'acceleration_pp'=>$r['yoy_acceleration_pp'],'pre'=>$r['pre_event_features'],'measurement'=>$r['measurement'],'status'=>$r['status']],$v['rows']),
      'predictive_admitted'=>false,'trading_authorized'=>false]);
 }
-if(getenv('II_PROBE_REVENUE_CALENDAR')!=='true'){
+if(getenv('II_PROBE_REVENUE_CLOSURE')==='true'&&getenv('II_PROBE_REVENUE_CALENDAR')!=='true'){
 // Targeted closure-boundary acceptance only. Original integrated archive
 // was disposable; no repeated 24-month acquisition on this revision.
 $source=app(\App\Services\TwseMonthlyHistorySource::class);
@@ -234,5 +235,7 @@ $verified=$rows[0]['measurement']!==null&&$rows[1]['pre_event_features']!==null;
 $receipt('REVENUE_CALENDAR_CLOSURE:2330',$verified?'TARGETED_CLOSURE_REPLAY_VERIFIED':'PARTIAL_OR_HELD',
     ['months_stored'=>$stored,'requests'=>$requests,'stop'=>$stop,'evaluated_at'=>$v['evaluated_at'],
       'report_sha256'=>$v['report_sha256'],'rows'=>$rows,'predictive_admitted'=>false,'trading_authorized'=>false]);
+}else{
+    $receipt('REVENUE_CALENDAR_CLOSURE:2330','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 }
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

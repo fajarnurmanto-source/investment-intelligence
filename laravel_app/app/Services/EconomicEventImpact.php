@@ -248,6 +248,7 @@ final class EconomicEventImpact
         }
         if($calendar){
             $base['policy_comparison']=$this->revenuePolicies($base['rows']);
+            $base['policy_cost_sensitivity']=$this->revenueCostSensitivity($base['rows'],$costs);
             $base['coverage_summary']=['pre_feature_ready'=>count(array_filter($base['rows'],fn($r)=>$r['pre_event_features']!==null)),
                 'post_window_ready'=>$measured,
                 'paired_feature_and_outcome_ready'=>count(array_filter($base['rows'],fn($r)=>$r['pre_event_features']!==null&&$r['yoy_acceleration_pp']!==null&&$r['measurement']!==null)),
@@ -327,6 +328,29 @@ final class EconomicEventImpact
         }
         return ['eligible_opportunities'=>count($eligible),'missing_pre_event_features_or_prior_release'=>count($rows)-count($eligible),
             'methods'=>$out,'scope'=>'FIXED_RULES_SAME_FEATURE_SAMPLE_NOT_VALIDATED_NO_MODEL_FIT'];
+    }
+
+    /** Fixed, disclosed cost scenarios on the identical feature sample.
+     * Never use realized return to choose trades or fill missing outcomes. */
+    private function revenueCostSensitivity(array $rows,array $costs):array{
+        $scenarios=['ZERO_COST_DIAGNOSTIC'=>['buy_bps'=>0.0,'sell_bps'=>0.0],
+            'CONFIGURED'=>['buy_bps'=>(float)$costs['buy_bps'],'sell_bps'=>(float)$costs['sell_bps']]];
+        if($costs['buy_bps']<=975&&$costs['sell_bps']<=975)
+            $scenarios['STRESS_PLUS_25_BPS_EACH']=['buy_bps'=>$costs['buy_bps']+25.0,'sell_bps'=>$costs['sell_bps']+25.0];
+        $out=[];
+        foreach($scenarios as $name=>$scenario){
+            $copy=$rows;
+            foreach($copy as &$r){
+                if($r['measurement']===null)continue;
+                $m=$r['measurement'];$buy=$m['entry']['open'];$sell=$m['exit']['close'];
+                $r['measurement']['net_price_return_pct']=100*($sell*(1-$scenario['sell_bps']/10000)/($buy*(1+$scenario['buy_bps']/10000))-1);
+            }unset($r);
+            $out[$name]=['cost_assumptions'=>$scenario,'comparison'=>$this->revenuePolicies($copy)];
+        }
+        return ['scenarios'=>$out,'scope'=>'FIXED_COST_DIAGNOSTICS_NO_MODEL_SELECTION',
+            'stress_omitted_at_cost_limit'=>!isset($scenarios['STRESS_PLUS_25_BPS_EACH']),
+            'cash_interest_included'=>false,'dividends_included'=>false,'execution_verified'=>false,
+            'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
     public function revenueWindow(array $rows,string $day,array $costs,array $closures=[]):?array{

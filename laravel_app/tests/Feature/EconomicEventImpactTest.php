@@ -245,4 +245,28 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertNull($m->invoke($s,$pre,'2026-03-10',[]));
   self::assertNotNull($m->invoke($s,$pre,'2026-03-10',$closures));
  }
+
+ public function test_revenue_cost_sensitivity_keeps_identical_decisions_and_unresolved_outcomes():void{
+  $s=app(EconomicEventImpact::class);$m=new \ReflectionMethod($s,'revenueCostSensitivity');
+  $a=['pre_event_features'=>['momentum_20_pct'=>2.0],'yoy_acceleration_pp'=>1.0,'yoy_pct'=>20.0,
+      'measurement'=>['entry'=>['open'=>100.0],'exit'=>['close'=>100.5],'net_price_return_pct'=>0.0]];
+  $b=array_replace($a,['yoy_acceleration_pp'=>-1.0,'pre_event_features'=>['momentum_20_pct'=>-2.0]]);
+  $c=['buy_bps'=>10.0,'sell_bps'=>30.0];
+  $v=$m->invoke($s,[$a,$b],$c)['scenarios'];
+  foreach($v as $scenario){
+      self::assertSame(2,$scenario['comparison']['eligible_opportunities']);
+      self::assertSame(1,$scenario['comparison']['methods']['POSITIVE_MOMENTUM']['trades']);
+      self::assertSame(0.0,$scenario['comparison']['methods']['CASH']['net_price_return_pct']);
+  }
+  self::assertEqualsWithDelta(0.5,$v['ZERO_COST_DIAGNOSTIC']['comparison']['methods']['POSITIVE_MOMENTUM']['net_price_return_pct'],1e-10);
+  self::assertGreaterThan(0,$v['CONFIGURED']['comparison']['methods']['POSITIVE_MOMENTUM']['net_price_return_pct']);
+  self::assertLessThan(0,$v['STRESS_PLUS_25_BPS_EACH']['comparison']['methods']['POSITIVE_MOMENTUM']['net_price_return_pct']);
+  $unresolved=$m->invoke($s,[$a,array_replace($a,['measurement'=>null])],$c);
+  foreach($unresolved['scenarios'] as $scenario){
+      self::assertSame(1,$scenario['comparison']['methods']['ALWAYS']['unresolved_active']);
+      self::assertNull($scenario['comparison']['methods']['ALWAYS']['net_price_return_pct']);
+  }
+  self::assertTrue($m->invoke($s,[$a],['buy_bps'=>990,'sell_bps'=>30])['stress_omitted_at_cost_limit']);
+  self::assertFalse($unresolved['predictive_admitted']);
+ }
 }

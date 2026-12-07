@@ -22,6 +22,10 @@ on:
         description: 'Explicit bounded calendar replay after reviewing prior receipt and provider limits'
         type: boolean
         default: false
+      probe_revenue_closure:
+        description: 'Explicit targeted closure recheck after prior receipt review; not combined with full replay'
+        type: boolean
+        default: false
   pull_request:
     branches: [development]
     paths:
@@ -51,6 +55,7 @@ jobs:
       II_PROBE_FINMIND_REVENUE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_revenue }}
       II_PROBE_FINMIND_DATED: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_dated }}
       II_PROBE_REVENUE_CALENDAR: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_calendar }}
+      II_PROBE_REVENUE_CLOSURE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_closure }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:
