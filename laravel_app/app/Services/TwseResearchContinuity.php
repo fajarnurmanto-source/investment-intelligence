@@ -93,6 +93,7 @@ final class TwseResearchContinuity
                 $plan=$protocols->read($owner,(int)$existing->id);
                 if($plan['source']!=='TWSE_DAILY'||$plan['benchmark_identity']!==$p->proxy)return ['status'=>'HOLD_EXISTING_PROTOCOL_SCOPE']+$report;
             }else $plan=$protocols->register($owner,$snapshots[$p->target]['id'],$snapshots[$p->proxy]['id'],now('UTC')->addDay()->toDateString(),now('UTC')->addDays(91)->toDateString());
+            $report['shadow_collection']=app(ShadowResearchContinuity::class)->enrollLocalResearch($owner,$plan['id']);
             return ['status'=>'PROSPECTIVE_PROTOCOL_AVAILABLE','protocol_id'=>$plan['id'],'protocol_phase'=>$plan['phase']]+$report;
         }));
     }

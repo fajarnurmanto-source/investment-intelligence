@@ -30,6 +30,15 @@ final class ShadowResearchContinuity
             return $this->status($owner,$protocol);
         });
     }
+    public function enrollLocalResearch(int $owner,int $protocol):array{
+        $this->owner($owner);
+        $p=app(ProspectiveValidationProtocol::class)->read($owner,$protocol);
+        if(!$this->plan($owner,$p)||$p['phase']==='WINDOW_ENDED_NOT_EVALUATED')return ['status'=>'NOT_ELIGIBLE','requests'=>0];
+        // An explicit disabled policy is never silently re-enabled.
+        DB::table('ii_shadow_continuity_policies')->insertOrIgnore(['user_id'=>$owner,'protocol_id'=>$protocol,'enabled'=>true,'activated_at'=>now('UTC')]);
+        $policy=$this->policy($owner,$protocol)->first();
+        return ['status'=>$policy&&$policy->enabled?'ENABLED':'DISABLED','requests'=>0];
+    }
     public function status(int $owner,int $protocol):array{
         $this->owner($owner);
         $p=$this->policy($owner,$protocol)->first();
@@ -62,7 +71,18 @@ final class ShadowResearchContinuity
                 else{
                     $l=$labels->count()===1?$store->readLabel($owner,(int)$labels->first()):$store->label($owner,$i['snapshot_id'],$i['planned_outcome_date'],$today);
                     if(!isset($l['id']))$holds[$day]=$l['status'];
-                    else $matured[]=$ledger->mature($owner,$protocol,$day,$l['id'])['id'];
+                    else{
+                        $bid=null;
+                        if(isset($i['research_contexts'])){
+                            $sid=$i['research_contexts'][1]['snapshot_id'];
+                            $bl=DB::table('ii_pit_outcome_labels')->where(['user_id'=>$owner,'snapshot_id'=>$sid,'outcome_date'=>$i['planned_outcome_date']])->orderBy('id')->limit(2)->pluck('id');
+                            if($bl->count()>1){$holds[$day]='HOLD_AMBIGUOUS_BENCHMARK_LABEL';$q->update(['maturity_cursor'=>$day]);continue;}
+                            $br=$bl->count()===1?$store->readLabel($owner,(int)$bl->first()):$store->label($owner,$sid,$i['planned_outcome_date'],$today);
+                            if(!isset($br['id'])){$holds[$day]='BENCHMARK_'.$br['status'];$q->update(['maturity_cursor'=>$day]);continue;}
+                            $bid=$br['id'];
+                        }
+                        $matured[]=$ledger->mature($owner,$protocol,$day,$l['id'],$bid)['id'];
+                    }
                 }
                 $q->update(['maturity_cursor'=>$day]);
             }
@@ -92,7 +112,9 @@ final class ShadowResearchContinuity
                             $prev=$last?$store->read($owner,$last['snapshot_id']):null;
                             if($prev&&$prev['to']>=$a['to'])$issueStatus='HOLD_UNCHANGED_ANCHOR';
                             else{
-                                $issued=$ledger->issue($owner,$protocol,$a['id'],$outcome)['id'];
+                                $ctx=app(UnifiedPitContext::class);
+                                $contextIds=[$ctx->build($owner,$a['id'])['id'],$ctx->build($owner,$b['id'])['id']];
+                                $issued=$ledger->issue($owner,$protocol,$a['id'],$outcome,$contextIds)['id'];
                                 $issueStatus='SHADOW_ABSTENTION_RECORDED';
                             }
                         }
@@ -102,7 +124,7 @@ final class ShadowResearchContinuity
             $after=$ledger->report($owner,$protocol);
             return ['status'=>'LOCAL_SHADOW_MONITORING_ONLY','issue_status'=>$issueStatus,'issued_id'=>$issued,
                 'matured_ids'=>$matured,'holds'=>$holds,'issued'=>$after['issued'],'matured'=>$after['matured'],
-                'pending'=>$after['pending'],'actual_forecasts'=>0,'drift'=>$after['drift'],'report_sha256'=>$after['report_sha256']]+$flags;
+                'pending'=>$after['pending'],'paired_context_issues'=>$after['paired_context_issues'],'paired_price_outcomes'=>$after['paired_price_outcomes'],'actual_forecasts'=>0,'drift'=>$after['drift'],'report_sha256'=>$after['report_sha256']]+$flags;
         }));
     }
 }

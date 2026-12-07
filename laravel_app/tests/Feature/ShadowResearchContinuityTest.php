@@ -36,6 +36,10 @@ final class ShadowResearchContinuityTest extends TestCase{
   $this->artisan('ii:shadow-continuity',['action'=>'scheduled'])->assertSuccessful();
   $r=app(ShadowOutcomeLedger::class)->report($owner,$id);
   self::assertSame(1,$r['issued']);self::assertSame('2025-02-11',$r['issues'][0]['planned_outcome_date']);
+  self::assertSame(1,$r['paired_context_issues']);
+  self::assertCount(2,$r['issues'][0]['research_contexts']);
+  self::assertSame($x['id'],$r['issues'][0]['research_contexts'][0]['snapshot_id']);
+  self::assertSame($y['id'],$r['issues'][0]['research_contexts'][1]['snapshot_id']);
   self::assertNull($r['issues'][0]['forecast']);self::assertSame(0,$r['actual_forecasts']);
   self::assertNull($s->tick($owner,$id)['issued_id']);
   $this->travelTo(\Carbon\CarbonImmutable::parse('2025-02-11 12:00:00','UTC'));
@@ -44,9 +48,13 @@ final class ShadowResearchContinuityTest extends TestCase{
   $this->travel(1)->days();$v=$s->tick($owner,$id);
   self::assertSame(1,$v['matured']);self::assertSame(0,$v['pending']);self::assertFalse($v['learning_authorized']);
   $r=app(ShadowOutcomeLedger::class)->report($owner,$id);self::assertSame(10.0,$r['outcomes'][0]['raw_close_change_pct']);
+  self::assertSame(1,$r['paired_price_outcomes']);
+  self::assertSame(10.0,$r['outcomes'][0]['benchmark_raw_close_change_pct']);
+  self::assertSame(0.0,$r['outcomes'][0]['raw_excess_change_pp']);
+  self::assertDatabaseCount('ii_pit_outcome_labels',2);
   self::assertNull($r['mae']);self::assertSame('NOT_MEASURABLE_NO_ADMITTED_PREDICTIONS',$r['drift']);
   self::assertSame([],$s->tick($owner,$id)['matured_ids']);
-  $s->configure($owner,$id,false);self::assertSame('DISABLED',$s->tick($owner,$id)['status']);
+  $s->configure($owner,$id,false);self::assertSame('DISABLED',$s->enrollLocalResearch($owner,$id)['status']);self::assertSame('DISABLED',$s->tick($owner,$id)['status']);
   self::assertDatabaseCount('ii_shadow_decision_events',2);Http::assertNothingSent();
  }
 }

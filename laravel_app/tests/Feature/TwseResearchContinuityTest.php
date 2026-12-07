@@ -34,6 +34,16 @@ final class TwseResearchContinuityTest extends TestCase {
   self::assertSame(2,$s->collect($u->id)['daily_observations']);
   self::assertDatabaseCount('ii_pit_feature_snapshots',4);
   self::assertDatabaseCount('ii_validation_protocols',0);
+  // Supply a mature comparable pair; only the existing enabled plan is needed.
+  for($i=0;$i<20;$i++)$store->storeTwse($u->id,$fixture((new \DateTimeImmutable('2025-01-01'))->modify('+'.$i.' days')->format('Ymd')));
+  $store->storeTwse($u->id,$fixture('20250204'));
+  $this->travel(1)->days();
+  $r=$s->collect($u->id);
+  self::assertSame('PROSPECTIVE_PROTOCOL_AVAILABLE',$r['status']);
+  self::assertSame('ENABLED',$r['shadow_collection']['status']);
+  self::assertDatabaseCount('ii_shadow_continuity_policies',1);
+  app(\App\Services\ShadowResearchContinuity::class)->configure($u->id,$r['protocol_id'],false);
+  self::assertSame('DISABLED',$s->collect($u->id)['shadow_collection']['status']);
   $s->disable($u->id);self::assertSame('DISABLED',$s->collect($u->id)['status']);
   Http::assertNothingSent();
  }
