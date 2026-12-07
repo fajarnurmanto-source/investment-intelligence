@@ -536,15 +536,30 @@ final class UnifiedFactorResearch
      * placeholder from a derived replay. Original archive remains untouched.
      * Never discard a positive-volume row or assume a half day was closed. */
     private function pinnedNonTradingRows(string $identity,array $rows,?string $asOf):array{
-        $raw=file_get_contents(resource_path('data/pinned-nontrading-zero-volume-v1.json'));
+        $raw=file_get_contents(resource_path('data/pinned-nontrading-zero-volume-v2.json'));
         $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        if($m['contract']!=='II_PINNED_NONTRADING_ZERO_VOLUME_V2'||count($m['rows'])>400||
+            ($asOf!==null&&!UnifiedHistoricalMarketData::date($asOf)))
+            throw new \RuntimeException('II_PINNED_NONTRADING_SCOPE');
         $mic=substr(strrchr($identity,'@'),1);
-        $available=$asOf===null?now('UTC')->toDateString()>=$m['reviewed_on']:$asOf>$m['reviewed_on'];
-        $lookup=[];$removed=[];$conflicts=[];$kept=[];
-        if($available)foreach($m['rows'] as $v){
-            if($v['mic']!==$mic)continue;
-            if(!UnifiedHistoricalMarketData::date($v['date'])||isset($lookup[$v['date']])||empty($v['sources']))
+        $now=now('UTC')->format('Y-m-d\\TH:i:s\\Z');
+        $boundary=$asOf===null?$now:$asOf.'T00:00:00Z';
+        $lookup=[];$removed=[];$conflicts=[];$kept=[];$seen=[];$available=false;$deferred=0;
+        foreach($m['rows'] as $v){
+            $ts=$v['reviewed_at_utc']??null;
+            $parsed=is_string($ts)?\DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s\\Z',$ts,new \DateTimeZone('UTC')):false;
+            if(!$parsed||$parsed->format('Y-m-d\\TH:i:s\\Z')!==$ts||
+                !UnifiedHistoricalMarketData::date($v['date'])||empty($v['sources']))
                 throw new \RuntimeException('II_PINNED_NONTRADING_SCOPE');
+            $key=$v['mic'].':'.$v['date'];
+            if(isset($seen[$key]))throw new \RuntimeException('II_PINNED_NONTRADING_SCOPE');
+            $seen[$key]=true;
+            // Current observations include the exact verified timestamp;
+            // a historical date cutoff stays exclusive midnight UTC.
+            $eligible=$ts<=$now&&($asOf===null?$ts<=$boundary:$ts<$boundary);
+            $available=$available||$eligible;
+            if($v['mic']!==$mic)continue;
+            if(!$eligible){$deferred++;continue;}
             $lookup[$v['date']]=$v;
         }
         foreach($rows as $r){
@@ -557,7 +572,9 @@ final class UnifiedFactorResearch
             $kept[]=$r;
         }
         return ['rows'=>$kept,'excluded'=>$removed,'conflicts'=>$conflicts,'manifest_sha256'=>hash('sha256',$raw),
-            'reviewed_on'=>$m['reviewed_on'],'available_at_cutoff'=>$available];
+            'reviewed_on'=>$m['reviewed_on'],'review_timezone'=>$m['review_timezone'],'available_at_cutoff'=>$available,
+            'eligible_evidence_count'=>count($lookup),'deferred_evidence_count'=>$deferred,
+            'observation_boundary_mode'=>$asOf===null?'CURRENT_UTC_INSTANT_INCLUSIVE':'UTC_MIDNIGHT_EXCLUSIVE'];
     }
 
     private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs,?string $asOf=null,bool $reconcileNonTrading=true):array{
@@ -613,7 +630,7 @@ final class UnifiedFactorResearch
         return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
             'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
             'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
-            'raw_observations'=>$rawCount,'replay_variant'=>$reconcileNonTrading?'REVIEWED_NONTRADING_ZERO_EXCLUSION_V1':'PRIOR_LONG_GAP_ONLY',
+            'raw_observations'=>$rawCount,'replay_variant'=>!$reconcileNonTrading?'PRIOR_LONG_GAP_ONLY':($nonTrading['available_at_cutoff']?'REVIEWED_NONTRADING_ZERO_EXCLUSION_V2':'PRIOR_LONG_GAP_ONLY_REVIEW_DEFERRED'),
             'prior_methodology_baseline'=>$baseline,
             'from'=>$from,'to'=>$to,'cost_assumptions'=>$costs,'break_even_pct'=>$threshold,
             'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],

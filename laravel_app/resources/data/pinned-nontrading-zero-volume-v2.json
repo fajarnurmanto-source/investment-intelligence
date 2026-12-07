@@ -1,0 +1,293 @@
+{
+  "contract": "II_PINNED_NONTRADING_ZERO_VOLUME_V2",
+  "reviewed_on": "2026-12-08",
+  "review_timezone": "Asia/Jakarta",
+  "prior_manifest_sha256": "f8ff4b55d08d522c16418b89008b67fa7b8864ca4ce78b78ea7f2bf4ca2aa462",
+  "prior_manifest_commit": "2be8d0ce129ddcbf84be6c383d73a96497afef6b",
+  "scope": "SELECTED_FULL_DAY_CLOSURES_ONLY_NOT_COMPLETE_CALENDAR",
+  "rows": [
+    {
+      "mic": "XTKS",
+      "date": "2017-07-17",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2017-08-11",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2017-09-18",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2017-10-09",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2017-11-03",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2017-11-23",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2017/rekiyou171.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-01-01",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-01-02",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-01-03",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-01-08",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-02-12",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-03-21",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-04-30",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-05-03",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-05-04",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-07-16",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-09-17",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-09-24",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-10-08",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-11-23",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-12-24",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XTKS",
+      "date": "2018-12-31",
+      "sources": [
+        "https://www.jpx.co.jp/english/equities/trading/domestic/01.html",
+        "https://eco.mtk.nao.ac.jp/koyomi/yoko/2018/rekiyou181.html.en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XETR",
+      "date": "2017-06-05",
+      "sources": [
+        "https://cashmarket.deutsche-boerse.com/resource/blob/336572/247517da046f56e5b4dae39723f29b00/data/trading-calendar-2017.pdf"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XETR",
+      "date": "2017-10-03",
+      "sources": [
+        "https://cashmarket.deutsche-boerse.com/resource/blob/336572/247517da046f56e5b4dae39723f29b00/data/trading-calendar-2017.pdf"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XETR",
+      "date": "2017-10-31",
+      "sources": [
+        "https://cashmarket.deutsche-boerse.com/resource/blob/336572/247517da046f56e5b4dae39723f29b00/data/trading-calendar-2017.pdf"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XETR",
+      "date": "2018-05-21",
+      "sources": [
+        "https://cashmarket.deutsche-boerse.com/resource/blob/154430/366c1c9be4ce7cdb923bbf246db1d1bf/data/trading-calendar-2018.pdf"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XHKG",
+      "date": "2016-10-21",
+      "sources": [
+        "https://www.hkex.com.hk/News/Market-Communications/2016/1610212news?sc_lang=en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XHKG",
+      "date": "2017-08-23",
+      "sources": [
+        "https://www.hkex.com.hk/news/market-communications/2017/1708232news?sc_lang=en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:16:44Z",
+      "review_time_basis": "PRIOR_MANIFEST_COMMIT_OBSERVED"
+    },
+    {
+      "mic": "XHKG",
+      "date": "2016-08-02",
+      "sources": [
+        "https://www.hkex.com.hk/News/Market-Communications/2016/1608022news?sc_lang=en"
+      ],
+      "reviewed_at_utc": "2026-12-07T17:18:54Z",
+      "review_time_basis": "CURRENT_REVIEW_OBSERVED_UTC"
+    }
+  ]
+}

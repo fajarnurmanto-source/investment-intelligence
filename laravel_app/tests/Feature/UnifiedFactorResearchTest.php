@@ -138,9 +138,21 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertCount(1,$r['conflicts']);self::assertSame('2017-10-03',$r['conflicts'][0]['date']);
   self::assertSame(array_slice($rows,1),$r['rows']);
   self::assertSame($rows,$m->invoke($s,'AAPL@XNAS',$rows,null)['rows']);
-  self::assertSame($rows,$m->invoke($s,'SAP@XETR',$rows,'2026-12-08')['rows']);
+  self::assertSame($rows,$m->invoke($s,'SAP@XETR',$rows,'2026-12-07')['rows']);
+  self::assertSame(array_slice($rows,1),$m->invoke($s,'SAP@XETR',$rows,'2026-12-08')['rows']);
   $hk=[['date'=>'2017-08-23','volume'=>0],['date'=>'2020-12-24','volume'=>0]];
   self::assertSame([$hk[1]],$m->invoke($s,'00700@XHKG',$hk,null)['rows']);
+  $hk=[['date'=>'2016-08-02','volume'=>0],['date'=>'2017-08-23','volume'=>0],['date'=>'2020-12-24','volume'=>0]];
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 17:16:43','UTC'));
+  self::assertSame($hk,$m->invoke($s,'00700@XHKG',$hk,null)['rows']);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 17:16:44','UTC'));
+  self::assertSame([$hk[0],$hk[2]],$m->invoke($s,'00700@XHKG',$hk,null)['rows']);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 17:18:53','UTC'));
+  self::assertSame([$hk[0],$hk[2]],$m->invoke($s,'00700@XHKG',$hk,null)['rows']);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 17:18:54','UTC'));
+  $v=$m->invoke($s,'00700@XHKG',$hk,null);
+  self::assertSame([$hk[2]],$v['rows']);self::assertCount(2,$v['excluded']);
+  self::assertSame(0,$v['deferred_evidence_count']);
   $this->travelBack();
  }
 }
