@@ -180,9 +180,10 @@ if($result['status']==='STORED'){
         'official_publication_vintage_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
 }else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
 }
-// New bounded price pilot for a previously unavailable release month.
+// July 2026 has an accepted receipt in the state capsule. Do not
+// re-query it on every disposable CI revision. Advance to one new month.
 // One official request through the existing durable transport; no retry.
-$month='2026-07';$source=app(\App\Services\TwseMonthlyHistorySource::class);
+$month='2026-08';$source=app(\App\Services\TwseMonthlyHistorySource::class);
 $result=$source->run($owner,'2330',$month);
 if(in_array($result['status'],['STORED','ALREADY_STORED'],true)){
     $a=DB::table('ii_twse_monthly_receipts')->where(['user_id'=>$owner,'code'=>'2330','month'=>$month,'status'=>'STORED'])->first();
@@ -191,7 +192,7 @@ if(in_array($result['status'],['STORED','ALREADY_STORED'],true)){
     $n=$source->normalize($raw,'2330',$month);
     if(count($n['rows'])!==(int)$a->observations||$source->run($owner,'2330',$month)['requests']!==0)throw new RuntimeException('II_LIVE_REVENUE_PRICE_REUSE');
     $rows=array_map(fn($r)=>$r+['source_sha256'=>$a->source_sha256,'locally_observed_at'=>$a->updated_at],$n['rows']);
-    $v=app(\App\Services\EconomicEventImpact::class)->revenueWindow($rows,'2026-07-13',['buy_bps'=>10,'sell_bps'=>30]);
+    $v=app(\App\Services\EconomicEventImpact::class)->revenueWindow($rows,'2026-08-10',['buy_bps'=>10,'sell_bps'=>30]);
     $receipt('REVENUE_RELEASE_PRICE:2330:'.$month,$v?'RETROSPECTIVE_PRICE_WINDOW_VERIFIED':'SOURCE_ARCHIVE_VERIFIED_WINDOW_UNAVAILABLE',
         ['observations'=>$a->observations,'source_sha256'=>$a->source_sha256,'observed_at'=>$a->updated_at,'measurement'=>$v,'requests'=>$result['requests'],'trading_authorized'=>false]);
 }else $receipt('REVENUE_RELEASE_PRICE:2330:'.$month,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests'])));

@@ -79,7 +79,7 @@ final class TwseBulkBackfill
    $r=app(TwseMonthlyHistorySource::class)->run($owner,$j->code,$j->month);
    $requests=$r['requests'];$status=$r['status'];$reason=$r['reason']??$status;
    if(in_array($status,['STORED','ALREADY_STORED'],true))$status='OFFICIAL_STORED';
-   elseif($status==='BLOCKED_COST'||$status==='WAIT_QUOTA'||($status==='RETRY'&&in_array($reason,['II_CONNECTION_FAILED','II_TWSE_MONTH_HTTP'],true))){
+   elseif(in_array($status,['BLOCKED_COST','WAIT_QUOTA','WAIT_ACCESS'],true)||($status==='RETRY'&&in_array($reason,['II_CONNECTION_FAILED','II_TWSE_MONTH_HTTP'],true))){
     $f=app(FinMindHistoryFallback::class)->run($owner,$j->code,$j->month);
     $requests+=$f['requests'];
     $status=in_array($f['status'],['STORED','ALREADY_STORED'],true)?'ALTERNATIVE_STORED':'RETRY';
@@ -87,8 +87,14 @@ final class TwseBulkBackfill
    }elseif($status==='REVIEW_REQUIRED')$status='NEEDS_REVIEW';
    elseif($status==='WAIT')$status='WAIT';
    else $status='RETRY';
-   if($status==='RETRY'&&$j->attempts>=7)$status='NEEDS_REVIEW';
-   $t->update(['status'=>$status,'last_reason'=>$reason,'next_attempt_at'=>in_array($status,['OFFICIAL_STORED','ALTERNATIVE_STORED','NEEDS_REVIEW'],true)?null:now('UTC')->addMinutes($status==='WAIT'?2:1440),'updated_at'=>now('UTC')]);
+   // A deferral or local cache hit is not an exhausted network attempt.
+   // Retain the provisional increment only for actual requests (or an
+   // interrupted RUNNING lease, whose result is not known).
+   $attempts=$j->attempts+(int)($requests>0);
+   if($status==='RETRY'&&$attempts>=8)$status='NEEDS_REVIEW';
+   $next=in_array($status,['OFFICIAL_STORED','ALTERNATIVE_STORED','NEEDS_REVIEW'],true)?null:now('UTC')->addMinutes($status==='WAIT'?2:1440)->toDateTimeString();
+   if($status==='WAIT'&&isset($r['next_attempt_at']))$next=max($next,(string)$r['next_attempt_at']);
+   $t->update(['status'=>$status,'attempts'=>$attempts,'last_reason'=>$reason,'next_attempt_at'=>$next,'updated_at'=>now('UTC')]);
    return ['status'=>$status,'code'=>$j->code,'month'=>$j->month,'requests'=>$requests,'trading_authorized'=>false];
   });
  }

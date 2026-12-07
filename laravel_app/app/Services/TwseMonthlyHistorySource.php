@@ -63,7 +63,10 @@ final class TwseMonthlyHistorySource
                 }
             }
             if((clone $table)->where('status','BLOCKED_COST')->exists()) return ['status'=>'BLOCKED_COST','requests'=>0];
-            if((clone $table)->where('next_attempt_at','>',now('UTC'))->where(function($q)use($key){$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA'])->orWhere(fn($s)=>$s->where($key));})->exists()) return ['status'=>'WAIT','requests'=>0];
+            // A provider access or quota denial applies across all monthly scopes.
+            // Keep local verified archive reuse above this gate.
+            $next=(clone $table)->where('next_attempt_at','>',now('UTC'))->where(function($q)use($key){$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA','WAIT_ACCESS'])->orWhere(fn($s)=>$s->where($key));})->max('next_attempt_at');
+            if($next!==null)return ['status'=>'WAIT','requests'=>0,'next_attempt_at'=>$next];
             $url=self::URL.'?date='.str_replace('-','',$month).'01&stockNo='.$code.'&response=json';
             app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
             (clone $table)->updateOrInsert($key,['status'=>'PENDING','next_attempt_at'=>now('UTC')->addSeconds(30),'updated_at'=>now('UTC')]);
@@ -73,6 +76,7 @@ final class TwseMonthlyHistorySource
                 try{
                     if($response->status()===402) throw new \RuntimeException('II_PAYMENT_REQUIRED');
                     if($response->status()===429) throw new \RuntimeException('II_FREE_QUOTA_EXHAUSTED');
+                    if(in_array($response->status(),[401,403],true))throw new \RuntimeException('II_TWSE_MONTH_ACCESS_DENIED');
                     if($response->status()!==200) throw new \RuntimeException('II_TWSE_MONTH_HTTP');
                     $raw='';
                     while(!$stream->eof()){
@@ -99,7 +103,7 @@ final class TwseMonthlyHistorySource
                 });
                 return ['status'=>'STORED','requests'=>1,'observations'=>count($r['rows']),'excluded'=>$r['excluded'],'trading_authorized'=>false];
             }catch(\Throwable $e){
-                $status=match($e->getMessage()){'II_PAYMENT_REQUIRED'=>'BLOCKED_COST','II_FREE_QUOTA_EXHAUSTED'=>'WAIT_QUOTA',default=>'RETRY'};
+                $status=match($e->getMessage()){'II_PAYMENT_REQUIRED'=>'BLOCKED_COST','II_FREE_QUOTA_EXHAUSTED'=>'WAIT_QUOTA','II_TWSE_MONTH_ACCESS_DENIED'=>'WAIT_ACCESS',default=>'RETRY'};
                 DB::table('ii_twse_monthly_receipts')->where($key)->update(['status'=>$status,'next_attempt_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
                 return ['status'=>$status,'requests'=>1,'observations'=>0,'reason'=>$e instanceof \Illuminate\Http\Client\ConnectionException?'II_CONNECTION_FAILED':(preg_match('/^II_[A-Z_]+$/D',$e->getMessage())?$e->getMessage():'II_TWSE_UNKNOWN')];
             }
