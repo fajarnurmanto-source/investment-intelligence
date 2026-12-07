@@ -187,6 +187,18 @@
 @endif
 @empty<p>Jadwal belum tersedia untuk emiten ini dalam arsip terbaru.</p>@endforelse
 <p class="caption">Sumber jadwal: <a href="{{ $dc['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a> · diamati {{ $dc['observed_at']??'Belum tersedia' }} UTC. Tanggal pembayaran belum diketahui.</p>
+@php($dh=$detail['dividends']['historical'])
+<h4>Histori distribusi dividen — FinMind</h4>
+<p class="caption">Data historis per kode dari arsip lokal, terpisah dari pengumuman TWSE. Tanggal pembayaran menurut sumber tidak membuktikan dana diterima. Maksimal 24 catatan terbaru ditampilkan; seluruh respons asli tetap disimpan.</p>
+@if($dh['observations'])
+<p>{{ $dh['observations'] }} catatan historis tersimpan.</p>
+@foreach($dh['rows'] as $event)
+<p><strong>{{ $event['cash_per_share_reported']===null?'Nominal belum tersedia':number_format($event['cash_per_share_reported'],8,'.','').' TWD/saham' }}</strong> · {{ $event['fiscal_period_reported']??'Periode belum tersedia' }}</p>
+<p class="caption">Ex-date: {{ $event['cash_ex_date_reported']??'Belum tersedia' }} · record date: {{ $event['record_date_reported'] }} · tanggal pembayaran dilaporkan: {{ $event['payment_date_reported']??'Belum tersedia' }}. @if($event['date_order_review']) Urutan tanggal perlu diperiksa. @endif</p>
+@endforeach
+@elseif($dh['status']==='SOURCE_REPORTED_EMPTY')<p>Sumber mengembalikan catatan kosong untuk cakupan ini; tidak membuktikan dividen nol.</p>
+@else<p>{{ $dh['status']==='SOURCE_REVIEW_REQUIRED'?'Arsip histori perlu diperiksa.':'Histori belum tersedia secara lokal.' }}</p>@endif
+@if($dh['source_url'])<p class="caption"><a href="{{ $dh['source_url'] }}" target="_blank" rel="noopener noreferrer">FinMind</a> · diamati {{ $dh['observed_at'] }} UTC.</p>@endif
 </article>
 @endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>

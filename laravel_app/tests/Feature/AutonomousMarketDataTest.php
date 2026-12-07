@@ -574,4 +574,50 @@ final class AutonomousMarketDataTest extends TestCase
         $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.dividends.calendar.events.0.ex_date_reported','2025-11-25');
         Http::assertSentCount(1);$this->travelBack();
     }
+
+    public function test_finmind_dividend_history_automatic_enrollment_shared_gate_and_local_replay():void
+    {
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+        $this->app->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20251119','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'98','ClosingPrice'=>'100','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+        $src=\App\Services\FinMindDividendHistory::class;
+        $row=['date'=>'2019-06-30','stock_id'=>'2330','year'=>'107年','CashEarningsDistribution'=>8,'CashStatutorySurplus'=>0,'CashExDividendTradingDate'=>'2019-06-24','CashDividendPaymentDate'=>'2019-07-18','StockEarningsDistribution'=>0,'StockStatutorySurplus'=>0,'StockExDividendTradingDate'=>'','AnnouncementDate'=>'2019-06-06','AnnouncementTime'=>'15:47:30'];
+        $unknown=array_replace($row,['date'=>'2020-06-24','CashEarningsDistribution'=>'','CashExDividendTradingDate'=>'2020-06-18','CashDividendPaymentDate'=>'']);
+        $raw=json_encode(['status'=>200,'data'=>[$row,$row,$unknown]],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        $url=$src::spec('2330')['url'];
+        Http::preventStrayRequests();Http::fake([$url=>Http::response($raw)]);
+        $q=app(ExtendedHistoryQueue::class);$a=app(ExtendedMarketHistory::class);
+        self::assertSame(1,$q->enrollDividendHistory($u->id)['inserted']);
+        self::assertSame('ALREADY_ENROLLED_TODAY',$q->enrollDividendHistory($u->id)['status']);
+        $result=$q->tick($u->id,$src::SOURCE);
+        self::assertSame('STORED',$result['status']);self::assertSame(1,$result['requests']);
+        self::assertSame('COOLDOWN',Dated::providerStop());
+        $local=$a->read($u->id,$src::SOURCE,'2330');
+        self::assertSame(hash('sha256',$raw),$local['source_sha256']);
+        self::assertSame(2,$local['observations']);
+        self::assertTrue($local['temporal_observation_recorded']);
+        self::assertNull($local['rows'][0]['cash_per_share_reported']);
+        self::assertNull($local['rows'][0]['payment_date_reported']);
+        self::assertEqualsWithDelta(8,$local['rows'][1]['cash_per_share_reported'],1e-12);
+        self::assertSame('2019-07-18',$local['rows'][1]['payment_date_reported']);
+        self::assertFalse($local['rows'][1]['paid_verified']);
+        self::assertNull($a->read($u->id,$src::SOURCE,'2330','2025-11-20'));
+        self::assertSame('ALREADY_STORED',$a->acquire($u->id,$src::SOURCE,'2330',true)['status']);
+        $this->travel(1)->days();
+        $r=app(\App\Services\TwseDividendDistributions::class)->inspect($u->id,'2330@XTAI');
+        self::assertSame(2,$r['historical']['observations']);
+        $scope=['q'=>'2330','country_basis'=>'listing','country'=>'TW','identity'=>'2330@XTAI'];
+        $this->actingAs($u)->get(route('ii.investor',$scope))->assertOk()->assertSee('Histori distribusi dividen')->assertSee('2019-07-18');
+        $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.dividends.historical.observations',2);
+        DB::table('ii_market_history_runs')->where(['user_id'=>$u->id,'source'=>$src::SOURCE,'identity'=>'2330'])->update(['status'=>'BLOCKED_COST','next_at'=>null]);
+        self::assertSame('BLOCKED_COST',Dated::providerStop());
+        self::assertSame('BLOCKED_COST',$a->acquire($u->id,$src::SOURCE,'2317')['status']);
+        self::assertSame('ALREADY_STORED',$a->acquire($u->id,$src::SOURCE,'2330')['status']);
+        self::assertFalse($src::allowed($url.'&token=bad'));
+        self::assertFalse($src::allowed(str_replace('&data_id=2330','',$url)));
+        try{$src::normalize('2330',json_encode(['status'=>200,'data'=>[array_replace($row,['stock_id'=>'2317'])]],JSON_THROW_ON_ERROR));self::fail('Wrong stock accepted');}catch(\RuntimeException $e){self::assertSame('II_FINMIND_DIVIDEND_IDENTITY',$e->getMessage());}
+        Http::assertSentCount(1);$this->travelBack();
+    }
 }

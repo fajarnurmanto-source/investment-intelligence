@@ -104,13 +104,24 @@ final class TwseDividendDistributions
         $base['status']=$base['events']?'REPORTED_EX_DATE_CALENDAR':'NO_MATCH_IN_CURRENT_SNAPSHOT';
         return $base;
     }
+    private function historicalDistributions(int $owner,string $identity,?string $asOf):array{
+        $base=['status'=>'MISSING','observations'=>0,'rows'=>[],'source_sha256'=>null,'observed_at'=>null,'source_url'=>null,'payment_history_verified'=>false,'requests'=>0];
+        if(!preg_match('/^([0-9]{4})@XTAI$/D',$identity,$m))return $base;
+        try{
+            $r=app(ExtendedMarketHistory::class)->read($owner,FinMindDividendHistory::SOURCE,$m[1],$asOf);
+            if(!$r)return $base;
+            if(!$r['temporal_observation_recorded'])return array_replace($base,['status'=>'SOURCE_REVIEW_REQUIRED']);
+            return array_replace($base,['status'=>$r['status'],'observations'=>$r['observations'],'rows'=>array_slice($r['rows'],0,24),'excluded_rows'=>$r['excluded_rows'],
+                'source_sha256'=>$r['source_sha256'],'observed_at'=>$r['acquired_at'],'source_url'=>$r['source_url']]);
+        }catch(\Throwable){return array_replace($base,['status'=>'SOURCE_REVIEW_REQUIRED']);}
+    }
     public function inspect(int $owner,string $identity,?string $asOf=null,?array $history=null):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity))throw new \InvalidArgumentException('II_TWSE_DIVIDEND_SCOPE');
         $r=app(OfficialMarketReferenceArchive::class)->read($owner,self::SOURCE,'ALL',$asOf);
         $rows=array_values(array_filter($r['rows']??[],fn($v)=>$v['candidate_identity']===$identity&&($asOf===null||$v['report_date']<$asOf)));
         usort($rows,fn($a,$b)=>strcmp($b['period_to']??'',$a['period_to']??''));
         return ['identity'=>$identity,'status'=>$rows?'SOURCE_REPORTED_DECISIONS':($r?'NO_MATCH_IN_CURRENT_SNAPSHOT':'MISSING'),
-            'rows'=>$rows,'calendar'=>$this->calendar($owner,$identity,$asOf,$history),'source_sha256'=>$r['source_sha256']??null,'source_url'=>self::URL,'observed_at'=>$r['acquired_at']??null,
+            'rows'=>$rows,'calendar'=>$this->calendar($owner,$identity,$asOf,$history),'historical'=>$this->historicalDistributions($owner,$identity,$asOf),'source_sha256'=>$r['source_sha256']??null,'source_url'=>self::URL,'observed_at'=>$r['acquired_at']??null,
             'annual_yield_verified'=>false,'payment_history_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 }

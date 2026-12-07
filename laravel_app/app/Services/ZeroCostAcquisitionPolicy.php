@@ -74,6 +74,7 @@ class ZeroCostAcquisitionPolicy
         if ((string)$uri===TwseBalanceEvidence::URL) return;
         if ((string)$uri===TwseMonthlyRevenueEvidence::URL) return;
         if ((string)$uri===TwseDividendDistributions::URL) return;
+        if (FinMindDividendHistory::allowed((string)$uri)) return;
         if ((string)$uri===TwseIndexObservation::URL) return;
         if ((string)$uri===TwseDailyIndexCloses::URL) return;
         if ((string)$uri===TwseMaterialNotices::URL) return;

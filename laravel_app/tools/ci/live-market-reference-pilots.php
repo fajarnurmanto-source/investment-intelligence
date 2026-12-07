@@ -160,4 +160,14 @@ if($result['status']==='STORED'){
     $issuer=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,'2330@XTAI');
     $receipt($source,'SOURCE_ARCHIVE_VERIFIED',['observations'=>$r['observations'],'source_sha256'=>$r['source_sha256'],'tsmc_decisions'=>count($issuer['rows']),'payment_verified'=>false,'trading_authorized'=>false]);
 }else $receipt($source,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at'])));
+// A first one-symbol dividend-history probe; never bypass a shared
+// FinMind cooldown or send a paid all-symbol query.
+$source=\App\Services\FinMindDividendHistory::SOURCE;$id='2330';
+$result=$history->acquire($owner,$source,$id);
+if($result['status']==='STORED'){
+    $local=$history->read($owner,$source,$id);
+    if(!$local||!$local['temporal_observation_recorded']||$local['source_sha256']!==$result['source_sha256']||
+        $history->read($owner,$source,$id,now('UTC')->toDateString())!==null||$history->acquire($owner,$source,$id)['requests']!==0)throw new RuntimeException('II_LIVE_FINMIND_DIVIDEND_PARITY');
+    $receipt($source.':'.$id,$local['observations']?'SOURCE_ARCHIVE_VERIFIED':'EMPTY_SOURCE_REPORTED',['observations'=>$local['observations'],'source_sha256'=>$local['source_sha256'],'observed_at'=>$local['acquired_at'],'reported_payment_dates'=>count(array_filter(array_column($local['rows'],'payment_date_reported'))),'payment_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
+}else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

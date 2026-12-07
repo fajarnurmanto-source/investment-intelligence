@@ -37,6 +37,7 @@ final class ExtendedHistoryQueue
             EcbReferenceRates::SOURCE=>EcbReferenceRates::RIGHTS,
             BlsCpiSeriesSource::SOURCE=>BlsCpiSeriesSource::RIGHTS,
             FinMindDatedRecovery::SOURCE=>FinMindDatedRecovery::RIGHTS,
+            FinMindDividendHistory::SOURCE=>FinMindDividendHistory::RIGHTS,
             GleifIsinIssuerSource::SOURCE=>GleifIsinIssuerSource::RIGHTS,
             OpenFigiPairSource::SOURCE=>OpenFigiPairSource::RIGHTS,
             'SEC_FACTS'=>SecFundamentalArchive::RIGHTS,
@@ -86,7 +87,7 @@ final class ExtendedHistoryQueue
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_OWNER');
     }
     private function source(string $source):void{
-        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],self::REFERENCE_SOURCES,self::IDENTITY_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
+        if(!in_array($source,array_merge(['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE,FinMindDividendHistory::SOURCE],self::REFERENCE_SOURCES,self::IDENTITY_SOURCES),true))throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SOURCE');
     }
     private function lock(int $owner,string $source){
         return Cache::lock('ii-extended-queue-'.$owner.'-'.$source,180);
@@ -108,6 +109,32 @@ final class ExtendedHistoryQueue
             });
         }
         return ['status'=>'PUBLIC_REFERENCES_ENROLLED','inserted'=>$added,'requests'=>0];
+    }
+    /** Automatically enroll locally known TWSE codes. Existing policy and
+     * job states are preserved. Target and saved cases are inserted first. */
+    public function enrollDividendHistory(int $owner):array{
+        $this->owner($owner);$source=FinMindDividendHistory::SOURCE;$key=['user_id'=>$owner,'source'=>$source];
+        if($this->providerGate($source)['blocked_cost'])return ['status'=>'BLOCKED_COST','requests'=>0];
+        $policy=DB::table('ii_extended_history_policies')->where($key)->first();
+        if($policy&&(!$policy->enabled||$policy->status==='BLOCKED_COST'))return ['status'=>'DISABLED_OR_BLOCKED','requests'=>0];
+        $day=now('UTC')->toDateString();$cacheKey='ii-finmind-dividend-enroll-'.$owner.'-'.$day;
+        if(Cache::has($cacheKey))return ['status'=>'ALREADY_ENROLLED_TODAY','requests'=>0];
+        $plan=DB::table('ii_twse_research_plans')->where(['user_id'=>$owner,'enabled'=>true])->first();
+        $ids=$plan?[$plan->target,$plan->proxy]:[];
+        $ids=array_merge($ids,DB::table('ii_real_research_cases')->where('user_id',$owner)->where('identity','like','%@XTAI')->distinct()->orderBy('identity')->pluck('identity')->all());
+        $ids=array_merge($ids,array_column(app(GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity'));
+        $codes=[];
+        foreach($ids as $id)if(is_string($id)&&preg_match('/^([0-9]{4})@XTAI$/D',$id,$match))$codes[$match[1]]=$match[1];
+        if(!$codes)return ['status'=>'NO_LOCAL_ISSUER_SCOPE','requests'=>0];
+        $added=DB::transaction(function()use($key,$codes){
+            DB::table('ii_extended_history_policies')->insertOrIgnore($key+['enabled'=>true,'rights_reference'=>FinMindDividendHistory::RIGHTS,'status'=>'READY','next_at'=>null]);
+            if(!DB::table('ii_extended_history_policies')->where($key)->where('enabled',true)->where('status','<>','BLOCKED_COST')->exists())return 0;
+            $n=0;
+            foreach(array_chunk(array_values($codes),100) as $chunk)$n+=DB::table('ii_extended_history_jobs')->insertOrIgnore(array_map(fn($code)=>$key+['identity'=>$code,'status'=>'QUEUED','attempts'=>0],$chunk));
+            return $n;
+        });
+        Cache::put($cacheKey,true,now('UTC')->addDay()->startOfDay());
+        return ['status'=>'DIVIDEND_HISTORY_ENROLLED','candidates'=>count($codes),'inserted'=>$added,'requests'=>0];
     }
     public function configure(int $owner,string $source,bool $enabled,string $rights=''):array{
         $this->owner($owner);$this->source($source);$rights=trim($rights);
@@ -206,10 +233,10 @@ final class ExtendedHistoryQueue
             $queries[]=[DB::table('ii_official_market_reference_runs')->where('source',$source),'next_at',null];
         }elseif($source==='SEC_FACTS'){
             $queries[]=[DB::table('ii_sec_fundamental_limits')->where('provider','SEC'),'next_attempt_at',null];
-        }elseif($source===FinMindDatedRecovery::SOURCE){
+        }elseif(in_array($source,[FinMindDatedRecovery::SOURCE,FinMindDividendHistory::SOURCE],true)){
             $states=['PENDING','STORED','WAIT_QUOTA','ACCESS_DENIED'];
             $queries[]=[DB::table('ii_finmind_history_receipts'),'next_attempt_at',$states];
-            $queries[]=[DB::table('ii_market_history_runs')->where('source',$source),'next_at',$states];
+            $queries[]=[DB::table('ii_market_history_runs')->whereIn('source',[FinMindDatedRecovery::SOURCE,FinMindDividendHistory::SOURCE]),'next_at',$states];
         }elseif(in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE],true)){
             $queries[]=[DB::table('ii_market_history_runs')->where('source',$source),'next_at',$source===BlsCpiSeriesSource::SOURCE?null:['WAIT_QUOTA','ACCESS_DENIED','PENDING']];
         }
@@ -221,7 +248,7 @@ final class ExtendedHistoryQueue
             $next=$wait->max($column);
             if(is_string($next)&&($until===null||$next>$until))$until=$next;
         }
-        if($owner!==null&&$id!==null&&in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,FinMindDatedRecovery::SOURCE],true)){
+        if($owner!==null&&$id!==null&&in_array($source,['IDX','FRED',EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,FinMindDatedRecovery::SOURCE,FinMindDividendHistory::SOURCE],true)){
             $next=DB::table('ii_market_history_runs')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$id])->where('next_at','>',$now)->max('next_at');
             if(is_string($next)&&($until===null||$next>$until))$until=$next;
         }
@@ -234,7 +261,7 @@ final class ExtendedHistoryQueue
             if($selected!==null)throw new \InvalidArgumentException('II_EXTENDED_QUEUE_SELECTION');
             $this->referencePilot($owner,$source);
             $ids=['ALL'];
-        }elseif($source===FinMindDatedRecovery::SOURCE){
+        }elseif(in_array($source,[FinMindDatedRecovery::SOURCE,FinMindDividendHistory::SOURCE],true)){
             if($selected===null||!array_is_list($selected)||count($selected)<1||count($selected)>50)throw new \InvalidArgumentException('II_FINMIND_DATED_SCOPE');
             $ids=array_values(array_unique($selected));
         }elseif($source===EcbReferenceRates::SOURCE){
@@ -299,7 +326,7 @@ final class ExtendedHistoryQueue
                 if($p->rights_reference!==FinMindDatedRecovery::RIGHTS)return ['status'=>'HOLD_FINMIND_DATED_QUEUE_RIGHTS','requests'=>0];
                 app(TaiwanMarketCoverage::class)->seedActive($owner);
             }
-            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source)||$this->isIdentityReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->orderBy('id')->first();
+            $j=DB::table('ii_extended_history_jobs')->where($key)->whereIn('status',(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDividendHistory::SOURCE],true)||$this->isReference($source)||$this->isIdentityReference($source))?['QUEUED','RETRY','PENDING','STORED']:['QUEUED','RETRY','PENDING'])->where(fn($q)=>$q->whereNull('next_at')->orWhere('next_at','<=',now('UTC')))->when($source===FinMindDividendHistory::SOURCE,fn($query)=>$query->orderByRaw('CASE WHEN next_at IS NULL THEN 0 ELSE 1 END')->orderBy('next_at'))->orderBy('id')->first();
             if(!$j)return ['status'=>'IDLE','requests'=>0];
             if($source===EcbReferenceRates::SOURCE&&!in_array($j->identity,EcbReferenceRates::BASE_CURRENCIES,true)&&$p->rights_reference!==EcbReferenceRates::RIGHTS)return ['status'=>'HOLD_ECB_QUEUE_RIGHTS','requests'=>0];
             if($source===BlsCpiSeriesSource::SOURCE&&$p->rights_reference!==BlsCpiSeriesSource::RIGHTS)return ['status'=>'HOLD_BLS_QUEUE_RIGHTS','requests'=>0];
@@ -357,6 +384,8 @@ final class ExtendedHistoryQueue
                     if($local['acquired_at']>now('UTC')->subDays(7)->format('Y-m-d H:i:s')){
                         $r=['status'=>'ALREADY_STORED','requests'=>0,'source_sha256'=>$local['source_sha256'],'observations'=>$local['observations']];
                     }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
+                }elseif($source===FinMindDividendHistory::SOURCE){
+                    $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity,true);
                 }elseif($source===FinMindDatedRecovery::SOURCE){
                     $r=app(FinMindDatedRecovery::class)->acquire($owner,$j->identity,true);
                 }else $r=app(ExtendedMarketHistory::class)->acquire($owner,$source,$j->identity);
@@ -370,7 +399,7 @@ final class ExtendedHistoryQueue
                     // endless zero-request retry (attempts cannot reach seven).
                     $job->update(['status'=>'REVIEW_REQUIRED','attempts'=>$attempts,'next_at'=>null]);
                 }elseif(in_array($status,['STORED','ALREADY_STORED'],true)){
-                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS'],true)||$this->isReference($source)||$this->isIdentityReference($source))?0:$attempts,'next_at'=>$this->isIdentityReference($source)?now('UTC')->addDays(self::IDENTITY_INTERVAL_DAYS):($this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),BlsCpiSeriesSource::SOURCE,'SEC_FACTS'=>now('UTC')->addDays(7),default=>null})]);
+                    $job->update(['status'=>'STORED','attempts'=>(in_array($source,[EcbReferenceRates::SOURCE,BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDividendHistory::SOURCE],true)||$this->isReference($source)||$this->isIdentityReference($source))?0:$attempts,'next_at'=>$this->isIdentityReference($source)?now('UTC')->addDays(self::IDENTITY_INTERVAL_DAYS):($this->isReference($source)?now('UTC')->addDays(self::referenceIntervalDays($source)):match($source){EcbReferenceRates::SOURCE=>now('UTC')->addDay(),BlsCpiSeriesSource::SOURCE,'SEC_FACTS'=>now('UTC')->addDays(7),FinMindDividendHistory::SOURCE=>now('UTC')->addDays(FinMindDividendHistory::INTERVAL_DAYS),default=>null})]);
                     $pol->update(['status'=>'READY']);
                 }elseif($status==='BLOCKED_COST'){
                     $pol->update(['status'=>'BLOCKED_COST','next_at'=>null]);
