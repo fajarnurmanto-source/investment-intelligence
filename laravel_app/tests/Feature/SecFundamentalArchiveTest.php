@@ -41,4 +41,43 @@ final class SecFundamentalArchiveTest extends TestCase {
   DB::table('ii_sec_fundamental_archives')->update(['source_sha256'=>str_repeat('0',64)]);
   $this->expectException(\RuntimeException::class);$s->read($u->id,'320193');
  }
+
+ public function test_filing_history_preserves_quarterly_versions_without_backdating_or_ytd_mix():void{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+  $annual=['start'=>'2024-01-01','end'=>'2024-12-31','val'=>1000,'accn'=>'0000320193-25-000001','fp'=>'FY','form'=>'10-K','filed'=>'2025-02-15'];
+  $q=['start'=>'2025-04-01','end'=>'2025-06-30','val'=>300,'accn'=>'0000320193-25-000002','fp'=>'Q2','form'=>'10-Q','filed'=>'2025-08-01'];
+  $rev=array_replace($q,['val'=>330,'accn'=>'0000320193-25-000003','form'=>'10-Q/A','filed'=>'2025-09-01']);
+  $gaap=['Revenues'=>['units'=>['USD'=>[$annual,$q,$rev]]],
+      'NetIncomeLoss'=>['units'=>['USD'=>[array_replace($q,['val'=>30]),array_replace($rev,['val'=>33])]]],
+      'Assets'=>['units'=>['USD'=>[array_diff_key(array_replace($q,['val'=>600]),['start'=>true]),array_diff_key(array_replace($rev,['val'=>660]),['start'=>true])]]],
+      'NetCashProvidedByUsedInOperatingActivities'=>['units'=>['USD'=>[array_replace($q,['start'=>'2025-01-01','val'=>80])]]]];
+  $raw=json_encode(['cik'=>320193,'entityName'=>'Synthetic fixture','facts'=>['us-gaap'=>$gaap]],JSON_THROW_ON_ERROR);
+  $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+  Http::preventStrayRequests();Http::fake(['https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json'=>Http::response($raw,200,['Content-Type'=>'application/json'])]);
+  $s=app(SecFundamentalArchive::class);
+  self::assertSame('STORED',$s->acquire($u->id,'320193','research@example.com')['status']);
+  self::assertSame(1,$s->read($u->id,'320193',false)['period_count']);
+  self::assertNull($s->filingHistory($u->id,'320193','2025-08-02','2025-08-02'));
+  $h=$s->filingHistory($u->id,'320193','2025-09-01');
+  self::assertSame('RECONSTRUCTED_FROM_LATER_ARCHIVE',$h['information_mode']);
+  self::assertSame(2,$h['observations']);
+  $v=$h['latest_as_filed']['QUARTER_DURATION']['row'];
+  self::assertSame('300',$v['values']['revenue']);
+  self::assertSame('2025-08-02',$v['available_no_earlier_than_day']);
+  self::assertNull($v['values']['operating_cash_flow']);
+  self::assertEqualsWithDelta(10,$v['factors']['net_margin_pct'],1e-10);
+  self::assertEqualsWithDelta(5,$v['factors']['income_assets_pct'],1e-10);
+  $next=$s->filingHistory($u->id,'320193','2025-09-02');
+  self::assertSame(3,$next['observations']);
+  self::assertSame('330',$next['latest_as_filed']['QUARTER_DURATION']['row']['values']['revenue']);
+  self::assertSame(2,$next['latest_as_filed']['QUARTER_DURATION']['row']['period_version_number']);
+  self::assertSame('300',$next['rows'][1]['values']['revenue']);
+  self::assertSame(hash('sha256',$raw),$next['source_sha256']);
+  self::assertFalse($next['publication_vintage_verified']);self::assertFalse($next['model_training_admitted']);
+  $this->travel(1)->days();
+  self::assertSame('LOCAL_OBSERVATION_BEFORE_FILING_CUTOFF',$s->filingHistory($u->id,'320193','2025-11-21','2025-11-21')['information_mode']);
+  Http::assertSentCount(1);$this->travelBack();
+ }
 }

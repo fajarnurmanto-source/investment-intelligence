@@ -183,7 +183,7 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
 // Bound crash recovery of the outer scheduler mutex; preserve existing cache.
 Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping(5);
 
-Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh} {--as-of=}',function(){
+Artisan::command('ii:sec-archive {action : acquire|read|analysis|filing-history} {cik} {--user=} {--refresh} {--as-of=} {--filed-before=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_SEC_OWNER');
@@ -192,6 +192,7 @@ Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=
    'acquire'=>$s->acquire($owner,$cik,(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
    'read'=>$s->read($owner,$cik,true,$this->option('as-of')),
    'analysis'=>$s->analysis($owner,$cik,$this->option('as-of')),
+   'filing-history'=>$s->filingHistory($owner,$cik,(string)($this->option('filed-before')??now('UTC')->toDateString()),$this->option('as-of')),
    default=>throw new \InvalidArgumentException('II_SEC_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;

@@ -65,9 +65,11 @@ final class PointInTimeFeatureStoreTest extends TestCase {
   app(\App\Services\HistoricalMarketReferenceEvidence::class)->import($u->id,json_encode($p,JSON_THROW_ON_ERROR));
   // Synthetic identity, never an assertion that TSMC has Apple's CIK.
   $fact=['start'=>'2024-01-01','end'=>'2024-12-31','val'=>1000,'accn'=>'0000320193-25-000001','fp'=>'FY','form'=>'10-K','filed'=>'2025-01-15'];
-  $raw=json_encode(['cik'=>320193,'entityName'=>'Fixture','facts'=>['us-gaap'=>['Revenues'=>['units'=>['USD'=>[$fact]]]]]]);
+  $q=['start'=>'2024-07-01','end'=>'2024-09-30','val'=>300,'accn'=>'0000320193-24-000002','fp'=>'Q3','form'=>'10-Q','filed'=>'2024-11-01'];
+  $raw=json_encode(['cik'=>320193,'entityName'=>'Fixture','facts'=>['us-gaap'=>['Revenues'=>['units'=>['USD'=>[$fact,$q]]]]]]);
   $r=app(\App\Services\SecCompanyFactsNormalizationService::class)->convertRaw($raw);
   DB::table('ii_sec_fundamental_archives')->insert(['user_id'=>$u->id,'cik'=>$r['cik'],'source_sha256'=>$r['source_sha256'],'raw_base64'=>base64_encode($raw),'source_url'=>$r['source_url'],'rights_reference'=>\App\Services\SecFundamentalArchive::RIGHTS,'period_count'=>$r['period_count'],'fetched_at'=>now('UTC')]);
+  app(\App\Services\TemporalEvidence::class)->record($u->id,'FUNDAMENTAL','SEC_OFFICIAL_API',$r['cik'],$r['source_sha256'],now('UTC')->format('Y-m-d H:i:s'));
   $bls='<html><body><pre>Transmission of material in this release is embargoed until 8:30 a.m. (ET) Wednesday, February 12, 2025 USDL-25-9999 CONSUMER PRICE INDEX - JANUARY 2025 The Consumer Price Index for All Urban Consumers (CPI-U) increased 0.6 percent on a seasonally adjusted basis in January, after rising 0.4 percent in December. Over the last 12 months, the all items index increased 3.1 percent before seasonal adjustment.</pre></body></html>';
   DB::table('ii_market_history_evidence')->insert(['user_id'=>$u->id,'source'=>'BLS_CPI_RELEASE','identity'=>'2025-02-12','sha256'=>hash('sha256',$bls),'compressed_base64'=>\App\Services\MarketHistoryCompression::encode($bls),'raw_bytes'=>strlen($bls),'source_url'=>\App\Services\BlsCpiReleaseSource::url('2025-02-12'),'acquired_at'=>now('UTC')]);
   $this->daily($u->id,'2025-01-31',100);
@@ -81,6 +83,12 @@ final class PointInTimeFeatureStoreTest extends TestCase {
   self::assertSame(0.6,$after['macro']['values']['cpi_u_mom_sa_pct']);
   self::assertSame('2025-02-12 13:30:00',$after['macro']['evidence']['published_at']);
   self::assertFalse($after['point_in_time_verified']);self::assertFalse($after['model_training_admitted']);
+  $ctx=app(\App\Services\UnifiedPitContext::class);
+  self::assertArrayNotHasKey('sec_filing_context',$ctx->build($u->id,$before['id']));
+  $pack=$ctx->build($u->id,$after['id']);
+  self::assertSame('300',$pack['sec_filing_context']['latest_as_filed']['QUARTER_DURATION']['row']['values']['revenue']);
+  self::assertSame($r['source_sha256'],$pack['sec_filing_context']['source_sha256']);
+  self::assertFalse($pack['sec_filing_context']['publication_vintage_verified']);
   self::assertSame($before,$s->read($u->id,$before['id']));Http::assertNothingSent();
  }
  public function test_label_refuses_revised_anchor_and_missing_session():void{

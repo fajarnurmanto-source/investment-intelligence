@@ -10,7 +10,7 @@ final class SecFundamentalArchive
   if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{1,10}$/D',$cik)||(int)$cik<1)throw new \InvalidArgumentException('II_SEC_ARCHIVE_SCOPE');
   return str_pad($cik,10,'0',STR_PAD_LEFT);
  }
- public function read(int $owner,string $cik,bool $allowUpload=true,?string $asOf=null):?array {
+ public function read(int $owner,string $cik,bool $allowUpload=true,?string $asOf=null,?string $historyBefore=null):?array {
   $cik=$this->scope($owner,$cik);
   $origin='SEC_OFFICIAL_API';$table='ii_sec_fundamental_archives';
   $obs=app(TemporalEvidence::class)->latest($owner,'FUNDAMENTAL',$origin,$cik,$asOf);
@@ -26,6 +26,7 @@ final class SecFundamentalArchive
   $r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw);
   if($r['cik']!==$cik||$r['period_count']!==(int)$a->period_count)throw new \RuntimeException('II_SEC_ARCHIVE_PARITY');
   if($asOf!==null)$r=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw,$asOf);
+  if($historyBefore!==null)$r['filing_history']=app(SecCompanyFactsNormalizationService::class)->convertRaw($raw,$historyBefore,true);
   return $r+['filing_cutoff'=>$asOf,'archive_id'=>$a->id,'origin'=>$origin,'stored'=>true,'requests'=>0,'rights_reference'=>$a->rights_reference,'fetched_at'=>$obs['observed_at'],'content_first_fetched_at'=>$a->fetched_at,'temporal_observation_recorded'=>(bool)$obs['recorded'],'publication_vintage_verified'=>false,'trading_authorized'=>false];
  }
  public function importRaw(int $owner,string $cik,string $raw):array {
@@ -69,6 +70,44 @@ final class SecFundamentalArchive
    });
    return array_replace($this->read($owner,$cik,false),['status'=>'STORED','requests'=>1]);
   });
+ }
+ /** Separate later-archive reconstruction from actual locally available
+  * observations. Cutoffs are exclusive; original filing vintage unverified. */
+ public function filingHistory(int $owner,string $cik,string $filingBefore,?string $archiveAsOf=null):?array{
+  $cik=$this->scope($owner,$cik);
+  if(!UnifiedHistoricalMarketData::date($filingBefore)||$filingBefore>now('UTC')->toDateString()||
+      ($archiveAsOf!==null&&(!UnifiedHistoricalMarketData::date($archiveAsOf)||$archiveAsOf>now('UTC')->toDateString()||$filingBefore>$archiveAsOf)))
+      throw new \InvalidArgumentException('II_SEC_FILING_HISTORY_CUTOFF');
+  $r=$this->read($owner,$cik,false,$archiveAsOf,$filingBefore);
+  if(!$r)return null;
+  $history=$r['filing_history'];
+  $ratio=static fn($a,$b)=>is_numeric($a)&&is_numeric($b)&&(float)$b>0?round(100*(float)$a/(float)$b,8):null;
+  $latest=[];$versions=[];
+  foreach($history['rows'] as &$row){
+      $v=$row['values'];$kind=$row['period_kind'];$period=$row['period_end'];
+      $row['factors']=['net_margin_pct'=>$ratio($v['net_income_attributable'],$v['revenue']),
+          'ocf_margin_pct'=>$ratio($v['operating_cash_flow'],$v['revenue']),
+          'income_assets_pct'=>$ratio($v['net_income_attributable'],$v['total_assets']),
+          'income_equity_pct'=>$ratio($v['net_income_attributable'],$v['equity_attributable'])];
+      $key=$kind.':'.$period;
+      $versions[$key]=($versions[$key]??0)+1;
+      $row['period_version_number']=$versions[$key];
+      $prior=$latest[$kind]??null;
+      if($prior===null||[$period,$row['filed']]>[$prior['period_end'],$prior['filed']])
+          $latest[$kind]=['period_end'=>$period,'filed'=>$row['filed'],'rows'=>[$row]];
+      elseif([$period,$row['filed']]===[$prior['period_end'],$prior['filed']])$latest[$kind]['rows'][]=$row;
+  }unset($row);
+  $asFiled=[];
+  foreach(['ANNUAL_DURATION','QUARTER_DURATION'] as $kind){
+      $v=$latest[$kind]??null;
+      $asFiled[$kind]=['status'=>$v===null?'MISSING':(count($v['rows'])===1?'REPORTED_FILING_RESEARCH_ONLY':'AMBIGUOUS_SAME_DAY_FILINGS'),
+          'row'=>$v!==null&&count($v['rows'])===1?$v['rows'][0]:null];
+  }
+  $history['latest_as_filed']=$asFiled;
+  return $history+['contract'=>'II_SEC_FILING_HISTORY_V1','origin'=>$r['origin'],'archive_id'=>$r['archive_id'],
+      'locally_observed_at'=>$r['fetched_at'],'archive_as_of'=>$archiveAsOf,'temporal_observation_recorded'=>$r['temporal_observation_recorded'],
+      'information_mode'=>$r['fetched_at']<$filingBefore.' 00:00:00'?'LOCAL_OBSERVATION_BEFORE_FILING_CUTOFF':'RECONSTRUCTED_FROM_LATER_ARCHIVE',
+      'rights_reference'=>$r['rights_reference'],'quarterly_cash_flow_ytd_inferred'=>false,'historical_identity_verified'=>false,'requests'=>0];
  }
  public function analysis(int $owner,string $cik,?string $asOf=null):?array {
   $r=$this->read($owner,$cik,true,$asOf);if(!$r)return null;

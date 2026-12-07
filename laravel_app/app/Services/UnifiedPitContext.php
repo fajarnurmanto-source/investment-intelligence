@@ -171,6 +171,17 @@ final class UnifiedPitContext
                     $payload['dividend_announcement_context']=$cal;
                 }catch(\Throwable){$payload['issues'][]='HOLD_DIVIDEND_ANNOUNCEMENT_REVIEW';}
             }
+            if($fundamental!==null){
+                try{
+                    $h=app(SecFundamentalArchive::class)->filingHistory($owner,$e['cik'],$cutoff,$cutoff);
+                    if(!$h||$h['source_sha256']!==$e['source_sha256']||$h['locally_observed_at']!==$e['locally_observed_at']||
+                        $h['information_mode']!=='LOCAL_OBSERVATION_BEFORE_FILING_CUTOFF'||!$h['temporal_observation_recorded'])
+                        throw new \RuntimeException('II_PIT_SEC_HISTORY_LINEAGE');
+                    $payload['sec_filing_context']=array_intersect_key($h,array_flip(['contract','cik','source_url','source_sha256','filing_before',
+                        'locally_observed_at','archive_as_of','information_mode','latest_as_filed','observations','excluded_conflicting_groups',
+                        'publication_vintage_verified','model_training_admitted','predictive_admitted','trading_authorized']));
+                }catch(\Throwable){$payload['issues'][]='HOLD_SEC_FILING_HISTORY_REVIEW';}
+            }
             $payload['cross_asset_context']=$this->crossAssetContext($owner,$cutoff);
             $json=$this->json($payload);$hash=hash('sha256',$json);
             DB::table('ii_pit_context_packages')->insertOrIgnore(['user_id'=>$owner,'snapshot_id'=>$snapshotId,'context_sha256'=>$hash,'payload'=>$json,'created_at'=>now('UTC')]);

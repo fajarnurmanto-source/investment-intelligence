@@ -43,7 +43,7 @@ class SecCompanyFactsNormalizationService
      * Same exact normalized CSV source for offline uploads and sanctioned
      * official API responses. No DB or storage mutations.
      */
-    public function convertRaw(string $raw,?string $filedBefore=null): array
+    public function convertRaw(string $raw,?string $filedBefore=null,bool $filingHistory=false): array
     {
         if($filedBefore!==null&&!UnifiedHistoricalMarketData::date($filedBefore))throw new \InvalidArgumentException('II_SEC_FILING_CUTOFF');
         if ($raw === '' || strlen($raw) > 20 * 1024 * 1024) {
@@ -75,8 +75,9 @@ class SecCompanyFactsNormalizationService
                 }
                 $unit = $metric === 'shares_outstanding' ? 'shares' : 'USD';
                 foreach (($units[$unit] ?? []) as $fact) {
-                    if (! is_array($fact) || ! in_array($fact['form'] ?? null, ['10-K', '10-K/A'], true)
-                        || ($fact['fp'] ?? null) !== 'FY'
+                    if (! is_array($fact) || ! in_array($fact['form'] ?? null, $filingHistory?['10-K','10-K/A','10-Q','10-Q/A']:['10-K','10-K/A'], true)
+                        || (! $filingHistory && ($fact['fp'] ?? null) !== 'FY')
+                        || ($filingHistory && !in_array($fact['fp']??null,in_array($fact['form']??null,['10-K','10-K/A'],true)?['FY']:['Q1','Q2','Q3'],true))
                         || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($fact['end'] ?? ''))
                         || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($fact['filed'] ?? ''))
                         || ($fact['filed'] > date('Y-m-d'))
@@ -88,6 +89,7 @@ class SecCompanyFactsNormalizationService
                         continue;
                     }
 
+                    $quarterly=in_array($fact['form'],['10-Q','10-Q/A'],true);
                     $instant = in_array($metric, self::INSTANT, true);
                     if ($instant && isset($fact['start'])) {
                         continue;
@@ -95,8 +97,9 @@ class SecCompanyFactsNormalizationService
                     if (! $instant) {
                         $start = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($fact['start'] ?? ''));
                         $end = \DateTimeImmutable::createFromFormat('!Y-m-d', $fact['end']);
-                        if (! $start || ! $end || (int) $start->diff($end)->format('%r%a') < 330
-                            || (int) $start->diff($end)->format('%r%a') > 400) {
+                        if (! $start || ! $end || ($filingHistory&&!UnifiedHistoricalMarketData::date((string)($fact['start']??'')))
+                            || (int) $start->diff($end)->format('%r%a') < ($quarterly?70:330)
+                            || (int) $start->diff($end)->format('%r%a') > ($quarterly?110:400)) {
                             continue;
                         }
                     }
@@ -120,17 +123,22 @@ class SecCompanyFactsNormalizationService
                         $groups[$key]['filed'] = $fact['filed'];
                     }
                     $groups[$key]['facts'][$metric][$tag][] = $fact['val'];
+                    if($filingHistory){
+                        $groups[$key]['forms'][$fact['form']]=true;
+                        $groups[$key]['filed_dates'][$fact['filed']]=true;
+                        if(!$instant)$groups[$key]['starts'][$metric][$tag][$fact['start']]=true;
+                    }
                 }
             }
         }
 
-        $years = [];
+        $years = [];$history=[];$excludedGroups=0;
         foreach ($groups as $group) {
             $year = (int) substr($group['end'], 0, 4);
             if ($year < 2000 || $year > (int) date('Y')) {
                 continue;
             }
-            $metrics = [];
+            $metrics = [];$selectedStarts=[];
             foreach (self::TAGS as $metric => $tags) {
                 $metrics[$metric] = null;
                 // Prefer a single unambiguous tag (from the declared mapping
@@ -144,9 +152,24 @@ class SecCompanyFactsNormalizationService
                     $unique = array_unique(array_map('strval', $values));
                     if (count($unique) === 1) {
                         $metrics[$metric] = (string) reset($unique);
+                        if($filingHistory&&!in_array($metric,self::INSTANT,true))foreach(array_keys($group['starts'][$metric][$tag]??[]) as $start)$selectedStarts[$start]=true;
                     }
                     break;
                 }
+            }
+            if($filingHistory){
+                // One report/accession, one duration start, and an actual
+                // filing date. Never mix YTD cash flows with quarterly values.
+                if(count($group['forms'])!==1||count($group['filed_dates'])!==1||count($selectedStarts)>1){
+                    $excludedGroups++;continue;
+                }
+                $form=array_key_first($group['forms']);$start=array_key_first($selectedStarts);
+                if($start===null||($metrics['revenue']===null&&$metrics['net_income_attributable']===null&&$metrics['operating_cash_flow']===null))continue;
+                $history[]=['period_kind'=>in_array($form,['10-Q','10-Q/A'],true)?'QUARTER_DURATION':'ANNUAL_DURATION',
+                    'period_start'=>$start,'period_end'=>$group['end'],'filed'=>$group['filed'],'accession'=>$group['accn'],'form'=>$form,
+                    'available_no_earlier_than_day'=>(new \DateTimeImmutable($group['filed']))->modify('+1 day')->format('Y-m-d'),
+                    'values'=>$metrics];
+                continue;
             }
             if ($metrics['revenue'] === null && $metrics['total_assets'] === null) {
                 continue;
@@ -161,6 +184,13 @@ class SecCompanyFactsNormalizationService
                    > [$previous['end'], $previous['filed'], $previous['field_count'], $previous['accn']]) {
                 $years[$year] = $group;
             }
+        }
+        if($filingHistory){
+            usort($history,fn($a,$b)=>[$a['filed'],$a['period_end'],$a['accession']]<=>[$b['filed'],$b['period_end'],$b['accession']]);
+            return ['cik'=>$cik,'entity_name'=>substr($json['entityName'],0,200),
+                'source_url'=>'https://data.sec.gov/api/xbrl/companyfacts/CIK'.$cik.'.json','source_sha256'=>hash('sha256',$raw),
+                'filing_before'=>$filedBefore,'rows'=>$history,'observations'=>count($history),'excluded_conflicting_groups'=>$excludedGroups,
+                'publication_vintage_verified'=>false,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         }
         if ($years === [] && $filedBefore===null) {
             throw new \InvalidArgumentException('Tidak ditemukan fakta tahunan 10-K US-GAAP yang dapat dinormalisasi. IFRS dan formulir 10-Q belum didukung.');
