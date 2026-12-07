@@ -125,4 +125,26 @@ final class EconomicEventImpactTest extends TestCase {
   $this->get(route('ii.investor',$scope+['export'=>'dossier']))->assertOk()->assertJsonPath('evidence.reaction.event.archive_sha256',$sha);
   Http::assertSentCount(1);
  }
+
+ public function test_revenue_release_replay_uses_only_post_publication_open_and_fifth_close():void{
+  $u=$this->owner();$this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  Http::preventStrayRequests();Http::fake();
+  $s=app(EconomicEventImpact::class);$cost=['buy_bps'=>10,'sell_bps'=>30];
+  self::assertSame('HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF',$s->revenueReleaseStudy($u->id,'2026-12-07',$cost)['status']);
+  $r=$s->revenueReleaseStudy($u->id,'2026-12-08',$cost);
+  self::assertSame('HOLD_MISSING_LOCAL_PRICE_WINDOWS',$r['status']);self::assertCount(4,$r['rows']);
+  self::assertNull($r['summary']['compounded_net_price_pct']);self::assertFalse($r['predictive_admitted']);
+  self::assertSame($r['report_sha256'],$s->revenueReleaseStudy($u->id,'2026-12-08',$cost)['report_sha256']);
+  $f=new \ReflectionMethod($s,'revenueWindow');$rows=[];
+  // Manually transcribed official TWSE September observation dates and OHLC
+  // endpoints, not a raw archive acceptance or invented source hash.
+  foreach([['2026-09-10',2445,2450],['2026-09-11',2430,2410],['2026-09-14',2385,2380],
+      ['2026-09-15',2405,2385],['2026-09-16',2375,2380],['2026-09-17',2405,2425]] as [$date,$open,$close])
+      $rows[]=['date'=>$date,'open'=>$open,'close'=>$close,'volume'=>1,'source_sha256'=>'FIXTURE_ONLY'];
+  $v=$f->invoke($s,$rows,'2026-09-10',$cost);
+  self::assertSame('2026-09-11',$v['entry']['date']);self::assertSame('2026-09-17',$v['exit']['date']);
+  self::assertEqualsWithDelta(-0.6045394934283799,$v['net_price_return_pct'],1e-10);
+  $rows[3]['volume']=0;self::assertNull($f->invoke($s,$rows,'2026-09-10',$cost));
+  self::assertFalse($v['dividends_included']);Http::assertNothingSent();$this->travelBack();
+ }
 }

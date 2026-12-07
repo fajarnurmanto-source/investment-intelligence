@@ -163,6 +163,9 @@ if($result['status']==='STORED'){
 // Single bounded revenue probe, replacing repeated prior dividend pilot
 // for this revision. No contact credential, paid request or cooldown reset.
 $source=\App\Services\FinMindRevenueHistory::SOURCE;$id='2330';
+if(getenv('II_PROBE_FINMIND_REVENUE')!=='true'){
+    $receipt($source.':'.$id,'NOT_RUN_PRIOR_RECEIPT',['requests'=>0]);
+}else{
 $result=$history->acquire($owner,$source,$id);
 if($result['status']==='STORED'){
     $local=$history->read($owner,$source,$id);
@@ -176,4 +179,5 @@ if($result['status']==='STORED'){
         'conflicting_periods'=>$v['conflicting_periods'],'source_sha256'=>$v['source_sha256'],'observed_at'=>$v['locally_observed_at'],
         'official_publication_vintage_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
 }else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

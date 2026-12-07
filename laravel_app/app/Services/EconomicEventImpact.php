@@ -110,6 +110,82 @@ final class EconomicEventImpact
     private function evidence(array $s):array{
         return ['source'=>$s['source'],'currency'=>$s['currency'],'price_basis'=>$s['price_basis'],'rows_sha256'=>$this->hash($s['rows']),'source_hashes'=>array_values(array_unique(array_column($s['rows'],'source_sha256'))),'first_date'=>$s['first_date'],'last_date'=>$s['last_date'],'observations'=>$s['observations']];
     }
+
+    /** Fixed, manually reviewed public facts. Do not call the review date
+     * an original observed timestamp or infer consensus from YoY growth. */
+    public function revenueReleaseStudy(int $owner,string $cutoff,array $costs):array{
+        $this->owner($owner);
+        if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString())throw new \InvalidArgumentException('II_IMPACT_CUTOFF');
+        foreach(['buy_bps','sell_bps'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>1000)throw new \InvalidArgumentException('II_REVENUE_EVENT_COSTS');
+            $costs[$k]=(float)$v;
+        }
+        $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
+        $raw=file_get_contents(resource_path('data/tsmc-revenue-release-specimen.json'));
+        $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        $base=['contract'=>'II_REVENUE_EVENT_REPLAY_V1','identity'=>$m['identity'],'as_of'=>$cutoff,
+            'reviewed_on'=>$m['reviewed_on'],'manifest_sha256'=>hash('sha256',$raw),'selection'=>$m['selection'],
+            'cost_assumptions'=>$costs,'horizon_observations'=>5,'rows'=>[],'summary'=>null,
+            'original_publication_time_verified'=>false,'original_vintage_verified'=>false,'calendar_verified'=>false,
+            'corporate_actions_verified'=>false,'dividends_included'=>false,'execution_verified'=>false,'causal_attribution_verified'=>false,
+            'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
+        $finish=fn(array $r)=>$r+['report_sha256'=>$this->hash($r)];
+        if($cutoff<=$m['reviewed_on'])return $finish($base+['status'=>'HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF']);
+        $revenue=app(FinMindRevenueHistory::class)->inspect($owner,'2330',$cutoff);
+        $lookup=array_column($revenue['rows'],null,'period');
+        $capital=1.0;$wins=0;$measured=0;$lastExit=null;
+        foreach($m['rows'] as $event){
+            $day=$event['publication_date'];
+            $from=(new \DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
+            $to=min((new \DateTimeImmutable($day))->modify('+21 days')->format('Y-m-d'),(new \DateTimeImmutable($cutoff))->modify('-1 day')->format('Y-m-d'));
+            $r=$event+['publication_time'=>null,'consensus'=>null,'surprise'=>null,'status'=>'HOLD_NO_PRICE_SERIES','measurement'=>null,'revenue_crosscheck'=>null];
+            $v=$lookup[$event['period']]??null;
+            if($v){
+                $amountMatches=abs($v['revenue_reported']/1e9-$event['revenue_billion_twd'])<=.00500001;
+                $yoyMatches=$v['yoy_pct']!==null&&abs($v['yoy_pct']-$event['yoy_pct'])<=.05000001;
+                $r['revenue_crosscheck']=['status'=>$amountMatches&&$yoyMatches?'ROUNDED_VALUES_MATCH':'REVIEW_DIFFERENCE_OR_MISSING',
+                    'source_sha256'=>$revenue['source_sha256'],'locally_observed_at'=>$revenue['locally_observed_at'],
+                    'provider_ingestion_date'=>$v['provider_ingestion_date'],'amount_matches'=>$amountMatches,'yoy_matches'=>$yoyMatches];
+            }
+            if($from<=$to){
+                $series=$this->series($owner,$m['identity'],'TWSE_MONTHLY',$from,$to,$cutoff);
+                if($series){
+                    $r['measurement']=$this->revenueWindow($series['rows'],$day,$costs);
+                    $r['status']=$r['measurement']?'RETROSPECTIVE_PRICE_SCENARIO':'HOLD_INSUFFICIENT_OR_STALE_WINDOW';
+                    if($r['measurement']){
+                        $v=$r['measurement'];
+                        if($lastExit!==null&&$v['entry']['date']<=$lastExit)throw new \RuntimeException('II_REVENUE_EVENT_OVERLAP');
+                        $lastExit=$v['exit']['date'];$measured++;$wins+=(int)($v['net_price_return_pct']>0);
+                        $capital*=1+$v['net_price_return_pct']/100;
+                    }
+                }
+            }
+            $base['rows'][]=$r;
+        }
+        $base['summary']=['release_count'=>count($m['rows']),'measured_count'=>$measured,'positive_net_count'=>$wins,
+            'compounded_net_price_pct'=>$measured===count($m['rows'])?100*($capital-1):null,
+            'reason'=>'SMALL_CONVENIENCE_SAMPLE_NO_MODEL_FIT'];
+        return $finish($base+['status'=>$measured?'EXPLORATORY_RELEASE_PRICE_REPLAY':'HOLD_MISSING_LOCAL_PRICE_WINDOWS']);
+    }
+    private function revenueWindow(array $rows,string $day,array $costs):?array{
+        $after=array_values(array_filter($rows,fn($x)=>$x['date']>$day));
+        if(count($after)<5)return null;
+        $window=array_slice($after,0,5);$previous=$day;
+        foreach($window as $v){
+            if($v['date']<=$previous||$v['volume']<=0||$v['open']<=0||$v['close']<=0||
+                (new \DateTimeImmutable($previous))->diff(new \DateTimeImmutable($v['date']))->days>7)return null;
+            $previous=$v['date'];
+        }
+        $entry=$window[0];$exit=$window[4];
+        $buy=$entry['open'];$sell=$exit['close'];
+        return ['definition'=>'FIRST_OBSERVED_OPEN_AFTER_PUBLICATION_DAY_TO_FIFTH_OBSERVED_CLOSE',
+            'entry'=>$entry,'exit'=>$exit,'source_hashes'=>array_values(array_unique(array_column($window,'source_sha256'))),
+            'gross_price_return_pct'=>100*($sell/$buy-1),
+            'net_price_return_pct'=>100*($sell*(1-$costs['sell_bps']/10000)/($buy*(1+$costs['buy_bps']/10000))-1),
+            'dividends_included'=>false,'actual_execution_verified'=>false];
+    }
+
     public function study(int $owner,string $eventSource,string $subject,string $identity,string $priceSource,string $cutoff,int $post=3,?string $benchmark=null,?string $benchmarkSource=null,?string $accession=null):array{
         $this->owner($owner);
         if(!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>now('UTC')->toDateString()||$post<1||$post>10||!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)||!in_array($priceSource,PointInTimeFeatureStore::SOURCES,true)||(($benchmark===null)!==($benchmarkSource===null))||($benchmark!==null&&($benchmark===$identity||!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$benchmark)||!in_array($benchmarkSource,PointInTimeFeatureStore::SOURCES,true))))throw new \InvalidArgumentException('II_IMPACT_SCOPE');
