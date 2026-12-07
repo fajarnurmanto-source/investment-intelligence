@@ -339,12 +339,12 @@ final class UnifiedFactorResearch
     }
     /** Reconstructed panel on a single source's observed dates. A later
      * archive is not original vintage. Next close is a price proxy, not a fill. */
-    private function historicalSecRows(array $prices,array $filings):array{
+    private function historicalSecRows(array $prices,array $filings,array $closedDays=[]):array{
         $rows=[];$n=count($prices);$skipped=0;$unresolved=0;
-        $valid=static function(int $lo,int $hi)use($prices):bool{
+        $valid=function(int $lo,int $hi)use($prices,$closedDays):bool{
             for($j=$lo;$j<=$hi;$j++){
                 if($prices[$j]['volume']<=0||$prices[$j]['close']<=0)return false;
-                if($j>$lo&&(new \DateTimeImmutable($prices[$j-1]['date']))->diff(new \DateTimeImmutable($prices[$j]['date']))->days>7)return false;
+                if($j>$lo&&!$this->pinnedGapAllowed($prices[$j-1]['date'],$prices[$j]['date'],$closedDays))return false;
             }
             return true;
         };
@@ -466,7 +466,7 @@ final class UnifiedFactorResearch
             try{$archive=app(GlobalStoredHistoryReader::class)->read($owner,$id,true,$asOf);}
             catch(\RuntimeException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
             catch(\InvalidArgumentException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
-            $reports[$id]=$archive?$this->pinnedInstrumentReplay($archive,$from,$to,$costs)+['locally_observed_at'=>$archive['locally_observed_at']]:['status'=>'MISSING_LOCAL_ARCHIVE_AT_CUTOFF'];
+            $reports[$id]=$archive?$this->pinnedInstrumentReplay($archive,$from,$to,$costs,$asOf)+['locally_observed_at'=>$archive['locally_observed_at']]:['status'=>'MISSING_LOCAL_ARCHIVE_AT_CUTOFF'];
         }
         $report=['contract'=>'II_PINNED_MARKET_COMPARISON_V1','from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'cost_assumptions'=>$costs,
             'instruments'=>$reports,'scope'=>'INDEPENDENT_LOCAL_CURRENCY_PRICE_PROXY_REPLAYS_NO_CROSS_MARKET_PORTFOLIO',
@@ -494,10 +494,49 @@ final class UnifiedFactorResearch
         return array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
     }
 
-    private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs):array{
+    /** Apply only reviewed closure facts, not a synthesized session calendar.
+     * Existing observed rows inside a closure are conflicting evidence; do
+     * not drop them or use that closure to waive gaps. */
+    private function pinnedClosureEvidence(string $identity,array $prices,?string $asOf):array{
+        $raw=file_get_contents(resource_path('data/pinned-exchange-closures-v1.json'));
+        $manifest=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        $mic=substr(strrchr($identity,'@'),1);
+        $days=[];$used=[];$conflicts=[];$observed=array_fill_keys(array_column($prices,'date'),true);
+        $available=$asOf===null?now('UTC')->toDateString()>=$manifest['reviewed_on']:$asOf>$manifest['reviewed_on'];
+        if($available)foreach($manifest['rows'] as $r){
+            if($r['mic']!==$mic)continue;
+            if(!UnifiedHistoricalMarketData::date($r['from'])||!UnifiedHistoricalMarketData::date($r['to'])||$r['from']>$r['to']||
+                (new \DateTimeImmutable($r['from']))->diff(new \DateTimeImmutable($r['to']))->days>30)throw new \RuntimeException('II_PINNED_CLOSURE_SCOPE');
+            $interval=[];$conflict=false;
+            for($d=new \DateTimeImmutable($r['from']);$d->format('Y-m-d')<=$r['to'];$d=$d->modify('+1 day')){
+                $day=$d->format('Y-m-d');$interval[$day]=true;
+                if(isset($observed[$day]))$conflict=true;
+            }
+            if($conflict){$conflicts[]=$r;continue;}
+            $days+=$interval;$used[]=$r;
+        }
+        return ['days'=>$days,'sources'=>$used,'conflicts'=>$conflicts,'manifest_sha256'=>hash('sha256',$raw),
+            'reviewed_on'=>$manifest['reviewed_on'],'available_at_cutoff'=>$available];
+    }
+
+    private function pinnedGapAllowed(string $from,string $to,array $closedDays):bool{
+        if($from>=$to)return false;
+        $a=new \DateTimeImmutable($from);$b=new \DateTimeImmutable($to);
+        $gap=$a->diff($b)->days;
+        if($gap<=7)return true;
+        if($gap>31)return false;
+        for($d=$a->modify('+1 day');$d<$b;$d=$d->modify('+1 day')){
+            if((int)$d->format('N')>=6)continue;
+            if(!isset($closedDays[$d->format('Y-m-d')]))return false;
+        }
+        return true;
+    }
+
+    private function pinnedInstrumentReplay(array $archive,string $from,string $to,array $costs,?string $asOf=null):array{
         $rows=[];
         foreach($archive['rows'] as $r)if($r['date']>=$from&&$r['date']<=$to)$rows[]=$r+['source_sha256'=>$archive['source_sha256']];
-        $panel=$this->historicalSecRows($rows,[]);
+        $closures=$this->pinnedClosureEvidence($archive['identity'],$rows,$asOf);
+        $panel=$this->historicalSecRows($rows,[],$closures['days']);
         $family=$this->replayFamily($panel['rows'],[],self::HISTORICAL_TECH);
         $by=array_column($panel['rows'],null,'issue_sha256');
         // All compared rules use the same mature ridge/mean forecast windows.
@@ -525,7 +564,7 @@ final class UnifiedFactorResearch
             $previous=$rows[$i-1]['date'];
             $days=(new \DateTimeImmutable($previous))->diff(new \DateTimeImmutable($r['date']))->days;
             if($days>7)$gaps[]=['previous_observation'=>$previous,'next_observation'=>$r['date'],'elapsed_calendar_days'=>$days,
-                'status'=>'UNEXPLAINED_LONG_GAP_NOT_VERIFIED_MISSING_SESSIONS'];
+                'status'=>$this->pinnedGapAllowed($previous,$r['date'],$closures['days'])?'EXPLAINED_BY_REVIEWED_CLOSURE':'UNEXPLAINED_LONG_GAP_NOT_VERIFIED_MISSING_SESSIONS'];
         }
         $unknownWindows=[];
         foreach($common as $r)if($r['actual']===null){
@@ -546,6 +585,7 @@ final class UnifiedFactorResearch
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
             'annual_diagnostics'=>['scope'=>'ANCHOR_YEAR_PARTITION_OF_FIXED_FORECASTS_NO_REFIT_NO_SELECTION','years'=>$annual],
             'coverage_diagnostics'=>['long_gaps'=>$gaps,'zero_volume_dates'=>$zeroVolume,'unresolved_forecast_windows'=>$unknownWindows,
+                'closure_evidence'=>array_diff_key($closures,['days'=>true]),
                 'calendar_verified'=>false,'gaps_confirmed_missing_sessions'=>false],
             'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY',
             'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',

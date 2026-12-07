@@ -108,4 +108,23 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertSame(2,$resolved['ALWAYS']['trades']);self::assertSame(1,$resolved['MOMENTUM']['trades']);
   self::assertGreaterThan(0,$resolved['MOMENTUM']['compounded_price_proxy_net_pct']);
  }
+
+ public function test_pinned_official_closures_are_scope_and_cutoff_bound_and_do_not_hide_conflicts():void{
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  $s=app(UnifiedFactorResearch::class);
+  $e=new \ReflectionMethod($s,'pinnedClosureEvidence');$g=new \ReflectionMethod($s,'pinnedGapAllowed');
+  $x=$e->invoke($s,'601318@XSHG',[],null);
+  self::assertTrue($g->invoke($s,'2020-01-23','2020-02-03',$x['days']));
+  self::assertTrue($g->invoke($s,'2024-02-08','2024-02-19',$x['days']));
+  self::assertFalse($g->invoke($s,'2024-02-07','2024-02-19',$x['days']));
+  self::assertFalse($g->invoke($s,'2024-02-08','2024-02-20',$x['days']));
+  $past=$e->invoke($s,'601318@XSHG',[],'2026-12-07');
+  self::assertFalse($past['available_at_cutoff']);self::assertFalse($g->invoke($s,'2024-02-08','2024-02-19',$past['days']));
+  $conflict=$e->invoke($s,'601318@XSHG',[['date'=>'2024-02-12']],null);
+  self::assertCount(1,$conflict['conflicts']);self::assertFalse($g->invoke($s,'2024-02-08','2024-02-19',$conflict['days']));
+  $jp=$e->invoke($s,'7203@XTKS',[],null);
+  self::assertTrue($g->invoke($s,'2019-04-26','2019-05-07',$jp['days']));
+  self::assertFalse($g->invoke($s,'2024-02-08','2024-02-19',$jp['days']));
+  $this->travelBack();
+ }
 }
