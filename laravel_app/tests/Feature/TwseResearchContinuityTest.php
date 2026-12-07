@@ -42,8 +42,31 @@ final class TwseResearchContinuityTest extends TestCase {
   self::assertSame('PROSPECTIVE_PROTOCOL_AVAILABLE',$r['status']);
   self::assertSame('ENABLED',$r['shadow_collection']['status']);
   self::assertDatabaseCount('ii_shadow_continuity_policies',1);
+  $first=app(\App\Services\ProspectiveValidationProtocol::class)->read($u->id,$r['protocol_id']);
+  self::assertSame(364,(new \DateTimeImmutable($first['holdout_start']))->diff(new \DateTimeImmutable($first['holdout_end']))->days);
   app(\App\Services\ShadowResearchContinuity::class)->configure($u->id,$r['protocol_id'],false);
   self::assertSame('DISABLED',$s->collect($u->id)['shadow_collection']['status']);
+  // Expire the first cycle, refresh a comparable local window and
+  // verify disabled collection cannot be bypassed by a new protocol.
+  $this->travelTo(\Carbon\CarbonImmutable::parse($first['holdout_end'].' 12:00:00','UTC')->addDays(2));
+  for($i=21;$i>=1;$i--)$store->storeTwse($u->id,$fixture(now('UTC')->subDays($i)->format('Ymd')));
+  $this->travel(1)->days();
+  self::assertSame('PROSPECTIVE_COLLECTION_DISABLED',$s->collect($u->id)['status']);
+  self::assertDatabaseCount('ii_validation_protocols',1);
+  // Explicit owner reactivation is represented by the existing enabled
+  // policy in this fixture (configure intentionally rejects expired windows).
+  DB::table('ii_shadow_continuity_policies')->where('protocol_id',$first['id'])->update(['enabled'=>true]);
+  $next=$s->collect($u->id);
+  self::assertSame('PROSPECTIVE_PROTOCOL_AVAILABLE',$next['status']);
+  self::assertSame($first['id'],$next['previous_protocol_id']);
+  self::assertNotSame($first['id'],$next['protocol_id']);
+  self::assertDatabaseCount('ii_validation_protocols',2);
+  self::assertSame($next['protocol_id'],$s->collect($u->id)['protocol_id']);
+  $old=app(\App\Services\ProspectiveValidationProtocol::class)->read($u->id,$first['id']);
+  self::assertSame($first['protocol_sha256'],$old['protocol_sha256']);
+  $series=app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression($u->id,$next['protocol_id'],true);
+  self::assertSame([$first['id'],$next['protocol_id']],$series['protocol_series']);
+  self::assertSame('INSUFFICIENT_MATURED_MATCHED_SAMPLE',$series['status']);
   $s->disable($u->id);self::assertSame('DISABLED',$s->collect($u->id)['status']);
   Http::assertNothingSent();
  }

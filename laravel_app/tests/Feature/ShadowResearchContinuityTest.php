@@ -63,6 +63,23 @@ final class ShadowResearchContinuityTest extends TestCase{
   self::assertDatabaseCount('ii_shadow_decision_events',2);Http::assertNothingSent();
  }
 
+ public function test_factor_coverage_does_not_require_etf_fundamentals_or_assume_zero_dividend():void{
+    $s=app(\App\Services\UnifiedFactorResearch::class);
+    $m=new \ReflectionMethod($s,'pairedFeatures');
+    $a=['decision_cutoff'=>'2025-02-04','twse_reported_factors'=>['status'=>'SOURCE_REPORTED_FACTORS_RESEARCH_ONLY',
+        'values'=>['twse_operating_margin_pct'=>20,'twse_month_revenue_yoy_pct'=>15],
+        'periods'=>['twse_operating_margin_pct'=>'2024-Q4','twse_month_revenue_yoy_pct'=>'2025-01']],
+        'dividend_announcement_context'=>['status'=>'NO_MATCH_IN_CURRENT_SNAPSHOT','observed_at'=>'2025-02-03 12:00:00','source_sha256'=>str_repeat('a',64),'events'=>[]]];
+    $v=$m->invoke($s,$a,[],'2025-02-11');
+    self::assertSame(20.0,$v['target_margin']);self::assertSame(15.0,$v['target_revenue_yoy']);
+    self::assertNull($v['margin_gap']);self::assertNull($v['announced_cash_ratio']);
+    self::assertSame(0.0,$v['cash_notice_in_horizon']);
+    $a['dividend_announcement_context']['events']=[['ex_date_reported'=>'2025-02-07','status'=>'CASH_NOTICE_ONLY','cash_per_share_reported'=>2,'gross_cash_to_reference_price_pct'=>2.0]];
+    $a['dividend_announcement_context']['status']='REPORTED_EX_DATE_CALENDAR';
+    self::assertSame(1.0,$m->invoke($s,$a,[],'2025-02-11')['cash_notice_in_horizon']);
+    $a['dividend_announcement_context']['observed_at']='2025-01-01 12:00:00';
+    self::assertNull($m->invoke($s,$a,[],'2025-02-11')['cash_notice_in_horizon']);
+ }
  public function test_regularized_multivariate_solver_and_matched_maturity_replay():void{
     $s=app(\App\Services\UnifiedFactorResearch::class);
     $fit=new \ReflectionMethod($s,'regression');$rows=[];

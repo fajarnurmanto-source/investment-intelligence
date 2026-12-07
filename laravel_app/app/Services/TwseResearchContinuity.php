@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 final class TwseResearchContinuity
 {
     public const LOOKBACK_DAYS=120;
+    public const PROTOCOL_DAYS=365;
     private function owner(int $owner):void {
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_TWSE_RESEARCH_OWNER');
     }
@@ -87,12 +88,20 @@ final class TwseResearchContinuity
             if(count($dates)<21)return ['status'=>'RESEARCH_SNAPSHOTS_AVAILABLE','protocol_status'=>'HOLD_INSUFFICIENT_OBSERVATIONS']+$report;
             $report['context_ids']=[];
             foreach($ids as $identity)$report['context_ids'][]=app(UnifiedPitContext::class)->build($owner,$snapshots[$identity]['id'])['id'];
-            $existing=DB::table('ii_validation_protocols')->where(['user_id'=>$owner,'identity'=>$p->target])->orderBy('id')->first();
+            $existing=DB::table('ii_validation_protocols')->where(['user_id'=>$owner,'identity'=>$p->target])->orderByDesc('holdout_start')->orderByDesc('id')->first();
             $protocols=app(ProspectiveValidationProtocol::class);
             if($existing){
                 $plan=$protocols->read($owner,(int)$existing->id);
                 if($plan['source']!=='TWSE_DAILY'||$plan['benchmark_identity']!==$p->proxy)return ['status'=>'HOLD_EXISTING_PROTOCOL_SCOPE']+$report;
-            }else $plan=$protocols->register($owner,$snapshots[$p->target]['id'],$snapshots[$p->proxy]['id'],now('UTC')->addDay()->toDateString(),now('UTC')->addDays(91)->toDateString());
+                // Keep previous protocol and outcome receipts immutable. A
+                // disabled previous shadow policy must not be bypassed by rollover.
+                if($plan['phase']==='WINDOW_ENDED_NOT_EVALUATED'){
+                    $policy=DB::table('ii_shadow_continuity_policies')->where(['user_id'=>$owner,'protocol_id'=>$plan['id']])->first();
+                    if($policy&&!$policy->enabled)return ['status'=>'PROSPECTIVE_COLLECTION_DISABLED','protocol_id'=>$plan['id']]+$report;
+                    $report['previous_protocol_id']=$plan['id'];
+                    $plan=$protocols->register($owner,$snapshots[$p->target]['id'],$snapshots[$p->proxy]['id'],now('UTC')->addDay()->toDateString(),now('UTC')->addDays(self::PROTOCOL_DAYS)->toDateString());
+                }
+            }else $plan=$protocols->register($owner,$snapshots[$p->target]['id'],$snapshots[$p->proxy]['id'],now('UTC')->addDay()->toDateString(),now('UTC')->addDays(self::PROTOCOL_DAYS)->toDateString());
             $report['shadow_collection']=app(ShadowResearchContinuity::class)->enrollLocalResearch($owner,$plan['id']);
             return ['status'=>'PROSPECTIVE_PROTOCOL_AVAILABLE','protocol_id'=>$plan['id'],'protocol_phase'=>$plan['phase']]+$report;
         }));

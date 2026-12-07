@@ -127,6 +127,9 @@ final class UnifiedFactorResearch
     // Fixed research family. Compare technical-only to added factors on
     // the exact same eligible rows, not on different complete-case cohorts.
     public const REPLAY_FAMILIES=[
+        'TECHNICAL'=>[],
+        'TARGET_FUNDAMENTAL'=>['target_margin','target_revenue_yoy'],
+        'DIVIDEND_NOTICE'=>['cash_notice_in_horizon'],
         'FUNDAMENTAL'=>['margin_gap','revenue_yoy_gap'],
         'MACRO'=>['us_10y','usd_twd'],
         'DIVIDEND'=>['announced_cash_ratio'],
@@ -153,6 +156,11 @@ final class UnifiedFactorResearch
                 ($aa['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'&&($bb['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'
                 ?$this->difference($aa['values'][$v]??null,$bb['values'][$v]??null):null;
         }
+        // An instrument proxy may be an ETF with no comparable corporate
+        // statement. Keep target-only levels distinct from relative factors.
+        $tw=$a['twse_reported_factors']??[];
+        foreach(['target_margin'=>'twse_operating_margin_pct','target_revenue_yoy'=>'twse_month_revenue_yoy_pct'] as $k=>$v)
+            $f[$k]=($tw['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'&&isset($tw['periods'][$v])?$this->finite($tw['values'][$v]??null):null;
         foreach(['us_10y'=>'DGS10','usd_twd'=>'DEXTAUS'] as $k=>$v){
             $m=$a['cross_asset_context']['series'][$v]??[];
             $f[$k]=($m['status']??null)==='LOCALLY_OBSERVED_REVISED_SERIES'&&($m['age_days']??PHP_INT_MAX)<=14?$this->finite($m['value']??null):null;
@@ -162,6 +170,20 @@ final class UnifiedFactorResearch
         $events=array_values(array_filter($a['dividend_announcement_context']['events']??[],fn($x)=>$x['ex_date_reported']<=$end));
         $f['announced_cash_ratio']=count($events)===1&&$events[0]['status']==='CASH_NOTICE_ONLY'
             ?$this->finite($events[0]['gross_cash_to_reference_price_pct']??null):null;
+        // This is an observation about the archived notice snapshot, not
+        // a claim of no dividend. Unknown/stale/conflicting remains missing.
+        $cal=$a['dividend_announcement_context']??[];
+        $stamp=$cal['observed_at']??null;$cutoff=$a['decision_cutoff']??null;
+        $f['cash_notice_in_horizon']=null;
+        if(is_string($stamp)&&is_string($cutoff)&&UnifiedHistoricalMarketData::date(substr($stamp,0,10))&&
+            UnifiedHistoricalMarketData::date($cutoff)&&$stamp<$cutoff.' 00:00:00'&&
+            (new \DateTimeImmutable(substr($stamp,0,10)))->diff(new \DateTimeImmutable($cutoff))->days<=7&&
+            preg_match('/^[a-f0-9]{64}$/D',(string)($cal['source_sha256']??''))&&
+            in_array($cal['status']??null,['REPORTED_EX_DATE_CALENDAR','NO_MATCH_IN_CURRENT_SNAPSHOT'],true)){
+            if(!$events)$f['cash_notice_in_horizon']=0.0;
+            elseif(count($events)===1&&$events[0]['status']==='CASH_NOTICE_ONLY'&&($events[0]['cash_per_share_reported']??0)>0)
+                $f['cash_notice_in_horizon']=1.0;
+        }
         return $f;
     }
 
@@ -240,11 +262,37 @@ final class UnifiedFactorResearch
     /** Read-only research replay of already sealed prospective samples.
      * Not a total-return backtest: target is observed price change minus proxy.
      * Existing registered competition code is not changed. */
-    public function prospectiveRegression(int $owner,int $protocol):array{
+    public function prospectiveRegression(int $owner,int $protocol,bool $series=false):array{
         $this->owner($owner);
-        $ledger=app(ShadowOutcomeLedger::class)->report($owner,$protocol);
-        $outcomes=array_column($ledger['outcomes'],null,'decision_cutoff');
-        $issues=$ledger['issues'];usort($issues,fn($a,$b)=>strcmp($a['decision_cutoff'],$b['decision_cutoff']));
+        $protocols=app(ProspectiveValidationProtocol::class);$selected=$protocols->read($owner,$protocol);
+        $ids=[$protocol];$excluded=[];
+        if($series){
+            $ids=[];$lastEnd=null;
+            $candidates=DB::table('ii_validation_protocols')->where(['user_id'=>$owner,'identity'=>$selected['identity']])
+                ->where('holdout_start','<=',$selected['holdout_start'])->orderBy('holdout_start')->orderBy('id')->pluck('id');
+            foreach($candidates as $id){
+                $p=$protocols->read($owner,(int)$id);
+                foreach(['identity','benchmark_identity','source','currency','price_basis','outcome_rule'] as $key){
+                    if($p[$key]!==$selected[$key]){ $excluded[(int)$id]='INCOMPATIBLE_SCOPE';continue 2; }
+                }
+                if($lastEnd!==null&&$p['holdout_start']<=$lastEnd)throw new \RuntimeException('II_FACTOR_OVERLAPPING_PROTOCOLS');
+                $ids[]=(int)$id;$lastEnd=$p['holdout_end'];
+            }
+        }
+        $issues=[];$outcomes=[];$ledgerHashes=[];
+        foreach($ids as $id){
+            $ledger=app(ShadowOutcomeLedger::class)->report($owner,$id);
+            $ledgerHashes[$id]=$ledger['report_sha256'];
+            foreach($ledger['issues'] as $i){
+                // Legacy manually issued windows can have another horizon.
+                $days=(new \DateTimeImmutable($i['decision_cutoff']))->diff(new \DateTimeImmutable($i['planned_outcome_date']))->days;
+                if($days!==7)continue;
+                if(isset($issues[$i['decision_cutoff']]))throw new \RuntimeException('II_FACTOR_DUPLICATE_DECISION');
+                $issues[$i['decision_cutoff']]=$i;
+            }
+            foreach($ledger['outcomes'] as $o)if(isset($issues[$o['decision_cutoff']]))$outcomes[$o['decision_cutoff']]=$o;
+        }
+        $issues=array_values($issues);usort($issues,fn($a,$b)=>strcmp($a['decision_cutoff'],$b['decision_cutoff']));
         $rows=[];$lastEnd=null;$overlap=0;
         foreach($issues as $i){
             if(!isset($i['research_contexts']))continue;
@@ -258,7 +306,7 @@ final class UnifiedFactorResearch
                 'issue_sha256'=>$i['event_sha256'],'y'=>$o['raw_excess_change_pp']??null,'mature_at'=>$o['recorded_at']??null];
         }
         $families=[];foreach(self::REPLAY_FAMILIES as $key=>$extra)$families[$key]=$this->replayFamily($rows,$extra);
-        $result=['contract'=>'II_PROSPECTIVE_FACTOR_REGRESSION_V1','protocol_id'=>$protocol,'ledger_sha256'=>$ledger['report_sha256'],
+        $result=['contract'=>'II_PROSPECTIVE_FACTOR_REGRESSION_V1','protocol_id'=>$protocol,'protocol_series'=>$ids,'excluded_protocols'=>$excluded,'ledger_hashes'=>$ledgerHashes,'ledger_sha256'=>$series?null:$ledgerHashes[$protocol],
             'status'=>count(array_filter($families,fn($f)=>$f['matured_predictions']>0))?'EXPLORATORY_PRICE_RELATIVE_REPLAY':'INSUFFICIENT_MATURED_MATCHED_SAMPLE',
             'target'=>'RAW_CLOSE_CHANGE_MINUS_PROXY_NOT_TOTAL_RETURN','minimum_training'=>self::MIN_TRAIN,'ridge_penalty_standardized'=>.25,
             'nonoverlapping_issue_rows'=>count($rows),'overlapping_issues_skipped'=>$overlap,'families'=>$families,
