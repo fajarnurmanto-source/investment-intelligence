@@ -35,7 +35,9 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         $u=$this->owner();
         $p=['出表日期'=>'1141120','公司代號'=>'2330','公司名稱'=>'台積電','產業別'=>'24','外國企業註冊地國'=>'－','營利事業統一編號'=>'12345678','上市日期'=>'19940905'];
         $raw=json_encode([$this->fixture()],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
-        Http::fake([IssuerReferenceProfiles::TWSE_URL=>Http::response(json_encode([$p],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),TwseMonthlyRevenueEvidence::URL=>Http::response($raw)]);
+        $updated=$this->fixture();$updated['出表日期']='1141129';$updated['營業收入-當月營收']='100100';
+        $newRaw=json_encode([$updated],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        Http::fake([IssuerReferenceProfiles::TWSE_URL=>Http::response(json_encode([$p],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)),TwseMonthlyRevenueEvidence::URL=>Http::sequence()->push($raw)->push($newRaw)]);
         $a=app(OfficialMarketReferenceArchive::class);$s=app(TwseMonthlyRevenueEvidence::class);
         $source=TwseMonthlyRevenueEvidence::SOURCE;$rights=TwseMonthlyRevenueEvidence::RIGHTS;
         foreach([['not the reviewed rights reference',false],[$rights,true]] as [$r,$refresh]){
@@ -63,6 +65,19 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('ALREADY_STORED',$a->acquire($u->id,$source,'ALL',$rights)['status']);
         $this->artisan('ii:twse-revenue',['identity'=>'2330@XTAI','--user'=>$u->id])->assertSuccessful();
         Http::assertSentCount(2);
+        // Existing single-owner scheduler can refresh the known public source
+        // after its normal interval, without another rights entry.
+        $queue=app(\App\Services\ExtendedHistoryQueue::class);
+        $queue->enrollPublicReferences($u->id);
+        self::assertSame('ALREADY_STORED',$queue->tick($u->id,$source)['status']);
+        Http::assertSentCount(2);
+        $this->travel(8)->days();
+        self::assertSame('STORED',$queue->tick($u->id,$source)['status']);
+        self::assertSame(hash('sha256',$newRaw),$a->read($u->id,$source,'ALL')['source_sha256']);
+        self::assertSame(hash('sha256',$raw),$a->read($u->id,$source,'ALL','2025-11-29')['source_sha256']);
+        self::assertSame(2,DB::table('ii_official_market_reference_archives')->where(['user_id'=>$u->id,'source'=>$source])->count());
+        self::assertSame('ALREADY_STORED',$a->acquire($u->id,$source,'ALL','')['status']);
+        Http::assertSentCount(3);
         $other=User::factory()->create(['ii_research_role'=>'analyst']);
         $this->expectExceptionMessage('II_TWSE_REVENUE_SCOPE');$s->inspect($other->id,'2330@XTAI');
     }
