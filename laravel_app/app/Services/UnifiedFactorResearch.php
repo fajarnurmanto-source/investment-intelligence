@@ -599,6 +599,7 @@ final class UnifiedFactorResearch
         $common=array_values(array_filter($family['records'],fn($r)=>$this->finite($r['predictions']['MEAN'])!==null&&$this->finite($r['predictions']['TECH_RIDGE'])!==null));
         $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
         $methods=$this->pinnedPolicyMetrics($common,$by,$costs);
+        $adaptive=$this->pinnedAdaptiveReplay($common,$by,$costs);
         // An explicitly incomplete-case diagnostic is not a continuous
         // portfolio trajectory. All policies exclude the SAME unknown
         // outcome windows, without retraining or changing any decisions.
@@ -637,6 +638,7 @@ final class UnifiedFactorResearch
             'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],'minimum_training'=>self::MIN_TRAIN,
             'matched_forecast_windows'=>count($common),'matched_matured_windows'=>count(array_filter($common,fn($r)=>$r['actual']!==null)),
             'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
+            'adaptive_diagnostics'=>$adaptive,
             'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
                 'excluded_unknown_outcomes'=>count($common)-count($resolved),
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
@@ -650,6 +652,76 @@ final class UnifiedFactorResearch
             'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
             'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
             'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Fixed prequential policy selector. Each choice uses only the previous
+     * 40 matured forecast windows, with no tuning on this retrospective sample.
+     * Select by net log wealth; cash wins ties and nonpositive scores.
+     * Unknown prior outcomes cannot be silently skipped to complete training:
+     * they block selection until outside the trailing 40 elapsed windows. */
+    private function pinnedAdaptiveReplay(array $common,array $by,array $costs):array{
+        $lookback=40;
+        $names=['CASH','ALWAYS','MOMENTUM','CONTRARIAN','MEAN','TECH_RIDGE'];
+        $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
+        $take=static function(string $name,array $r,array $x)use($threshold):bool{
+            return match($name){
+                'CASH'=>false,'ALWAYS'=>true,'MOMENTUM'=>$x['momentum_20']>0,
+                'CONTRARIAN'=>$x['momentum_20']<0,
+                'MEAN','TECH_RIDGE'=>$r['predictions'][$name]>$threshold
+            };
+        };
+        $decisions=[];$counts=array_fill_keys($names,0);$warmup=0;$held=0;$ready=[];
+        $chronology=[];
+        foreach($common as $r){
+            $w=$by[$r['issue_sha256']];
+            if($chronology&&$r['date']<=end($chronology)['date'])throw new \RuntimeException('II_PINNED_ADAPTIVE_CHRONOLOGY');
+            // Use the planned end even for unknown outcomes; never take the
+            // current actual or its future maturity into policy selection.
+            $elapsed=array_slice(array_values(array_filter($chronology,fn($v)=>$by[$v['issue_sha256']]['end']<$r['date'])),-$lookback);
+            $chronology[]=$r;
+            if(count($elapsed)<$lookback){$warmup++;continue;}
+            if(count(array_filter($elapsed,fn($v)=>$this->finite($v['actual'])===null||
+                !is_string($by[$v['issue_sha256']]['mature_at']??null)||
+                $by[$v['issue_sha256']]['mature_at']>=$r['date'].' 00:00:00'))){$held++;continue;}
+            $scores=array_fill_keys($names,0.0);
+            foreach($elapsed as $v){
+                $net=(1+$v['actual']/100)*(1-$costs['sell_bps']/10000)/(1+$costs['buy_bps']/10000);
+                if($net<=0||!is_finite($net))throw new \RuntimeException('II_PINNED_ADAPTIVE_RETURN');
+                foreach($names as $name)if($take($name,$v,$by[$v['issue_sha256']]['x']))$scores[$name]+=log($net);
+            }
+            $selected='CASH';
+            foreach($names as $name)if($scores[$name]>$scores[$selected]+1e-12)$selected=$name;
+            $active=$take($selected,$r,$w['x']);
+            $counts[$selected]++;
+            $decision=['date'=>$r['date'],'issue_sha256'=>$r['issue_sha256'],'selected_policy'=>$selected,'take'=>$active,
+                'training_count'=>count($elapsed),'training_last_mature_at'=>max(array_map(fn($v)=>$by[$v['issue_sha256']]['mature_at'],$elapsed)),
+                'training_log_wealth'=>$scores];
+            $decisions[]=$decision;
+            $ready[]=$r+['adaptive_take'=>$active];
+        }
+        $metrics=function(array $sample) use ($costs):array {
+            $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$unknown=0;$resolved=0;
+            foreach($sample as $r){
+                if($r['actual']===null){$unknown+=(int)$r['adaptive_take'];continue;}
+                $resolved++;
+                if($r['adaptive_take']){
+                    $net=(1+$r['actual']/100)*(1-$costs['sell_bps']/10000)/(1+$costs['buy_bps']/10000);
+                    $eq*=$net;$trades++;$wins+=(int)($net>1);
+                }
+                $peak=max($peak,$eq);$dd=max($dd,100*(1-$eq/$peak));
+            }
+            return ['resolved_windows'=>$resolved,'trades'=>$trades,'wins'=>$wins,'unresolved_active'=>$unknown,
+                'compounded_price_proxy_net_pct'=>$resolved&&!$unknown?100*($eq-1):null,
+                'window_close_drawdown_pct'=>$resolved&&!$unknown?$dd:null];
+        };
+        $resolved=array_values(array_filter($ready,fn($v)=>$v['actual']!==null));
+        return ['contract'=>'II_PINNED_ADAPTIVE_POLICY_V1','lookback_elapsed_windows'=>$lookback,
+            'scope'=>'FIXED_PREQUENTIAL_SELECTOR_RECONSTRUCTED_HISTORY_NOT_PROSPECTIVE_VALIDATION',
+            'warmup_windows'=>$warmup,'held_training_unknown_windows'=>$held,'selection_counts'=>$counts,'selection_ready_windows'=>count($ready),
+            'selection_sha256'=>hash('sha256',json_encode($decisions,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
+            'strict'=>['adaptive'=>$metrics($ready),'fixed_comparators'=>$this->pinnedPolicyMetrics($ready,$by,$costs)],
+            'resolved_only'=>['adaptive'=>$metrics($resolved),'fixed_comparators'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
+            'decision_examples'=>array_slice($decisions,-5),'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
     /** Shared policy evaluation, retaining strict unknown-outcome guards. */

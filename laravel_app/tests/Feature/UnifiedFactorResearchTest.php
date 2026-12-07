@@ -155,4 +155,30 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertSame(0,$v['deferred_evidence_count']);
   $this->travelBack();
  }
+
+ public function test_pinned_adaptive_selector_uses_only_prior_matured_windows_and_holds_unknown_training():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedAdaptiveReplay');
+  $common=[];$by=[];$d=new \DateTimeImmutable('2020-01-01');
+  for($i=0;$i<44;$i++){
+    $day=$d->modify('+'.($i*7).' days')->format('Y-m-d');
+    $end=$d->modify('+'.($i*7+5).' days')->format('Y-m-d');
+    $id=(string)$i;
+    $common[]=['date'=>$day,'issue_sha256'=>$id,'actual'=>2.0,'predictions'=>['MEAN'=>1.0,'TECH_RIDGE'=>1.0]];
+    $by[$id]=['date'=>$day,'end'=>$end,'mature_at'=>$end.' 23:59:59','x'=>['momentum_20'=>1.0]];
+  }
+  $cost=['buy_bps'=>10,'sell_bps'=>30];
+  $v=$m->invoke($s,$common,$by,$cost);
+  self::assertSame(40,$v['warmup_windows']);self::assertSame(4,$v['selection_ready_windows']);
+  self::assertSame(4,$v['selection_counts']['ALWAYS']);self::assertSame(4,$v['strict']['adaptive']['trades']);
+  self::assertSame($v['strict']['adaptive'],$v['strict']['fixed_comparators']['ALWAYS']);
+  $changed=$common;$changed[43]['actual']=-50.0;
+  $r=$m->invoke($s,$changed,$by,$cost);
+  self::assertSame($v['selection_sha256'],$r['selection_sha256']);
+  self::assertNotSame($v['strict']['adaptive']['compounded_price_proxy_net_pct'],$r['strict']['adaptive']['compounded_price_proxy_net_pct']);
+  $changed=$common;$changed[42]['actual']=null;$by['42']['mature_at']=null;
+  $r=$m->invoke($s,$changed,$by,$cost);
+  self::assertSame(1,$r['held_training_unknown_windows']);self::assertSame(3,$r['selection_ready_windows']);
+  self::assertSame(1,$r['strict']['adaptive']['unresolved_active']);self::assertNull($r['strict']['adaptive']['compounded_price_proxy_net_pct']);
+  self::assertSame(2,$r['resolved_only']['adaptive']['resolved_windows']);self::assertFalse($r['predictive_admitted']);
+ }
 }
