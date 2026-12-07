@@ -60,6 +60,18 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('59.709757600700904',$v['row']['values']['year_change_pct_reported']);
         self::assertSame('43.29045540365918',$v['row']['values']['cumulative_change_pct_reported']);
         self::assertSame(hash('sha256',$raw),$v['source_sha256']);
+        $store=app(\App\Services\PointInTimeFeatureStore::class);$context=app(\App\Services\UnifiedPitContext::class);
+        $early=$store->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-01','2025-11-19','2025-11-20');
+        self::assertArrayNotHasKey('twse_revenue_evidence',$context->build($u->id,$early['id']));
+        $snapshot=$store->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-01','2025-11-20','2025-11-21');
+        $pack=$context->build($u->id,$snapshot['id']);
+        self::assertSame($v,$pack['twse_revenue_evidence']);
+        self::assertEqualsWithDelta(59.709757600700904,$pack['twse_reported_factors']['values']['twse_month_revenue_yoy_pct'],1e-10);
+        self::assertSame('2025-10',$pack['twse_reported_factors']['periods']['twse_month_revenue_yoy_pct']);
+        self::assertSame($v['source_sha256'],$pack['twse_reported_factors']['evidence']['twse_month_revenue_yoy_pct']['source_sha256']);
+        $study=app(\App\Services\UnifiedFactorResearch::class)->study($u->id,[$snapshot['id']],'exchange',[$pack['id']]);
+        self::assertEqualsWithDelta(59.709757600700904,$study['rows'][0]['raw']['twse_month_revenue_yoy'],1e-10);
+        self::assertFalse($study['predictive_admitted']);
         foreach(['historical_identity_verified','original_filing_vintage_verified','historical_coverage_verified','ttm_verified','valuation_admitted','model_training_admitted','predictive_admitted','trading_authorized'] as $flag)self::assertFalse($v[$flag]);
         self::assertTrue($a->read($u->id,$source,'ALL')['temporal_observation_recorded']);
         self::assertSame('ALREADY_STORED',$a->acquire($u->id,$source,'ALL',$rights)['status']);
@@ -75,6 +87,7 @@ final class TwseMonthlyRevenueEvidenceTest extends TestCase
         self::assertSame('STORED',$queue->tick($u->id,$source)['status']);
         self::assertSame(hash('sha256',$newRaw),$a->read($u->id,$source,'ALL')['source_sha256']);
         self::assertSame(hash('sha256',$raw),$a->read($u->id,$source,'ALL','2025-11-29')['source_sha256']);
+        self::assertSame($pack,$context->build($u->id,$snapshot['id']));
         self::assertSame(2,DB::table('ii_official_market_reference_archives')->where(['user_id'=>$u->id,'source'=>$source])->count());
         self::assertSame('ALREADY_STORED',$a->acquire($u->id,$source,'ALL','')['status']);
         Http::assertSentCount(3);

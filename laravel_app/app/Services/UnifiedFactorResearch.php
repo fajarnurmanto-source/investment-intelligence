@@ -22,6 +22,14 @@ final class UnifiedFactorResearch
             'cashflow_margin'=>['pillar'=>'supplemental_fundamental','field'=>'ocf_margin_pct','direction'=>1],
             'cash_assets'=>['pillar'=>'supplemental_fundamental','field'=>'cash_to_assets_pct','direction'=>1],
             'equity_assets'=>['pillar'=>'supplemental_fundamental','field'=>'equity_to_assets_pct','direction'=>1],
+            'twse_gross_margin'=>['pillar'=>'twse_reported_factors','field'=>'twse_gross_margin_pct','direction'=>1],
+            'twse_operating_margin'=>['pillar'=>'twse_reported_factors','field'=>'twse_operating_margin_pct','direction'=>1],
+            'twse_net_margin'=>['pillar'=>'twse_reported_factors','field'=>'twse_net_margin_pct','direction'=>1],
+            'twse_liabilities_assets'=>['pillar'=>'twse_reported_factors','field'=>'twse_liabilities_assets_pct','direction'=>-1],
+            'twse_current_ratio'=>['pillar'=>'twse_reported_factors','field'=>'twse_current_assets_liabilities_pct','direction'=>1],
+            'twse_month_revenue_yoy'=>['pillar'=>'twse_reported_factors','field'=>'twse_month_revenue_yoy_pct','direction'=>1],
+            'twse_month_revenue_mom'=>['pillar'=>'twse_reported_factors','field'=>'twse_month_revenue_mom_pct','direction'=>1],
+            'twse_cumulative_revenue_yoy'=>['pillar'=>'twse_reported_factors','field'=>'twse_cumulative_revenue_yoy_pct','direction'=>1],
             'value'=>['pillar'=>'fundamental','field'=>null,'direction'=>1,'hold'=>'PRICE_SHARE_CLASS_FX_ACTION_LINK_REQUIRED']
         ],'normalization'=>'MIDRANK_PERCENTILE_0_TO_100','minimum_group'=>self::MINIMUM,'model_training_admitted'=>false];
     }
@@ -73,12 +81,18 @@ final class UnifiedFactorResearch
                 $contexts[$sid]=$v;
             }
             foreach($snapshots as $identity=>$p){
-                $context=$contexts[$p['id']]??null;$g=$this->group($p,$basis,$context);$raw=[];$scores=[];
+                $context=$contexts[$p['id']]??null;$g=$this->group($p,$basis,$context);$raw=[];$scores=[];$periods=[];
                 foreach($defs as $name=>$d){
                     $v=$d['field']===null?null:($d['pillar']==='supplemental_fundamental'?((($context['supplemental_fundamental']['status']??null)==='RESEARCH_ONLY_ATTESTED_ISSUER')?($context['supplemental_fundamental']['values'][$d['field']]??null):null):($p[$d['pillar']]['values'][$d['field']]??null));
+                    if($d['pillar']==='twse_reported_factors'){
+                        $tw=$context['twse_reported_factors']??null;
+                        $v=($tw['status']??null)==='SOURCE_REPORTED_FACTORS_RESEARCH_ONLY'?($tw['values'][$d['field']]??null):null;
+                        $periods[$name]=$tw['periods'][$d['field']]??null;
+                        if($periods[$name]===null)$v=null;
+                    }
                     $raw[$name]=(is_int($v)||is_float($v))&&is_finite((float)$v)?$v:null;$scores[$name]=null;
                 }
-                $rows[$identity]=['identity'=>$identity,'snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'group'=>$g,'context_sha256'=>$context['context_sha256']??null,'raw'=>$raw,'percentiles'=>$scores,'country_context'=>$p['country_context']??null,'issues'=>$p['issues']];
+                $rows[$identity]=['identity'=>$identity,'snapshot_id'=>$p['id'],'snapshot_sha256'=>$p['snapshot_sha256'],'group'=>$g,'context_sha256'=>$context['context_sha256']??null,'raw'=>$raw,'reported_factor_periods'=>$periods,'percentiles'=>$scores,'country_context'=>$p['country_context']??null,'issues'=>$p['issues']];
                 if($g!==null)$groups[$g][]=$identity;
             }
             ksort($groups);$diagnostics=[];$stats=app(FactorStatistics::class);
@@ -88,6 +102,10 @@ final class UnifiedFactorResearch
                     $v=[];
                     foreach($members as $id)if($rows[$id]['raw'][$name]!==null)$v[$id]=$rows[$id]['raw'][$name]*$d['direction'];
                     $n=count($v);$status=$d['field']===null?'HOLD_REQUIRED_EVIDENCE':($n<self::MINIMUM?'INSUFFICIENT_GROUP':(max($v)===min($v)?'CONSTANT':'RESEARCH_ONLY'));
+                    if($d['pillar']==='twse_reported_factors'&&$n){
+                        $periods=array_unique(array_map(fn($id)=>$rows[$id]['reported_factor_periods'][$name]??null,array_keys($v)));
+                        if(count($periods)!==1||in_array(null,$periods,true))$status='MIXED_REPORTED_PERIODS';
+                    }
                     if($status==='RESEARCH_ONLY'){
                         foreach($stats->ranks($v) as $id=>$rank)$rows[$id]['percentiles'][$name]=round(100*($rank-1)/($n-1),8);
                         $arrays[$name]=$v;

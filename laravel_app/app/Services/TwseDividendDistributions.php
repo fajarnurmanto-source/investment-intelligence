@@ -55,7 +55,9 @@ final class TwseDividendDistributions
     /** Use the already acquired exchange notice as a separate event calendar.
      * A notice is not a paid dividend or a match to a specific fiscal decision.
      * The price comparison is purely arithmetic, not a forecast or buy signal. */
-    private function calendar(int $owner,string $identity,?string $asOf,?array $history):array{
+    public function calendar(int $owner,string $identity,?string $asOf,?array $history):array{
+        if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$identity)||
+            ($asOf!==null&&(!UnifiedHistoricalMarketData::date($asOf)||$asOf>now('UTC')->toDateString())))throw new \InvalidArgumentException('II_TWSE_DIVIDEND_SCOPE');
         $day=$asOf??now('Asia/Taipei')->toDateString();
         $base=['status'=>'MISSING','reference_date'=>$day,'events'=>[],'price_reference'=>null,'source_sha256'=>null,
             'source_url'=>CorporateLifecycleSources::TWSE_ACTIONS,'observed_at'=>null,'requests'=>0];
