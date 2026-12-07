@@ -225,8 +225,8 @@ final class UnifiedFactorResearch
         return $this->finite($prediction);
     }
 
-    private function replayFamily(array $rows,array $extra):array{
-        $fields=array_merge(self::BASE_FEATURES,$extra);
+    private function replayFamily(array $rows,array $extra,array $baseFields=self::BASE_FEATURES):array{
+        $fields=array_merge($baseFields,$extra);
         $complete=fn($r)=>!array_filter($fields,fn($f)=>$this->finite($r['x'][$f]??null)===null);
         $coverage=count(array_filter($rows,$complete));$records=[];$skipped=['missing_features'=>0,'insufficient_training'=>0];
         $models=['ZERO','MEAN','TECH_OLS','TECH_RIDGE','EXTENDED_OLS','EXTENDED_RIDGE'];
@@ -236,8 +236,8 @@ final class UnifiedFactorResearch
                 $v['date']<$r['date']&&$v['end']<$r['date']&&is_string($v['mature_at'])&&$v['mature_at']<$r['date'].' 00:00:00'));
             if(count($train)<self::MIN_TRAIN){$skipped['insufficient_training']++;continue;}
             $pred=['ZERO'=>0.0,'MEAN'=>array_sum(array_column($train,'y'))/count($train),
-                'TECH_OLS'=>$this->regression($train,self::BASE_FEATURES,$r['x'],0.0),
-                'TECH_RIDGE'=>$this->regression($train,self::BASE_FEATURES,$r['x'],.25),
+                'TECH_OLS'=>$this->regression($train,$baseFields,$r['x'],0.0),
+                'TECH_RIDGE'=>$this->regression($train,$baseFields,$r['x'],.25),
                 'EXTENDED_OLS'=>$this->regression($train,$fields,$r['x'],0.0),
                 'EXTENDED_RIDGE'=>$this->regression($train,$fields,$r['x'],.25)];
             $records[]=['date'=>$r['date'],'issue_sha256'=>$r['issue_sha256'],'train_count'=>count($train),
@@ -313,6 +313,145 @@ final class UnifiedFactorResearch
             'original_release_vintage_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,
             'decision'=>'ABSTAIN','requests'=>0];
         return $result+['report_sha256'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
+    }
+
+
+    private const HISTORICAL_TECH=['momentum_5','momentum_20','volatility_20'];
+    private const HISTORICAL_SEC_FAMILIES=[
+        'TECHNICAL'=>[],
+        'QUARTER_QUALITY'=>['quarter_margin','quarter_income_assets'],
+        'ANNUAL_QUALITY'=>['annual_margin','annual_cashflow_margin'],
+        'FULL'=>['quarter_margin','quarter_income_assets','annual_margin','annual_cashflow_margin']
+    ];
+
+    /** Select as-filed versions from the same verified original, with
+     * conservative date-only availability. Never select by eventual return. */
+    private function historicalFilingAt(array $history,string $date,string $kind,int $maxAge):?array{
+        $best=[];$order=null;
+        foreach($history as $r){
+            if($r['period_kind']!==$kind||$r['filed']>=$date||$r['available_no_earlier_than_day']>$date||$r['period_end']>=$date)continue;
+            if((new \DateTimeImmutable($r['period_end']))->diff(new \DateTimeImmutable($date))->days>$maxAge)continue;
+            $key=[$r['period_end'],$r['filed']];
+            if($order===null||$key>$order){$order=$key;$best=[$r];}
+            elseif($key===$order)$best[]=$r;
+        }
+        return count($best)===1?$best[0]:null;
+    }
+    /** Reconstructed panel on a single source's observed dates. A later
+     * archive is not original vintage. Next close is a price proxy, not a fill. */
+    private function historicalSecRows(array $prices,array $filings):array{
+        $rows=[];$n=count($prices);$skipped=0;$unresolved=0;
+        $valid=static function(int $lo,int $hi)use($prices):bool{
+            for($j=$lo;$j<=$hi;$j++){
+                if($prices[$j]['volume']<=0||$prices[$j]['close']<=0)return false;
+                if($j>$lo&&(new \DateTimeImmutable($prices[$j-1]['date']))->diff(new \DateTimeImmutable($prices[$j]['date']))->days>7)return false;
+            }
+            return true;
+        };
+        for($i=20;$i+5<$n;$i+=5){
+            if(!$valid($i-20,$i)){$skipped++;continue;}
+            $date=$prices[$i]['date'];$end=$prices[$i+5]['date'];$entry=$prices[$i+1]['date'];
+            $changes=[];for($j=$i-19;$j<=$i;$j++)$changes[]=100*($prices[$j]['close']/$prices[$j-1]['close']-1);
+            $mu=array_sum($changes)/20;
+            $q=$this->historicalFilingAt($filings,$date,'QUARTER_DURATION',180);
+            $a=$this->historicalFilingAt($filings,$date,'ANNUAL_DURATION',550);
+            $x=['momentum_5'=>100*($prices[$i]['close']/$prices[$i-5]['close']-1),
+                'momentum_20'=>100*($prices[$i]['close']/$prices[$i-20]['close']-1),
+                'volatility_20'=>sqrt(array_sum(array_map(fn($r)=>($r-$mu)**2,$changes))/19),
+                'quarter_margin'=>$this->finite($q['factors']['net_margin_pct']??null),
+                'quarter_income_assets'=>$this->finite($q['factors']['income_assets_pct']??null),
+                'annual_margin'=>$this->finite($a['factors']['net_margin_pct']??null),
+                'annual_cashflow_margin'=>$this->finite($a['factors']['ocf_margin_pct']??null)];
+            $known=$valid($i,$i+5);if(!$known)$unresolved++;
+            $lineage=['anchor'=>$prices[$i]['source_sha256'],'entry'=>$prices[$i+1]['source_sha256'],'exit'=>$prices[$i+5]['source_sha256'],
+                'quarter'=>$q?array_intersect_key($q,array_flip(['accession','filed','period_end','period_version_number'])):null,
+                'annual'=>$a?array_intersect_key($a,array_flip(['accession','filed','period_end','period_version_number'])):null];
+            // Only synthetic chronology for reconstructed outcomes. Do not
+            // write these into the prospective ledger or PIT feature store.
+            $rows[]=['date'=>$date,'entry'=>$entry,'end'=>$end,'x'=>$x,'lineage'=>$lineage,
+                'issue_sha256'=>hash('sha256',json_encode([$date,$entry,$end,$x,$lineage],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
+                'y'=>$known?100*($prices[$i+5]['close']/$prices[$i+1]['close']-1):null,
+                'mature_at'=>$known?$end.' 23:59:59':null];
+        }
+        return ['rows'=>$rows,'skipped_feature_windows'=>$skipped,'unresolved_outcome_windows'=>$unresolved,
+            'candidate_windows'=>max(0,intdiv(max(0,$n-21),5))];
+    }
+    private function historicalProfitMetrics(array $family,array $costs):array{
+        $records=$family['records'];$methods=['CASH','ALWAYS','MEAN','TECH_OLS','TECH_RIDGE','EXTENDED_OLS','EXTENDED_RIDGE'];
+        $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
+        $out=[];
+        foreach($methods as $m){
+            $capital=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$unknown=0;$unavailable=0;$resolved=0;
+            foreach($records as $r){
+                $pred=$r['predictions'][$m]??null;
+                if(!in_array($m,['CASH','ALWAYS'],true)&&$pred===null)$unavailable++;
+                $take=$m==='ALWAYS'||($m!=='CASH'&&$pred!==null&&$pred>$threshold);
+                if($r['actual']===null){if($take)$unknown++;continue;}
+                $resolved++;
+                if($take){
+                    $net=(1+$r['actual']/100)*(1-$costs['sell_bps']/10000)/(1+$costs['buy_bps']/10000)-1;
+                    $capital*=1+$net;$trades++;$wins+=(int)($net>0);
+                }
+                $peak=max($peak,$capital);$dd=max($dd,100*(1-$capital/$peak));
+            }
+            $out[$m]=['resolved_windows'=>$resolved,'unavailable_forecasts'=>$unavailable,'trades'=>$trades,'wins'=>$wins,'unresolved_active'=>$unknown,
+                'compounded_price_proxy_net_pct'=>$resolved&&!$unknown?100*($capital-1):null,
+                'window_close_drawdown_pct'=>$resolved&&!$unknown?$dd:null];
+        }
+        return ['break_even_pct'=>$threshold,'methods'=>$out,'scope'=>'MATCHED_FAMILY_WINDOWS_NULL_FORECAST_MEANS_CASH'];
+    }
+
+    /** No external requests or archive writes. Use existing SEC issuer
+     * discovery to link the current candidate, not to assert historical ID. */
+    public function historicalSecRegression(int $owner,string $identity,string $source,string $from,string $to,string $archiveAsOf,array $costs):array{
+        $this->owner($owner);
+        if(!preg_match('/^[A-Z0-9.\-]{1,16}@(XNAS|XNYS|XASE)$/D',$identity)||
+            !in_array($source,['PINNED_GLOBAL_ARCHIVE','MARKET_HISTORY'],true)||
+            !UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||!UnifiedHistoricalMarketData::date($archiveAsOf)||
+            $from>$to||$to>=$archiveAsOf||$archiveAsOf>now('UTC')->toDateString()||
+            (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>3660)throw new \InvalidArgumentException('II_SEC_REGRESSION_SCOPE');
+        foreach(['buy_bps','sell_bps'] as $k){
+            $v=$costs[$k]??null;
+            if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>1000)throw new \InvalidArgumentException('II_SEC_REGRESSION_COSTS');
+            $costs[$k]=(float)$v;
+        }
+        $costs=array_intersect_key($costs,array_flip(['buy_bps','sell_bps']));
+        $base=['contract'=>'II_SEC_HISTORICAL_FACTOR_REPLAY_V1','identity'=>$identity,'source'=>$source,'from'=>$from,'to'=>$to,
+            'archive_as_of'=>$archiveAsOf,'cost_assumptions'=>$costs,'status'=>'MISSING_ISSUER_CANDIDATE',
+            'target'=>'NEXT_OBSERVED_CLOSE_TO_FIFTH_OBSERVED_CLOSE_PRICE_PROXY','horizon_observations'=>5,
+            'filing_availability'=>'FILED_DATE_STRICTLY_BEFORE_ANCHOR','maturity_mode'=>'RECONSTRUCTED_END_DAY_NOT_ACTUAL_OBSERVATION',
+            'information_mode'=>'RECONSTRUCTED_FROM_LATER_ARCHIVES','minimum_training'=>self::MIN_TRAIN,'families'=>[],
+            'original_release_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
+            'price_adjustment_verified'=>false,'execution_verified'=>false,'dividends_added'=>false,'total_return_verified'=>false,
+            'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'decision'=>'ABSTAIN','requests'=>0];
+        $candidate=app(OfficialMarketReferenceArchive::class)->issuerCandidates($owner,$identity,$archiveAsOf);
+        if($candidate['status']!=='CURRENT_CANDIDATE'||count($candidate['rows'])!==1)return $base;
+        $row=$candidate['rows'][0];
+        if(!preg_match('/^SEC:([0-9]{10})$/D',$row['issuer_id'],$m))throw new \RuntimeException('II_SEC_REGRESSION_ISSUER');
+        $base['issuer_candidate']=$row;$base['issuer_source_sha256']=$candidate['source_sha256'];$base['issuer_observed_at']=$candidate['acquired_at'];
+        $h=app(SecFundamentalArchive::class)->filingHistory($owner,$m[1],$archiveAsOf,$archiveAsOf);
+        if(!$h)return array_replace($base,['status'=>'MISSING_LOCAL_FILING_ARCHIVE']);
+        $base['filing_source_sha256']=$h['source_sha256'];$base['filing_observed_at']=$h['locally_observed_at'];
+        $base['filing_observations']=$h['observations'];$base['filing_conflicts_excluded']=$h['excluded_conflicting_groups'];
+        $p=app(UnifiedHistoricalMarketData::class)->read($owner,$identity,$from,$to,$archiveAsOf);
+        $series=array_values(array_filter($p['series'],fn($v)=>$v['source']===$source&&$v['integrity']==='RAW_HASH_VERIFIED'&&$v['currency']==='USD'));
+        if(count($series)!==1)return array_replace($base,['status'=>isset($p['source_errors'][$source])?'PRICE_REVIEW_REQUIRED':'MISSING_LOCAL_PRICE_ARCHIVE']);
+        $v=$series[0];
+        $base['price_basis']=$v['price_basis'];$base['price_observed_at']=$v['locally_observed_at'];$base['price_source_hashes']=array_values(array_unique(array_column($v['rows'],'source_sha256')));
+        $panel=$this->historicalSecRows($v['rows'],$h['rows']);
+        $families=[];
+        foreach(self::HISTORICAL_SEC_FAMILIES as $name=>$fields){
+            $f=$this->replayFamily($panel['rows'],$fields,self::HISTORICAL_TECH);
+            $f['price_proxy_profit']=$this->historicalProfitMetrics($f,$costs);
+            $families[$name]=$f;
+        }
+        $report=array_replace($base,['status'=>count(array_filter($families,fn($f)=>$f['matured_predictions']>0))?'EXPLORATORY_SEC_PRICE_PROXY_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE',
+            'price_observations'=>count($v['rows']),'first_price_date'=>$v['first_date'],'last_price_date'=>$v['last_date'],
+            'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],
+            'distinct_quarter_accessions'=>count(array_unique(array_filter(array_map(fn($r)=>$r['lineage']['quarter']['accession']??null,$panel['rows'])))),
+            'distinct_annual_accessions'=>count(array_unique(array_filter(array_map(fn($r)=>$r['lineage']['annual']['accession']??null,$panel['rows'])))),
+            'panel'=>$panel['rows'],'families'=>$families,'limitations'=>'CURRENT_ISSUER_CANDIDATE_LATER_ARCHIVES_NOT_ORIGINAL_VINTAGE_CLOSE_PROXY_NO_ACTUAL_EXECUTION']);
+        return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }
 
     /** Evaluate post-decision price and conditional reported cash for both
