@@ -164,6 +164,11 @@ final class EconomicEventImpact
             $base['evaluated_at']=now('UTC')->toDateTimeString();
         }
         if($current?$cutoff<$m['reviewed_on']:$cutoff<=$m['reviewed_on'])return $finish($base+['status'=>'HOLD_RELEASE_REVIEW_NOT_AVAILABLE_AT_CUTOFF']);
+        // Reviewed public exchange closure evidence, not a complete session calendar.
+        $closures=[['from'=>'2026-02-12','to'=>'2026-02-20','reviewed_on'=>'2026-12-07',
+            'source_url'=>'https://eshop.twse.com.tw/en/news/detail/8a82e9e69c3aecea019c51422d670027',
+            'source_kind'=>'OFFICIAL_EXCHANGE_CLOSURE_NOTICE']];
+        $base['reviewed_closure_evidence']=$closures;
         $revenue=$current?['rows'=>[]]:app(FinMindRevenueHistory::class)->inspect($owner,'2330',$cutoff);
         $lookup=array_column($revenue['rows'],null,'period');
         $currentRows=[];$currentReview=false;
@@ -213,8 +218,8 @@ final class EconomicEventImpact
                 }
                 if($calendar)$r['coverage']=$this->revenueCoverage($series['rows']??[],$start,$day,$to,$r['status']==='HOLD_PRICE_SOURCE_REVIEW');
                 if($series){
-                    if($calendar)$r['pre_event_features']=$this->revenuePreFeatures($series['rows'],$day);
-                    $r['measurement']=$this->revenueWindow($series['rows'],$day,$costs);
+                    if($calendar)$r['pre_event_features']=$this->revenuePreFeatures($series['rows'],$day,$closures);
+                    $r['measurement']=$this->revenueWindow($series['rows'],$day,$costs,$closures);
                     $r['status']=$r['measurement']?'RETROSPECTIVE_PRICE_SCENARIO':'HOLD_INSUFFICIENT_OR_STALE_WINDOW';
                     if($r['measurement']){
                         $v=$r['measurement'];
@@ -270,14 +275,31 @@ final class EconomicEventImpact
             'months_without_rows'=>$review?null:$empty,'source_review_required'=>$review,'session_completeness_verified'=>false];
     }
 
-    private function revenuePreFeatures(array $rows,string $day):?array{
+    /** Allow a long gap only if every intervening weekday is covered
+     * by reviewed exchange closure evidence. Never waive price validity. */
+    private function revenueGapAllowed(string $from,string $to,array $closures):bool{
+        if($to<=$from)return false;
+        $a=new \DateTimeImmutable($from);$b=new \DateTimeImmutable($to);
+        $gap=$a->diff($b)->days;
+        if($gap<=7)return true;
+        if($gap>31)return false;
+        for($d=$a->modify('+1 day');$d<$b;$d=$d->modify('+1 day')){
+            if((int)$d->format('N')>=6)continue;
+            $date=$d->format('Y-m-d');$covered=false;
+            foreach($closures as $v)if($date>=$v['from']&&$date<=$v['to']){$covered=true;break;}
+            if(!$covered)return false;
+        }
+        return true;
+    }
+
+    private function revenuePreFeatures(array $rows,string $day,array $closures=[]):?array{
         $pre=array_slice(array_values(array_filter($rows,fn($x)=>$x['date']<$day)),-21);
         if(count($pre)!==21)return null;
         foreach($pre as $i=>$v){
             if($v['close']<=0||$v['volume']<=0||($i>0&&($v['date']<=$pre[$i-1]['date']||
-                (new \DateTimeImmutable($pre[$i-1]['date']))->diff(new \DateTimeImmutable($v['date']))->days>7)))return null;
+                !$this->revenueGapAllowed($pre[$i-1]['date'],$v['date'],$closures))))return null;
         }
-        if((new \DateTimeImmutable($pre[20]['date']))->diff(new \DateTimeImmutable($day))->days>7)return null;
+        if(!$this->revenueGapAllowed($pre[20]['date'],$day,$closures))return null;
         return ['last_pre_event_date'=>$pre[20]['date'],'momentum_5_pct'=>100*($pre[20]['close']/$pre[15]['close']-1),
             'momentum_20_pct'=>100*($pre[20]['close']/$pre[0]['close']-1),'volatility_20_pct'=>$this->sd($this->changes($pre)),
             'source_hashes'=>array_values(array_unique(array_column($pre,'source_sha256')))];
@@ -307,13 +329,13 @@ final class EconomicEventImpact
             'methods'=>$out,'scope'=>'FIXED_RULES_SAME_FEATURE_SAMPLE_NOT_VALIDATED_NO_MODEL_FIT'];
     }
 
-    public function revenueWindow(array $rows,string $day,array $costs):?array{
+    public function revenueWindow(array $rows,string $day,array $costs,array $closures=[]):?array{
         $after=array_values(array_filter($rows,fn($x)=>$x['date']>$day));
         if(count($after)<5)return null;
         $window=array_slice($after,0,5);$previous=$day;
         foreach($window as $v){
             if($v['date']<=$previous||$v['volume']<=0||$v['open']<=0||$v['close']<=0||
-                (new \DateTimeImmutable($previous))->diff(new \DateTimeImmutable($v['date']))->days>7)return null;
+                !$this->revenueGapAllowed($previous,$v['date'],$closures))return null;
             $previous=$v['date'];
         }
         $entry=$window[0];$exit=$window[4];

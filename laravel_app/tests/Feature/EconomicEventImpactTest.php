@@ -221,4 +221,28 @@ final class EconomicEventImpactTest extends TestCase {
   self::assertSame('NO_MATCH_IN_OBSERVED_HISTORY',$none['dividend_status']);self::assertNull($none['reported_cash_per_share']);self::assertNull($none['conditional_net_pct']);
   Http::assertSentCount(2);$this->travelBack();
  }
+
+ public function test_reviewed_lunar_new_year_closure_does_not_waive_unexplained_weekday_gaps():void{
+  $s=app(EconomicEventImpact::class);$cost=['buy_bps'=>10,'sell_bps'=>30];
+  $closures=[['from'=>'2026-02-12','to'=>'2026-02-20']];
+  $rows=[];
+  foreach(['2026-02-11','2026-02-23','2026-02-24','2026-02-25','2026-02-26'] as $date)
+      $rows[]=['date'=>$date,'open'=>100,'close'=>105,'volume'=>100,'source_sha256'=>str_repeat('a',64)];
+  self::assertNull($s->revenueWindow($rows,'2026-02-10',$cost));
+  $v=$s->revenueWindow($rows,'2026-02-10',$cost,$closures);
+  self::assertSame('2026-02-11',$v['entry']['date']);self::assertSame('2026-02-26',$v['exit']['date']);
+  $bad=$rows;$bad[1]['date']='2026-02-24';$bad[2]['date']='2026-02-25';$bad[3]['date']='2026-02-26';$bad[4]['date']='2026-02-27';
+  self::assertNull($s->revenueWindow($bad,'2026-02-10',$cost,$closures));
+  $bad=$rows;$bad[2]['volume']=0;
+  self::assertNull($s->revenueWindow($bad,'2026-02-10',$cost,$closures));
+  $pre=[];
+  for($d=new \DateTimeImmutable('2026-01-26');$d->format('Y-m-d')<'2026-03-10';$d=$d->modify('+1 day')){
+      $date=$d->format('Y-m-d');
+      if((int)$d->format('N')>=6||($date>='2026-02-12'&&$date<='2026-02-20'))continue;
+      $pre[]=['date'=>$date,'close'=>100+count($pre),'volume'=>100,'source_sha256'=>str_repeat('a',64)];
+  }
+  $m=new \ReflectionMethod($s,'revenuePreFeatures');
+  self::assertNull($m->invoke($s,$pre,'2026-03-10',[]));
+  self::assertNotNull($m->invoke($s,$pre,'2026-03-10',$closures));
+ }
 }

@@ -213,4 +213,26 @@ $receipt('REVENUE_CALENDAR:2330',$stop?'PARTIAL_SOURCE_HOLD':($v['coverage_summa
        'acceleration_pp'=>$r['yoy_acceleration_pp'],'pre'=>$r['pre_event_features'],'measurement'=>$r['measurement'],'status'=>$r['status']],$v['rows']),
      'predictive_admitted'=>false,'trading_authorized'=>false]);
 }
+if(getenv('II_PROBE_REVENUE_CALENDAR')!=='true'){
+// Targeted closure-boundary acceptance only. Original integrated archive
+// was disposable; no repeated 24-month acquisition on this revision.
+$source=app(\App\Services\TwseMonthlyHistorySource::class);
+$months=['2026-01','2026-02','2026-03'];$requests=0;$stop=null;$stored=[];
+foreach($months as $month){
+    if($requests>0)sleep(31);
+    $a=$source->run($owner,'2330',$month);$requests+=$a['requests'];
+    if(!in_array($a['status'],['STORED','ALREADY_STORED'],true)){
+        $stop=['month'=>$month]+array_intersect_key($a,array_flip(['status','reason','requests','next_attempt_at']));break;
+    }
+    if($source->run($owner,'2330',$month)['requests']!==0)throw new RuntimeException('II_LIVE_CLOSURE_REUSE');
+    $stored[]=$month;
+}
+$v=app(\App\Services\EconomicEventImpact::class)->currentRevenueCalendar($owner,['buy_bps'=>10,'sell_bps'=>30]);
+$rows=array_values(array_filter($v['rows'],fn($x)=>in_array($x['publication_date'],['2026-02-10','2026-03-10'],true)));
+if(count($rows)!==2||$v['predictive_admitted']||$v['trading_authorized'])throw new RuntimeException('II_LIVE_CLOSURE_BOUNDARY');
+$verified=$rows[0]['measurement']!==null&&$rows[1]['pre_event_features']!==null;
+$receipt('REVENUE_CALENDAR_CLOSURE:2330',$verified?'TARGETED_CLOSURE_REPLAY_VERIFIED':'PARTIAL_OR_HELD',
+    ['months_stored'=>$stored,'requests'=>$requests,'stop'=>$stop,'evaluated_at'=>$v['evaluated_at'],
+      'report_sha256'=>$v['report_sha256'],'rows'=>$rows,'predictive_admitted'=>false,'trading_authorized'=>false]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
