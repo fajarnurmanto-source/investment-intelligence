@@ -56,7 +56,7 @@ final class SecFundamentalArchive
    }catch(\InvalidArgumentException $e){
     $msg=$e->getMessage();
     $reason=preg_match('/^(SEC_[A-Z0-9_]+):/D',$msg,$match)?$match[1]:'SEC_RESPONSE_REJECTED';
-    $state=str_contains($msg,'status 402')?'BLOCKED_COST':(str_contains($msg,'SEC_HTTP_429')?'WAIT_QUOTA':(str_contains($msg,'SEC_HTTP_403')?'ACCESS_DENIED':'RETRY'));
+    $state=str_contains($msg,'status 402')?'BLOCKED_COST':(str_contains($msg,'SEC_HTTP_429')?'WAIT_QUOTA':((str_contains($msg,'SEC_HTTP_401')||str_contains($msg,'SEC_HTTP_403'))?'ACCESS_DENIED':'RETRY'));
     (clone $t)->where('provider','SEC')->update(['status'=>$state,'next_attempt_at'=>$state==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
     return ['status'=>$state,'reason'=>$reason,'requests'=>1,'stored'=>false,'trading_authorized'=>false];
    }

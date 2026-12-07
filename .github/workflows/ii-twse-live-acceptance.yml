@@ -18,6 +18,10 @@ on:
         description: 'Optional repeat of accepted one-issuer FinMind revenue probe'
         type: boolean
         default: false
+      probe_revenue_calendar:
+        description: 'Explicit bounded calendar replay after reviewing prior receipt and provider limits'
+        type: boolean
+        default: false
   pull_request:
     branches: [development]
     paths:
@@ -46,6 +50,7 @@ jobs:
       II_PROBE_ECB_CNY: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_ecb_cny }}
       II_PROBE_FINMIND_REVENUE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_revenue }}
       II_PROBE_FINMIND_DATED: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_dated }}
+      II_PROBE_REVENUE_CALENDAR: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_calendar }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:

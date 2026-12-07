@@ -180,6 +180,11 @@ if($result['status']==='STORED'){
         'official_publication_vintage_verified'=>false,'replay_requests'=>0,'trading_authorized'=>false]);
 }else $receipt($source.':'.$id,'NOT_VERIFIED',array_intersect_key($result,array_flip(['status','reason','requests','next_at','http_status'])));
 }
+// The initial integrated run remains on its exact prior commit. Later
+// revisions must not repeat it automatically in disposable CI databases.
+if(getenv('II_PROBE_REVENUE_CALENDAR')!=='true'){
+    $receipt('REVENUE_CALENDAR:2330','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+}else{
 // One integrated current-archive replay of the fixed consecutive calendar.
 // The three isolated prior recovery receipts remain in the state capsule.
 // A single bounded session, one request per completed month, honor the
@@ -207,4 +212,5 @@ $receipt('REVENUE_CALENDAR:2330',$stop?'PARTIAL_SOURCE_HOLD':($v['coverage_summa
      'rows'=>array_map(fn($r)=>['period'=>$r['period'],'publication_date'=>$r['publication_date'],'yoy_pct'=>$r['yoy_pct'],
        'acceleration_pp'=>$r['yoy_acceleration_pp'],'pre'=>$r['pre_event_features'],'measurement'=>$r['measurement'],'status'=>$r['status']],$v['rows']),
      'predictive_admitted'=>false,'trading_authorized'=>false]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

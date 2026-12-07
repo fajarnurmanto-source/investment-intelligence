@@ -51,10 +51,13 @@ final class GlobalProviderTransport
         ]))->connectTimeout(10)->timeout(45)->withBody($body,'application/json')->post(OpenFigiPairSource::URL);
         return $this->readPublicResponse($response,OpenFigiPairSource::MAX_BYTES);
     }
-    private function readPublicResponse(\Illuminate\Http\Client\Response $response,int $maxBytes):string
+    /** Shared bounded reader for already policy-checked public HTTP responses.
+     * Closes the body even on rejection or read failure. */
+    public function readPublicResponse(\Illuminate\Http\Client\Response $response,int $maxBytes):string
     {
         $body=$response->toPsrResponse()->getBody();
         try {
+            if($maxBytes<1||$maxBytes>20*1024*1024)throw new \InvalidArgumentException('II_PUBLIC_TRANSPORT_BOUND');
             if ($response->status()!==200) {
                 $code=$response->status();
                 $reason=match(true){

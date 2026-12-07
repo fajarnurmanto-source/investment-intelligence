@@ -163,4 +163,29 @@ final class SecFundamentalArchiveTest extends TestCase {
   self::assertSame($r['report_sha256'],$s->historicalSecRegression($u->id,'AAPL@XNAS','MARKET_HISTORY','2025-07-01','2025-11-19','2025-11-21',['buy_bps'=>10,'sell_bps'=>30])['report_sha256']);
   Http::assertSentCount(3);$this->travelBack();
  }
+
+ public function test_sec_oversize_without_content_length_and_access_denial_are_contained():void{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-07 12:00:00','UTC'));
+  $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+  // A chunked/unknown-length oversized response must be stopped by the
+  // streaming byte limit, not by Content-Length or JSON validation.
+  $oversize=str_repeat('x',\App\Services\SecOfficialCompanyFactsService::MAX_BYTES+1);
+  Http::preventStrayRequests();Http::fake(['https://data.sec.gov/*'=>Http::sequence()
+      ->push($oversize,200,['Content-Type'=>'application/json'])->push('',401)]);
+  unset($oversize);
+  $s=app(SecFundamentalArchive::class);
+  $a=$s->acquire($u->id,'320193','research@example.com');
+  self::assertSame('RETRY',$a['status']);self::assertSame('SEC_RESPONSE_SIZE',$a['reason']);
+  self::assertDatabaseCount('ii_sec_fundamental_archives',0);
+  self::assertSame('WAIT',$s->acquire($u->id,'789019','research@example.com')['status']);
+  Http::assertSentCount(1);
+  $this->travel(1)->days();$this->travel(1)->seconds();
+  $b=$s->acquire($u->id,'789019','research@example.com');
+  self::assertSame('ACCESS_DENIED',$b['status']);self::assertSame('SEC_HTTP_401',$b['reason']);
+  self::assertSame('WAIT',$s->acquire($u->id,'320193','research@example.com')['status']);
+  self::assertDatabaseCount('ii_sec_fundamental_archives',0);
+  Http::assertSentCount(2);$this->travelBack();
+ }
 }
