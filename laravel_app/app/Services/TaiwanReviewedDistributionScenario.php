@@ -15,7 +15,8 @@ final class TaiwanReviewedDistributionScenario
             'scope'=>'ONE_REVIEWED_EVENT_CONDITIONAL_ENTITLEMENT_MARK_NOT_REALIZED_OR_VERIFIED_TOTAL_RETURN',
             'previous_date'=>'2009-07-14','ex_date'=>'2009-07-15','reported_record_date'=>'2009-07-21',
             'reported_distribution_date'=>'2009-08-11','date_source_url'=>'https://investor.tsmc.com/english/dividends/2008',
-            'date_reviewed_on'=>'2026-12-09','cost_assumptions'=>$costs,'observations'=>0,
+            'date_reviewed_on'=>'2026-12-08', // UTC date of the reviewed issuer page (Dec9 WIB)
+           'cost_assumptions'=>$costs,'observations'=>0,
             'source_hashes'=>[],'issuer_manifest_sha256'=>null,'result'=>null,
             'price_basis_verified'=>false,'calendar_verified'=>false,'historical_identity_verified'=>false,
             'full_action_coverage_verified'=>false,'payment_verified'=>false,'stock_delivery_verified'=>false,

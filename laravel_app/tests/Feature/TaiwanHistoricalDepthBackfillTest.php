@@ -38,7 +38,10 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   $a=['date'=>'2009-07-14','stock_id'=>'2330','open'=>100,'max'=>110,'min'=>95,'close'=>100,'Trading_Volume'=>1000];
   $b=['date'=>'2009-07-15','stock_id'=>'2330','open'=>96,'max'=>100,'min'=>95,'close'=>96,'Trading_Volume'=>1000];
   $store([$b]);self::assertSame('HOLD_EVENT_OBSERVED_DATE_PAIR',$s->inspect($owner,$costs)['status']);
+  // The live runner was still Dec8 UTC while the local review was Dec9 WIB.
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 21:41:01','UTC'));
   $store([$a,$b]);$r=$s->inspect($owner,$costs);
+  self::assertSame('2026-12-08',$r['date_reviewed_on']);
   self::assertSame('CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED',$r['status']);
   self::assertSame('2009-08-11',$r['reported_distribution_date']);
   self::assertEqualsWithDelta(-4,$r['result']['price_only_change_pct'],1e-12);

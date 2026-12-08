@@ -481,6 +481,12 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_SCENARIO')==='true'&&
        'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
        'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE','II_PROBE_FINMIND_MATCHED_PANEL']),true)){
     $id='FINMIND_COMBINED_DISTRIBUTION:2330:2009-07';$month='2009-07';
+    // Prior exact checkpoint121 acquired successfully but failed local
+    // review-date parity at 21:41:01 UTC. Preserve its one-minute
+    // successful acquisition cooldown across disposable CI databases.
+    if(now('UTC')->toDateTimeString()<'2026-12-08 21:42:02'){
+        $receipt($id,'NOT_RUN_PRIOR_SUCCESS_COOLDOWN',['requests'=>0]);
+    }else{
     $w=app(\App\Services\GlobalResearchWarehouse::class);
     $known=array_column($w->latestTaiwan($owner)['rows'],'identity');
     if(array_diff(['2330@XTAI','0050@XTAI'],$known)||\App\Services\FinMindDatedRecovery::providerStop()){
@@ -498,12 +504,17 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_SCENARIO')==='true'&&
             if($a['requests']!==1||$r['observations']!==$a['observations']||$r!==$s->inspect($owner,$costs)||
                 $fm->run($owner,'2330',$month)['requests']!==0||$r['total_return_verified']||$r['price_basis_verified']||
                 $r['predictive_admitted']||$r['trading_authorized']||$r['requests']!==0)
-                throw new RuntimeException('II_LIVE_DISTRIBUTION_SCENARIO_PARITY');
+                {
+                    $receipt($id,'HOLD_SCENARIO_PARITY',['requests'=>$a['requests'],'archive_observations'=>$a['observations'],
+                        'review_status'=>$r['status'],'review_observations'=>$r['observations']]);
+                    throw new RuntimeException('II_LIVE_DISTRIBUTION_SCENARIO_PARITY');
+                }
             $receipt($id,$r['status']==='CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED'?
                 'REAL_ARCHIVE_CONDITIONAL_ENTITLEMENT_MARK_NOT_TOTAL_RETURN_CERTIFIED':'SOURCE_ARCHIVE_STORED_EVENT_REVIEW_HOLD',
                 ['requests'=>1,'reuse_requests'=>0,'review'=>$r]);
         }else $receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
         $research->disable($owner);$bulk->enable($owner,false);
+    }
     }
 }else $receipt('FINMIND_COMBINED_DISTRIBUTION:2330:2009-07','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
