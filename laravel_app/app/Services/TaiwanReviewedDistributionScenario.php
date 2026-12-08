@@ -6,7 +6,7 @@ namespace App\Services;
  * ex-date close, NOT assumed delivered or immediately sellable. */
 final class TaiwanReviewedDistributionScenario
 {
-    public const METHOD='II_TAIWAN_REVIEWED_DISTRIBUTION_SCENARIO_V2';
+    public const METHOD='II_TAIWAN_REVIEWED_DISTRIBUTION_SCENARIO_V3';
     public function inspect(int $owner,array $costs):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))
             throw new \InvalidArgumentException('II_DISTRIBUTION_SCENARIO_OWNER');
@@ -77,6 +77,10 @@ final class TaiwanReviewedDistributionScenario
             'hypothetical_cash_component_pct'=>$hypothesis['cash_component_net_pct'],
             'cash_or_stock_received_on_ex_date_assumed'=>false,
             'settlement_and_actual_tax_not_verified'=>true];
+        $base['reference_review']=app(FinMindDistributionReference::class)->inspect($owner,(float)$a['close'],
+            $base['result']['theoretical_ex_right_reference_before_tick_rounding']);
+        // Keep the hypothetical arithmetic visible, but explicitly expose
+        // any contradictory reference; no admission or automatic adjustment.
         $report=['status'=>'CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED']+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }

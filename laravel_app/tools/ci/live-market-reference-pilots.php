@@ -526,4 +526,30 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_SCENARIO')==='true'&&
     }
     }
 }else $receipt('FINMIND_COMBINED_DISTRIBUTION:2330:2009-07','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+// Exact new reference endpoint only, no repeated July price acquisition.
+if(getenv('II_PROBE_FINMIND_DISTRIBUTION_REFERENCE')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
+       'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE','II_PROBE_FINMIND_MATCHED_PANEL',
+       'II_PROBE_FINMIND_DISTRIBUTION_SCENARIO']),true)){
+    $id='FINMIND_DISTRIBUTION_REFERENCE:2330:2009-07-15';
+    // Prior July price acquisition observed 2026-12-08 22:18:57 UTC.
+    if(now('UTC')->toDateTimeString()<'2026-12-08 22:19:58'||\App\Services\FinMindDatedRecovery::providerStop())
+        $receipt($id,'NOT_RUN_PROVIDER_COOLDOWN',['requests'=>0]);
+    else{
+        $s=app(\App\Services\FinMindDistributionReference::class);
+        $source=\App\Services\FinMindDistributionReference::SOURCE;$key=\App\Services\FinMindDistributionReference::ID;
+        $a=$archive->acquire($owner,$source,$key);
+        if($a['status']!=='STORED')$receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason','failure_stage','http_status'])));
+        else{
+            $r=$s->inspect($owner);$reuse=$archive->acquire($owner,$source,$key);
+            if($a['requests']!==1||$reuse['status']!=='ALREADY_STORED'||$reuse['requests']!==0||
+                $r['source_sha256']!==$a['source_sha256']||$r['requests']!==0||$r!==$s->inspect($owner)||
+                $r['price_basis_verified']||$r['total_return_verified']||$r['trading_authorized'])
+                throw new RuntimeException('II_LIVE_DISTRIBUTION_REFERENCE_PARITY');
+            $receipt($id,$r['reported']!==null?'REAL_SOURCE_REFERENCE_ARCHIVE_VERIFIED_NOT_BASIS_CERTIFIED':'SOURCE_REPORTED_EMPTY_NOT_NO_EVENT',
+                ['requests'=>1,'reuse_requests'=>0,'review'=>$r]);
+        }
+    }
+}else $receipt('FINMIND_DISTRIBUTION_REFERENCE:2330:2009-07-15','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

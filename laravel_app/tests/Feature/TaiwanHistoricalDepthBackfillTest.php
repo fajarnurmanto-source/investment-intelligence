@@ -66,6 +66,39 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner,$costs)['status']);
   Http::assertNothingSent();$this->travelBack();
  }
+ public function test_exact_distribution_reference_reuses_archive_and_preserves_basis_uncertainty():void{
+  $owner=$this->setupOwner();
+  app()->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+  $class=\App\Services\FinMindDistributionReference::class;$source=$class::SOURCE;$id=$class::ID;$url=$class::spec($id)['url'];
+  $s=app($class);$archive=app(\App\Services\ExtendedMarketHistory::class);
+  $event=['date'=>'2009-07-15','stock_id'=>'2330','before_price'=>100,'after_price'=>96.5,
+    'stock_and_cache_dividend'=>3.5,'stock_or_cache_dividend'=>'權息','max_price'=>103,
+    'min_price'=>90,'open_price'=>96.5,'reference_price'=>96.5];
+  $raw=json_encode(['status'=>200,'data'=>[$event]],JSON_THROW_ON_ERROR);
+  Http::preventStrayRequests();Http::fake([$url=>Http::response($raw,200)]);
+  self::assertSame('MISSING_LOCAL_REFERENCE',$s->inspect($owner)['status']);
+  $a=$archive->acquire($owner,$source,$id);self::assertSame('STORED',$a['status']);
+  self::assertSame(1,$a['requests']);self::assertSame(1,$a['observations']);
+  self::assertSame('COOLDOWN',\App\Services\FinMindDatedRecovery::providerStop());
+  $r=$s->inspect($owner,100.0,96.51);
+  self::assertSame('REPORTED_PREVIOUS_CLOSE_AGREES_NOT_BASIS_CERTIFIED',$r['status']);
+  self::assertSame(0.0,$r['previous_close_difference']);
+  self::assertEqualsWithDelta(-.01,$r['reference_minus_unrounded_formula'],1e-10);
+  self::assertFalse($r['reference_is_traded_close']);self::assertFalse($r['price_basis_verified']);
+  self::assertSame('HOLD_REPORTED_PREVIOUS_CLOSE_DIFFERENCE',$s->inspect($owner,99.0,96.51)['status']);
+  self::assertNull($archive->read($owner,$source,$id,'2026-12-09'));
+  $reuse=$archive->acquire($owner,$source,$id);self::assertSame('ALREADY_STORED',$reuse['status']);self::assertSame(0,$reuse['requests']);
+  foreach([$url.'&token=x',str_replace('2330','2303',$url),str_replace('2009-07-15','2009-07-16',$url)] as $bad){
+   try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$bad));self::fail('unqualified reference URL');}
+   catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  }
+  $bad=$event;$bad['date']='2009-07-16';
+  try{$class::normalize($id,json_encode(['status'=>200,'data'=>[$bad]],JSON_THROW_ON_ERROR));self::fail('wrong event');}
+  catch(\RuntimeException $e){self::assertSame('II_FINMIND_REFERENCE_IDENTITY_DATE',$e->getMessage());}
+  DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$source,'identity'=>$id])->update(['source_url'=>$url.'&unexpected=1']);
+  self::assertSame('HOLD_REFERENCE_INTEGRITY',$s->inspect($owner)['status']);
+  Http::assertSentCount(1);$this->travelBack();
+ }
  public function test_distribution_acquisition_lease_and_terminal_archive_read_are_distinct():void{
   $owner=$this->setupOwner();
   app()->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
