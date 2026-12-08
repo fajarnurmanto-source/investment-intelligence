@@ -92,10 +92,21 @@ final class FinMindHistoryFallback
    (clone $t)->updateOrInsert($key,['status'=>'PENDING','next_attempt_at'=>now('UTC')->addMinute(),'updated_at'=>now('UTC')]);
    try{
     $raw=app(GlobalProviderTransport::class)->publicBytes($url,1048576);
-    $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);
+    try{$j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);}
+    catch(\JsonException $parse){
+     try{app(MonthlySourceRejectionEvidence::class)->record($owner,'FINMIND',$code,$month,$raw,'II_SOURCE_JSON_INVALID');}
+     catch(\Throwable){\Illuminate\Support\Facades\Log::warning('II_MONTH_REJECTION_RECORD_FAILED',['provider'=>'FINMIND','code'=>$code,'month'=>$month]);}
+     throw $parse;
+    }
     if(in_array($j['status']??null,[400,401,402,403],true)) throw new \RuntimeException('II_FINMIND_COST');
     if(($j['status']??null)===429)throw new \RuntimeException('II_FINMIND_QUOTA');
-    $rows=$this->normalize($raw,$code,$month);
+    try{$rows=$this->normalize($raw,$code,$month);}
+    catch(\Throwable $parse){
+     $reason=preg_match('/^II_FINMIND_[A-Z_]{1,60}$/D',$parse->getMessage())?$parse->getMessage():'II_SOURCE_JSON_INVALID';
+     try{app(MonthlySourceRejectionEvidence::class)->record($owner,'FINMIND',$code,$month,$raw,$reason);}
+     catch(\Throwable){\Illuminate\Support\Facades\Log::warning('II_MONTH_REJECTION_RECORD_FAILED',['provider'=>'FINMIND','code'=>$code,'month'=>$month]);}
+     throw $parse;
+    }
     // Separate archive: never promote alternative prices into the official TWSE table.
     (clone $t)->where($key)->update(['status'=>'STORED','raw_base64'=>base64_encode($raw),'source_sha256'=>hash('sha256',$raw),'source_url'=>$url,'rights_reference'=>self::RIGHTS,'observations'=>count($rows),'updated_at'=>now('UTC')]);
     return ['status'=>'STORED','requests'=>1,'observations'=>count($rows),'provider'=>'FINMIND','official'=>false,'trading_authorized'=>false];

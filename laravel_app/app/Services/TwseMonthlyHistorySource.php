@@ -92,7 +92,14 @@ final class TwseMonthlyHistorySource
                         if(strlen($raw)>1048576) throw new \RuntimeException('II_TWSE_MONTH_SIZE');
                     }
                 } finally {$stream->close();}
-                $r=$this->normalize($raw,$code,$month);
+                try{$r=$this->normalize($raw,$code,$month);}
+                catch(\Throwable $parse){
+                    // Capture only complete HTTP200 body after bounded read.
+                    $reason=preg_match('/^II_TWSE_MONTH_[A-Z_]{1,60}$/D',$parse->getMessage())?$parse->getMessage():'II_SOURCE_JSON_INVALID';
+                    try{app(MonthlySourceRejectionEvidence::class)->record($owner,'TWSE',$code,$month,$raw,$reason);}
+                    catch(\Throwable){\Illuminate\Support\Facades\Log::warning('II_MONTH_REJECTION_RECORD_FAILED',['provider'=>'TWSE','code'=>$code,'month'=>$month]);}
+                    throw $parse;
+                }
                 DB::transaction(function()use($key,$owner,$code,$r,$raw,$url){
                     $id=DB::table('ii_twse_monthly_receipts')->where($key)->value('id');
                     foreach($r['rows'] as $row){
