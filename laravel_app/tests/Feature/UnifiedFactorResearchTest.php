@@ -326,5 +326,14 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertSame('INSUFFICIENT_SAME_BASIS_PEERS',$purged['instruments']['RAW']['status']);
   self::assertNull($purged['calendar_cluster_diagnostics']['effective_sample_size']);
   self::assertSame(['adjusted'],array_keys($purged['calendar_cluster_diagnostics']['basis_groups']));
+  $baseRows=[];$purgedRows=[];
+  $m->invokeArgs($s,[$panels,60,$cost,false,&$baseRows]);
+  $m->invokeArgs($s,[$panels,60,$cost,true,&$purgedRows]);
+  $cmp=(new \ReflectionMethod($s,'matchedPeerChronology'))->invoke($s,$baseRows,$purgedRows);
+  self::assertSame(count($purgedRows),$cmp['matched_windows']);
+  self::assertSame(count($baseRows)-count($purgedRows),$cmp['baseline_only_windows']);
+  self::assertGreaterThan(0,$cmp['matched_windows']);
+  self::assertEqualsWithDelta(0,$cmp['instruments']['A']['metrics']['ZERO']['anchor_minus_purged_mae_pp'],1e-12);
+  self::assertFalse($cmp['predictive_admitted']);
  }
 }

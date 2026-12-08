@@ -58,6 +58,71 @@ final class ScientificDecisionStatistics
         return ['method'=>'HOLM','family_size'=>$m,'alpha'=>0.05,'tests'=>$adjusted,
             'validity'=>'CONDITIONAL_ON_VALID_INDIVIDUAL_P_VALUES'];
     }
+    /** Paired moving-block resampling of chronological quarter-level loss
+     * differences. Fixed block lengths and deterministic local RNG; no circular
+     * wrap, no bridging missing quarters, no fitted block length or retuning.
+     * Quantiles are empirical resample sensitivity, NOT a confidence interval:
+     * stationarity, representativeness, independent issuers and an untouched
+     * test are not established. All columns use the same sampled time indices. */
+    public function pairedQuarterBlocks(array $quarters):array {
+        $n=count($quarters);
+        if(!array_is_list($quarters)||$n>240)throw new \InvalidArgumentException('II_STATS_BLOCK_SCOPE');
+        $metrics=['zero_minus_ridge_mae_pp','mean_minus_ridge_mae_pp'];
+        $previous=null;$gaps=[];$values=[];
+        foreach($quarters as $r){
+            if(!is_array($r)||!is_string($r['outcome_quarter']??null)||
+                !preg_match('/^([0-9]{4})-Q([1-4])$/D',$r['outcome_quarter'],$m))
+                throw new \InvalidArgumentException('II_STATS_BLOCK_QUARTER');
+            $index=(int)$m[1]*4+(int)$m[2]-1;
+            if($previous!==null){
+                if($index<=$previous)throw new \InvalidArgumentException('II_STATS_BLOCK_ORDER');
+                if($index!==$previous+1)$gaps[]=$r['outcome_quarter'];
+            }
+            $previous=$index;
+            foreach($metrics as $metric){
+                if(!$this->finite($r[$metric]??null))throw new \InvalidArgumentException('II_STATS_BLOCK_VALUE');
+                $values[$metric][]=(float)$r[$metric];
+            }
+        }
+        $base=['contract'=>'II_PAIRED_QUARTER_BLOCKS_V1','method'=>'NONCIRCULAR_MOVING_BLOCK_BOOTSTRAP',
+            'quarters'=>$n,'gap_starts'=>$gaps,'fixed_block_lengths_quarters'=>[2,4],
+            'replicates_per_length'=>1024,'seed'=>20261208,'quantile_method'=>'NEAREST_RANK',
+            'scope'=>'CONDITIONAL_POST_HOC_RESAMPLE_SENSITIVITY_NOT_CONFIDENCE_INTERVAL',
+            'independence_verified'=>false,'effective_sample_size'=>null,'p_value'=>null,
+            'confidence_interval'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
+        if($gaps)return ['status'=>'HOLD_NONCONTIGUOUS_QUARTERS','scenarios'=>[]]+$base;
+        if($n<12)return ['status'=>'INSUFFICIENT_QUARTERS','scenarios'=>[]]+$base;
+        $scenarios=[];
+        foreach([2,4] as $length){
+            $rng=new \Random\Randomizer(new \Random\Engine\Mt19937(20261208));
+            $draws=array_fill_keys($metrics,[]);$drawHash=hash_init('sha256');
+            for($rep=0;$rep<1024;$rep++){
+                $sum=array_fill_keys($metrics,0.0);$indices=[];
+                while(count($indices)<$n){
+                    $start=$rng->getInt(0,$n-$length);
+                    for($k=0;$k<$length&&count($indices)<$n;$k++)$indices[]=$start+$k;
+                }
+                // Seal exact paired index sequence for repeatability.
+                hash_update($drawHash,implode(',',$indices).';');
+                foreach($indices as $i)foreach($metrics as $m)$sum[$m]+=$values[$m][$i];
+                foreach($metrics as $m)$draws[$m][]=$sum[$m]/$n;
+            }
+            $summary=[];
+            foreach($metrics as $m){
+                $v=$draws[$m];sort($v,SORT_NUMERIC);
+                $quantile=fn(float $p)=>$v[max(0,(int)ceil($p*count($v))-1)];
+                $lo=$quantile(.025);$hi=$quantile(.975);
+                $summary[$m]=['original_equal_quarter_mean_pp'=>array_sum($values[$m])/$n,
+                    'resample_q025_pp'=>$lo,'resample_median_pp'=>$quantile(.5),'resample_q975_pp'=>$hi,
+                    'positive_resample_fraction'=>count(array_filter($v,fn($x)=>$x>0))/count($v),
+                    'sign_sensitivity'=>$lo>0?'ALL_CENTRAL_RESAMPLES_POSITIVE':($hi<0?'ALL_CENTRAL_RESAMPLES_NEGATIVE':'CENTRAL_RANGE_INCLUDES_ZERO')];
+            }
+            $scenarios[]=['block_length_quarters'=>$length,'overlapping_source_blocks'=>$n-$length+1,
+                'draw_indices_sha256'=>hash_final($drawHash),'metrics'=>$summary];
+        }
+        return ['status'=>'DESCRIPTIVE_BLOCK_RESAMPLING_ONLY','scenarios'=>$scenarios]+$base;
+    }
+
     /** Fixed probability bins, never fitted on evaluation outcomes.
      * Descriptive reliability only; no independence or calibration guarantee. */
     public function reliability(array $pairs):array {

@@ -552,9 +552,11 @@ final class UnifiedFactorResearch
                 $panels[$id]=['basis'=>$a['source_price_basis'],'rows'=>$panel['rows'],'source_sha256'=>$a['source_sha256'],
                     'candidate_windows'=>$panel['candidate_windows']];
             }
-            $baseline=$this->pinnedPeerPanel($panels,$horizon,$costs);
-            $purged=$this->pinnedPeerPanel($panels,$horizon,$costs,true);
-            $studies[]=$baseline+['purged_feature_window_challenger'=>$purged];
+            $baselineRows=[];$purgedRows=[];
+            $baseline=$this->pinnedPeerPanel($panels,$horizon,$costs,false,$baselineRows);
+            $purged=$this->pinnedPeerPanel($panels,$horizon,$costs,true,$purgedRows);
+            $studies[]=$baseline+['purged_feature_window_challenger'=>$purged,
+                'matched_chronology_comparison'=>$this->matchedPeerChronology($baselineRows,$purgedRows)];
         }
         return ['contract'=>'II_PINNED_CROSS_SECTIONAL_V1','scope'=>'POST_HOC_LEAVE_ONE_ISSUER_OUT_CHRONOLOGICAL_PEER_RESEARCH',
             'from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'studies'=>$studies,
@@ -563,7 +565,47 @@ final class UnifiedFactorResearch
             'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
-    private function pinnedPeerPanel(array $panels,int $horizon,array $costs,bool $purgeFeatureWindow=false):array{
+    /** Compare training chronology only on identical matured target windows.
+     * Never compare unmatched aggregate MAE or choose a winner from this
+     * reused test. Preserve per-issuer and basis separation. */
+    private function matchedPeerChronology(array $baseline,array $purged):array{
+        $lookup=[];$groups=[];$matched=0;
+        foreach($baseline as $v){
+            $key=$v['identity'].':'.$v['issue_sha256'];
+            if(isset($lookup[$key]))throw new \RuntimeException('II_PEER_MATCH_DUPLICATE');
+            $lookup[$key]=$v;
+        }
+        foreach($purged as $v){
+            $key=$v['identity'].':'.$v['issue_sha256'];$a=$lookup[$key]??null;
+            if(!$a||$a['basis']!==$v['basis']||$a['date']!==$v['date']||$a['end']!==$v['end']||
+                $a['actual']!==$v['actual'])throw new \RuntimeException('II_PEER_MATCH_SCOPE');
+            unset($lookup[$key]);$matched++;
+            $g=&$groups[$v['identity']];
+            if(!isset($g))$g=['price_basis'=>$v['basis'],'matched_windows'=>0,'loss_sums'=>[]];
+            $g['matched_windows']++;
+            foreach(['ZERO','MEAN','TECH_RIDGE'] as $m){
+                $g['loss_sums'][$m]['baseline']=($g['loss_sums'][$m]['baseline']??0.0)+abs($v['actual']-$a['predictions'][$m]);
+                $g['loss_sums'][$m]['purged']=($g['loss_sums'][$m]['purged']??0.0)+abs($v['actual']-$v['predictions'][$m]);
+            }
+            unset($g);
+        }
+        ksort($groups,SORT_STRING);
+        foreach($groups as &$g){
+            $g['metrics']=[];
+            foreach($g['loss_sums'] as $m=>$v){
+                $a=$v['baseline']/$g['matched_windows'];$b=$v['purged']/$g['matched_windows'];
+                $g['metrics'][$m]=['anchor_maturity_mae_pp'=>$a,'feature_purged_mae_pp'=>$b,'anchor_minus_purged_mae_pp'=>$a-$b];
+            }
+            unset($g['loss_sums']);
+        }unset($g);
+        return ['contract'=>'II_MATCHED_PEER_CHRONOLOGY_V1','status'=>$matched?'MATCHED_EXPLORATORY_ONLY':'NO_MATCHED_OUTCOMES',
+            'baseline_matured_windows'=>count($baseline),'purged_matured_windows'=>count($purged),'matched_windows'=>$matched,
+            'baseline_only_windows'=>count($lookup),'instruments'=>$groups,
+            'scope'=>'IDENTICAL_TARGET_WINDOWS_REUSED_HOLDOUT_NO_MODEL_SELECTION',
+            'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+
+    private function pinnedPeerPanel(array $panels,int $horizon,array $costs,bool $purgeFeatureWindow=false,?array &$matchedRows=null):array{
         $reports=[];$pool=[];$paired=[];
         $fields=self::HISTORICAL_TECH;
         foreach($panels as $id=>$p)foreach($p['rows'] as $v)$pool[]=$v+['identity'=>$id,'basis'=>$p['basis']];
@@ -608,7 +650,7 @@ final class UnifiedFactorResearch
             $resolved=array_values(array_filter($records,fn($v)=>$v['actual']!==null));
             foreach($resolved as $v){
                 $x=$by[$v['issue_sha256']];
-                $paired[]=['identity'=>$id,'basis'=>$p['basis'],'date'=>$v['date'],'end'=>$x['end'],
+                $paired[]=['identity'=>$id,'basis'=>$p['basis'],'issue_sha256'=>$v['issue_sha256'],'date'=>$v['date'],'end'=>$x['end'],
                     'actual'=>$v['actual'],'predictions'=>$v['predictions']];
             }
             $metrics=[];
@@ -625,6 +667,7 @@ final class UnifiedFactorResearch
                 'audit_sha256'=>hash('sha256',json_encode($audit,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
                 'audit_examples'=>array_slice($audit,-3),'predictive_admitted'=>false];
         }
+        if($matchedRows!==null)$matchedRows=$paired;
         return ['horizon_observations'=>$horizon,'training_min_rows'=>self::MIN_TRAIN,'training_min_distinct_peers'=>3,
             'exploratory_min_disjoint_calendar_intervals'=>12,'minimum_matched_evaluation'=>self::MIN_TRAIN,
             'independence_verified'=>false,'effective_sample_size'=>null,'target_issuer_excluded_from_training'=>true,

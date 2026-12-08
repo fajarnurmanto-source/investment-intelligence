@@ -56,7 +56,8 @@ final class PairedCalendarResearchDiagnostics
             }
             $out[$basis]=['matched_rows'=>$total,'distinct_issuers'=>count($issuers),'outcome_quarters'=>$n,
                 'multi_issuer_quarters'=>count(array_filter($clusters,fn($q)=>$q['issuer_count']>1)),
-                'clusters'=>$clusters,'sensitivity'=>$sensitivity];
+                'clusters'=>$clusters,'sensitivity'=>$sensitivity,
+                'moving_block_resampling'=>app(ScientificDecisionStatistics::class)->pairedQuarterBlocks($clusters)];
         }
         return ['contract'=>'II_PAIRED_CALENDAR_DIAGNOSTICS_V1',
             'scope'=>'MATCHED_MATURED_FORECAST_ERRORS_EQUAL_ISSUER_WITHIN_OUTCOME_QUARTER_THEN_EQUAL_QUARTER',
