@@ -32,12 +32,13 @@ final class TaiwanIssuerDividendEvidence
 
     public function inspect(string $identity,string $from,string $to,array $rows):array
     {
-        if($identity!=='2330@XTAI'||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to)
+        if(!in_array($identity,['2330@XTAI','2303@XTAI'],true)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to)
             throw new \InvalidArgumentException('II_ISSUER_DIVIDEND_SCOPE');
-        $raw=file_get_contents(resource_path('data/tsmc-reviewed-dividend-facts-v1.json'));
+        $umc=$identity==='2303@XTAI';
+        $raw=file_get_contents(resource_path('data/'.($umc?'umc':'tsmc').'-reviewed-dividend-facts-v1.json'));
         $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
-        if($m['contract']!=='II_TSMC_REVIEWED_COMMON_SHARE_DIVIDEND_FACTS_V1'||$m['identity']!==$identity||
-            $m['currency']!=='TWD'||count($m['rows'])!==11||!UnifiedHistoricalMarketData::date($m['reviewed_on']))
+        if($m['contract']!==($umc?'II_UMC_REVIEWED_COMMON_SHARE_DIVIDEND_FACTS_V1':'II_TSMC_REVIEWED_COMMON_SHARE_DIVIDEND_FACTS_V1')||$m['identity']!==$identity||
+            $m['currency']!=='TWD'||count($m['rows'])!==($umc?10:11)||!UnifiedHistoricalMarketData::date($m['reviewed_on']))
             throw new \RuntimeException('II_ISSUER_DIVIDEND_MANIFEST');
         $base=['status'=>'NOT_YET_REVIEWED','source_url'=>$m['source_url'],'reviewed_on'=>$m['reviewed_on'],
             'manifest_sha256'=>hash('sha256',$raw),'scope'=>$m['scope'],'events'=>[],'known_event_dates'=>[],
@@ -57,7 +58,23 @@ final class TaiwanIssuerDividendEvidence
                 'price_on_ex_date_present'=>isset($prices[$day]),'price_source_sha256'=>$prices[$day]['source_sha256']??null,
                 'status'=>'ISSUER_REPORTED_DISTRIBUTION_NOT_ALL_ACTIONS_VERIFIED'];
         }
-        return array_replace($base,['status'=>$events?'REVIEWED_ISSUER_EVENTS':'NO_REVIEWED_EVENT_IN_RANGE_NOT_ZERO_DISTRIBUTION',
+        $out=array_replace($base,['status'=>$events?'REVIEWED_ISSUER_EVENTS':'NO_REVIEWED_EVENT_IN_RANGE_NOT_ZERO_DISTRIBUTION',
             'events'=>$events,'known_event_dates'=>array_column($events,'ex_date')]);
+        if($umc){
+            // A reported payment-year absence is not an exhaustive
+            // corporate-action calendar or an inferred zero total return.
+            if($m['reported_no_distribution_years']!==[2009]||count($m['other_action_leads'])!==1)
+                throw new \RuntimeException('II_ISSUER_DIVIDEND_FACT');
+            $out['reported_no_distribution_years']=array_values(array_filter($m['reported_no_distribution_years'],
+                fn($year)=>$from<=$year.'-12-31'&&$to>=$year.'-01-01'));
+            $lead=$m['other_action_leads'][0];
+            if($lead['kind']!=='CAPITAL_REDUCTION'||!UnifiedHistoricalMarketData::date($lead['reported_effective_date'])||
+                $lead['new_per_old']!==null||$lead['cash_per_old']!==null)
+                throw new \RuntimeException('II_ISSUER_ACTION_LEAD');
+            $out['other_action_leads']=$lead['reported_effective_date']>=$from&&$lead['reported_effective_date']<=$to?[$lead]:[];
+            $out['distribution_year_basis']='PAYMENT_YEAR_NOT_FISCAL_EARNINGS_YEAR';
+            $out['other_action_coverage_verified']=false;
+        }
+        return $out;
     }
 }

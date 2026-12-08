@@ -53,6 +53,27 @@ final class HistoricalNetHoldingTest extends TestCase
         self::assertFalse($r['predictive_admitted']);
     }
 
+    public function test_umc_payment_year_dividend_and_capital_reduction_remain_distinct():void{
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
+        $s=app(TaiwanIssuerDividendEvidence::class);
+        $r=$s->inspect('2303@XTAI','1999-01-01','2009-12-31',[]);
+        self::assertCount(10,$r['events']);self::assertSame('1999-06-22',$r['events'][0]['ex_date']);
+        self::assertEqualsWithDelta(1.15,$r['events'][0]['new_per_old'],1e-12);
+        self::assertSame('2008-08-08',$r['events'][9]['ex_date']);
+        self::assertEqualsWithDelta(1.045,$r['events'][9]['new_per_old'],1e-12);
+        self::assertEqualsWithDelta(.75,$r['events'][9]['cash_per_old'],1e-12);
+        self::assertSame([2009],$r['reported_no_distribution_years']);
+        self::assertSame('PAYMENT_YEAR_NOT_FISCAL_EARNINGS_YEAR',$r['distribution_year_basis']);
+        self::assertSame('2007-08-07',$r['other_action_leads'][0]['reported_effective_date']);
+        self::assertNull($r['other_action_leads'][0]['new_per_old']);self::assertNull($r['other_action_leads'][0]['cash_per_old']);
+        self::assertFalse($r['other_action_coverage_verified']);self::assertFalse($r['full_action_coverage_verified']);
+        $year=$s->inspect('2303@XTAI','2009-01-01','2009-12-31',[]);
+        self::assertSame([2009],$year['reported_no_distribution_years']);self::assertSame([],$year['events']);
+        self::assertSame([],$year['other_action_leads']);self::assertFalse($year['price_basis_verified']);
+        self::assertFalse($year['predictive_admitted']);
+        $this->travelBack();
+    }
+
     public function test_reviewed_issuer_events_preserve_separate_share_and_cash_terms():void{
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 00:00:00','UTC'));
         $s=app(TaiwanIssuerDividendEvidence::class);

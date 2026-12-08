@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Schema;
  * unchanged input never appends a duplicate receipt. No model computation. */
 final class TaiwanMatchedPanelFeedback
 {
-    public const METHOD='II_TAIWAN_MATCHED_PANEL_FEEDBACK_V1';
+    public const METHOD='II_TAIWAN_MATCHED_PANEL_FEEDBACK_V2';
     private function scope():array{
         return ['method'=>self::METHOD,'panel_method'=>TaiwanMatchedHistoricalPanel::METHOD,
             'identities'=>['2330@XTAI','2303@XTAI'],'from'=>'2009-01-01','to'=>'2009-12-31','source'=>'FINMIND'];
@@ -77,7 +77,9 @@ final class TaiwanMatchedPanelFeedback
                 $horizons=[];
                 foreach($p['horizons'] as $h=>$v)$horizons[$h]=[
                     'aligned_candidate_windows_delta'=>$v['aligned_candidate_windows']-$previous['horizons'][$h]['aligned_candidate_windows'],
-                    'known_anchor_action_affected_windows_delta'=>$v['known_anchor_action_affected_windows']-$previous['horizons'][$h]['known_anchor_action_affected_windows']];
+                    'known_anchor_action_affected_windows_delta'=>$v['known_anchor_action_affected_windows']-$previous['horizons'][$h]['known_anchor_action_affected_windows'],
+                    'known_companion_action_affected_windows_delta'=>$v['known_companion_action_affected_windows']-$previous['horizons'][$h]['known_companion_action_affected_windows'],
+                    'known_either_action_affected_windows_delta'=>$v['known_either_action_affected_windows']-$previous['horizons'][$h]['known_either_action_affected_windows']];
                 $delta=['prior_receipt_id'=>(int)$prior->id,'shared_dates_delta'=>$p['shared_dates']-$previous['shared_dates'],
                     'largest_aligned_run_delta'=>$p['largest_aligned_run']-$previous['largest_aligned_run'],
                     'horizons'=>$horizons,'scope'=>'COVERAGE_CHANGE_ONLY_NOT_PERFORMANCE_CHANGE'];

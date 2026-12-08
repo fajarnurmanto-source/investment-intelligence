@@ -78,6 +78,10 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         self::assertSame(count($dates),$b['largest_aligned_run']);
         self::assertSame(intdiv(count($dates)-21,5),$b['horizons'][5]['aligned_candidate_windows']);
         self::assertGreaterThan(0,$b['horizons'][5]['known_anchor_action_affected_windows']);
+        self::assertSame([2009],$b['companion_reported_no_distribution_years']);
+        self::assertFalse($b['companion_full_action_coverage_verified']);
+        self::assertSame(0,$b['horizons'][5]['known_companion_action_affected_windows']);
+        self::assertSame($b['horizons'][5]['known_anchor_action_affected_windows'],$b['horizons'][5]['known_either_action_affected_windows']);
         self::assertNotSame($a['input_sha256'],$b['input_sha256']);
         self::assertSame($b,$s->inspect($owner));self::assertFalse($b['price_basis_verified']);
         $this->store($owner,'2303',$dates,$dates[20]);

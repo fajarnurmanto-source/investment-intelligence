@@ -6,7 +6,7 @@ namespace App\Services;
  * No imputation, price splicing, synthetic return, fitted model, or PIT write. */
 final class TaiwanMatchedHistoricalPanel
 {
-    public const METHOD='II_TAIWAN_MATCHED_PANEL_V1';
+    public const METHOD='II_TAIWAN_MATCHED_PANEL_V2';
     public function inspect(int $owner):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))
             throw new \InvalidArgumentException('II_MATCHED_TAIWAN_OWNER');
@@ -31,9 +31,15 @@ final class TaiwanMatchedHistoricalPanel
         }
         if(!$a||!$b)return ['status'=>'MISSING_LOCAL_PAIR']+$base;
         $issuer=app(TaiwanIssuerDividendEvidence::class)->inspect('2330@XTAI',$base['from'],$base['to'],$a);
-        $base['input_sha256']=hash('sha256',json_encode([self::METHOD,$a,$b,$issuer],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
+        $companion=app(TaiwanIssuerDividendEvidence::class)->inspect('2303@XTAI',$base['from'],$base['to'],$b);
+        $base['input_sha256']=hash('sha256',json_encode([self::METHOD,$a,$b,$issuer,$companion],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         $base['issuer_dividend_manifest_sha256']=$issuer['manifest_sha256'];
         $base['known_anchor_event_dates']=$issuer['known_event_dates'];
+        $base['companion_dividend_manifest_sha256']=$companion['manifest_sha256'];
+        $base['known_companion_event_dates']=$companion['known_event_dates'];
+        $base['companion_reported_no_distribution_years']=$companion['reported_no_distribution_years']??[];
+        $base['companion_action_review_status']=$companion['status'];
+        $base['companion_full_action_coverage_verified']=false;
         $left=array_column($a,null,'date');$right=array_column($b,null,'date');
         $shared=array_keys(array_intersect_key($left,$right));sort($shared,SORT_STRING);
         $base['shared_dates']=count($shared);$base['left_only_dates']=count($a)-count($shared);$base['right_only_dates']=count($b)-count($shared);
@@ -62,20 +68,22 @@ final class TaiwanMatchedHistoricalPanel
             $base['runs'][]=['from'=>$r[0],'to'=>$r[$n-1],'observations'=>$n];
         }
         foreach([5,10,20,60] as $h){
-            $windows=0;$affected=0;
+            $windows=0;$affected=0;$companionAffected=0;$either=0;
             foreach($runs as $r){
                 $n=count($r);
                 // Same 21-observation feature warmup and non-overlapping
                 // outcome stride as the existing research replay.
                 for($i=20;$i+$h<$n;$i+=$h){
                     $windows++;
-                    foreach($issuer['known_event_dates'] as $day)if($day>=$r[$i-20]&&$day<=$r[$i+$h]){
-                        $affected++;break;
-                    }
+                    $hasAnchor=false;$hasCompanion=false;
+                    foreach($issuer['known_event_dates'] as $day)if($day>=$r[$i-20]&&$day<=$r[$i+$h]){$hasAnchor=true;break;}
+                    foreach($companion['known_event_dates'] as $day)if($day>=$r[$i-20]&&$day<=$r[$i+$h]){$hasCompanion=true;break;}
+                    $affected+=(int)$hasAnchor;$companionAffected+=(int)$hasCompanion;$either+=(int)($hasAnchor||$hasCompanion);
                 }
             }
             $base['horizons'][$h]=['horizon_observations'=>$h,'aligned_candidate_windows'=>$windows,
-                'known_anchor_action_affected_windows'=>$affected,'other_windows_not_certified_clean'=>$windows-$affected,
+                'known_anchor_action_affected_windows'=>$affected,'known_companion_action_affected_windows'=>$companionAffected,
+                'known_either_action_affected_windows'=>$either,'other_windows_not_certified_clean'=>$windows-$either,
                 'optimistic_largest_run_additional_observations_fitted'=>max(0,21+81*$h-$base['largest_aligned_run']),
                 'optimistic_largest_run_additional_observations_adaptive'=>max(0,21+122*$h-$base['largest_aligned_run']),
                 'minimum_distinct_training_peers'=>3,'available_other_issuers'=>1,

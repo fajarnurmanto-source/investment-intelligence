@@ -1,0 +1,94 @@
+{
+  "contract": "II_UMC_REVIEWED_COMMON_SHARE_DIVIDEND_FACTS_V1",
+  "identity": "2303@XTAI",
+  "currency": "TWD",
+  "reviewed_on": "2026-12-09",
+  "source_url": "https://www.umc.com/en/IR_Stock/dividend_information",
+  "scope": "ISSUER_REPORTED_PAYMENT_YEAR_ORDINARY_SHARE_DISTRIBUTIONS_NOT_FULL_ACTION_CALENDAR",
+  "rows": [
+    {
+      "period": "1999",
+      "ex_date": "1999-06-22",
+      "stock_shares_per_old": 0.15,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2000",
+      "ex_date": "2000-05-10",
+      "stock_shares_per_old": 0.2,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2001",
+      "ex_date": "2001-07-13",
+      "stock_shares_per_old": 0.15,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2002",
+      "ex_date": "2002-08-05",
+      "stock_shares_per_old": 0.15,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2003",
+      "ex_date": "2003-07-15",
+      "stock_shares_per_old": 0.040100000000000004,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2004",
+      "ex_date": "2004-07-13",
+      "stock_shares_per_old": 0.08,
+      "cash_per_old": 0,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2005",
+      "ex_date": "2005-08-02",
+      "stock_shares_per_old": 0.1029261,
+      "cash_per_old": 0.1029,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2006",
+      "ex_date": "2006-08-02",
+      "stock_shares_per_old": 0.01022853,
+      "cash_per_old": 0.40914120000000004,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2007",
+      "ex_date": "2007-07-10",
+      "stock_shares_per_old": 0,
+      "cash_per_old": 0.7,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    },
+    {
+      "period": "2008",
+      "ex_date": "2008-08-08",
+      "stock_shares_per_old": 0.045,
+      "cash_per_old": 0.75,
+      "reference_url": "https://www.umc.com/en/IR_Stock/dividend_information"
+    }
+  ],
+  "reported_no_distribution_years": [
+    2009
+  ],
+  "other_action_leads": [
+    {
+      "kind": "CAPITAL_REDUCTION",
+      "reported_effective_date": "2007-08-07",
+      "approximate_reduction_pct": 30,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312510100488/d20f.htm",
+      "scope": "ISSUER_REPORTED_EFFECTIVE_DATE_NOT_EX_TRADING_DATE_OR_EXACT_CONSIDERATION",
+      "new_per_old": null,
+      "cash_per_old": null
+    }
+  ]
+}
