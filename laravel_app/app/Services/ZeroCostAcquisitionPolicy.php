@@ -7,7 +7,8 @@ use Psr\Http\Message\RequestInterface;
 /** Deny by default at the Laravel HTTP transport boundary. No account-based
  * API is currently proven to have a hard zero-charge entitlement.
  * Gemini is separately permitted only for an owner-approved free-project
- * dispatch with an exact one-shot capability; no general POST exception. */
+ * dispatch with an exact one-shot capability. OpenFIGI has a separate
+ * credential-free exact public mapping request; no general POST exception. */
 class ZeroCostAcquisitionPolicy
 {
     public function assertAllowed(RequestInterface $request): void
@@ -18,6 +19,10 @@ class ZeroCostAcquisitionPolicy
         $query = $uri->getQuery();
         if (CloudEvidenceProviders::isEndpoint((string)$uri)) {
             app(CloudEvidenceDispatchPermit::class)->consume($request);
+            return;
+        }
+        if ((string)$uri===OpenFigiPairSource::URL){
+            OpenFigiPairSource::assertRequest($request);
             return;
         }
         if ($request->getMethod() !== 'GET' || $uri->getScheme() !== 'https'
@@ -47,11 +52,36 @@ class ZeroCostAcquisitionPolicy
         }
         if ($host==='www.bls.gov'&&$query===''&&preg_match('#^/news\.release/archives/cpi_(\d{2})(\d{2})(\d{4})\.htm$#D',$path,$m)
             && UnifiedHistoricalMarketData::date($m[3].'-'.$m[1].'-'.$m[2]) && $m[3].'-'.$m[1].'-'.$m[2]>='2015-01-01' && $m[3].'-'.$m[1].'-'.$m[2]<gmdate('Y-m-d'))return;
+        foreach(array_keys(BlsCpiSeriesSource::SERIES) as $id)if((string)$uri===BlsCpiSeriesSource::url($id))return;
+        if(GleifIsinIssuerSource::allowed((string)$uri))return;
         if ((string)$uri===MarketHistoryRawPilot::URL) return;
         if ((string)$uri===TwseDailySource::URL) return;
         if ($host==='data-api.ecb.europa.eu') {
             if (EcbReferenceRates::allowed((string)$uri)) return;
             throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
+        }
+        if ((string)$uri===FinMindHistoryFallback::monthlyUrl('2303','2009-12')&&FinMindHistoryFallback::universePilot('2303','2009-12')) return;
+        foreach(UmcCapitalReductionBackfill::MONTHS as $month){
+            if ((string)$uri!==FinMindHistoryFallback::monthlyUrl('2303',$month))continue;
+            if(FinMindHistoryFallback::reductionPilot('2303',$month))return;
+            $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->value('user_id');
+            if($owner>0&&app(UmcCapitalReductionBackfill::class)->dispatchAllowed($owner,'2303',$month))return;
+        }
+        if($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&
+            preg_match('/^dataset=TaiwanStockPrice&data_id=(2303)&start_date=(2009-[0-9]{2})-01&end_date=\2-([0-9]{2})$/D',$query,$companion)&&
+            TaiwanCompanionBackfill::scope($companion[1],$companion[2])&&
+            (string)$uri===FinMindHistoryFallback::monthlyUrl($companion[1],$companion[2])){
+            $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->value('user_id');
+            if($owner>0&&app(TaiwanCompanionBackfill::class)->dispatchAllowed($owner,$companion[1],$companion[2]))return;
+        }
+        if ((string)$uri===FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id=2330&start_date=2009-12-01&end_date=2009-12-31'
+            &&FinMindHistoryFallback::pre2010Pilot('2330','2009-12')) return;
+        if ($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&
+            preg_match('/^dataset=TaiwanStockPrice&data_id=(2330)&start_date=([0-9]{4}-[0-9]{2})-01&end_date=\2-([0-9]{2})$/D',$query,$depth)&&
+            FinMindHistoryFallback::depthScope($depth[1],$depth[2])&&
+            (string)$uri===FinMindHistoryFallback::monthlyUrl($depth[1],$depth[2])) {
+            $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->value('user_id');
+            if($owner>0&&FinMindHistoryFallback::depthDispatchAllowed($owner,$depth[1],$depth[2]))return;
         }
         if ($host==='api.finmindtrade.com' && $path==='/api/v4/data' && preg_match('/^dataset=TaiwanStockPrice&data_id=[0-9]{4}&start_date=([0-9]{4}-[0-9]{2})-01&end_date=([0-9]{4}-[0-9]{2})-([0-9]{2})$/D',$query,$m) && $m[1]===$m[2]) { $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$m[1].'-01'); if ($d && $d->format('Y-m')===$m[1] && $d->format('t')===$m[3] && $m[1]>='2010-01' && $m[1]<now('Asia/Taipei')->format('Y-m')) return; }
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/afterTrading/STOCK_DAY' && preg_match('/^date=[0-9]{6}01&stockNo=[0-9]{4}&response=json$/D',$query)) return;
@@ -60,15 +90,25 @@ class ZeroCostAcquisitionPolicy
         foreach (HistoricalReferenceArchive::sources() as $source) if ((string)$uri===$source['url']) return;
         if (BulkMarketArchive::allowedUrl((string)$uri)) return;
         if ($host==='fred.stlouisfed.org' && $path==='/graph/fredgraph.csv' && str_starts_with($query,'id=') && isset(ExtendedMarketHistory::FRED[substr($query,3)])) return;
+        if (SecDailyFilingIndex::allowed((string)$uri)) return;
         if ((string)$uri===OfficialMarketReferenceArchive::SEC_URL) return;
         if ((string)$uri===IssuerReferenceProfiles::TWSE_URL) return;
         if ((string)$uri===TwseIncomeEvidence::URL) return;
         if ((string)$uri===TwseBalanceEvidence::URL) return;
         if ((string)$uri===TwseMonthlyRevenueEvidence::URL) return;
+        if ((string)$uri===TwseDividendDistributions::URL) return;
+        if (FinMindDividendHistory::allowed((string)$uri)) return;
+        if (FinMindRevenueHistory::allowed((string)$uri)) return;
+        if (FinMindDistributionReference::allowed((string)$uri)) return;
+        if (FinMindTradingCalendar::allowed((string)$uri)) return;
         if ((string)$uri===TwseIndexObservation::URL) return;
         if ((string)$uri===TwseDailyIndexCloses::URL) return;
         if ((string)$uri===TwseMaterialNotices::URL) return;
-        if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS],true)) return;
+        if ((string)$uri===TwseTradingSchedule::URL) return;
+        if ($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&preg_match('/^dataset=TaiwanStockPrice&data_id=([0-9]{4})&start_date=([0-9]{4}-[0-9]{2}-[0-9]{2})&end_date=\2$/D',$query,$m)) {
+            if (UnifiedHistoricalMarketData::date($m[2])&&$m[2]>='2010-01-01'&&$m[2]<now('UTC')->toDateString()) return;
+        }
+        if (in_array((string)$uri,[CorporateLifecycleSources::TWSE_ACTIONS,CorporateLifecycleSources::TWSE_DELISTINGS,CorporateLifecycleSources::TWSE_LISTINGS],true)) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='data.sec.gov' && $query==='' && preg_match('#^/submissions/CIK([0-9]{10})-submissions-[0-9]{3,6}\.json$#D',$path,$m) && (int)$m[1]>0) return;
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/TAIEX/MI_5MINS_HIST'

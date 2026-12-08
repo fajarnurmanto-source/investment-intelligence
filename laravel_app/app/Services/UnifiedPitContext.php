@@ -18,6 +18,69 @@ final class UnifiedPitContext
         $d=\DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',$time,new \DateTimeZone('UTC'));
         return $d&&$d->format('Y-m-d H:i:s')===$time&&$time<$cutoff.' 00:00:00';
     }
+    private function numeric(mixed $v):?float{
+        return is_numeric($v)&&is_finite((float)$v)?(float)$v:null;
+    }
+    private function ratio(mixed $a,mixed $b):?float{
+        $a=$this->numeric($a);$b=$this->numeric($b);
+        return $a!==null&&$b!==null&&$b>0&&is_finite($a/$b)?round(100*$a/$b,8):null;
+    }
+    /** Use each official source's own reporting period. No mixing monetary
+     * bases, annualization, or backdating a subsequently downloaded archive. */
+    private function taiwanFactors(array $payload,string $cutoff):array{
+        $values=[];$periods=[];$evidence=[];
+        $specs=[
+            'twse_income_evidence'=>['SOURCE_REPORTED_PERIOD_RESEARCH_ONLY','income'],
+            'twse_balance_evidence'=>['SOURCE_REPORTED_BALANCE_RESEARCH_ONLY','balance'],
+            'twse_revenue_evidence'=>['SOURCE_REPORTED_MONTH_RESEARCH_ONLY','revenue']
+        ];
+        foreach($specs as $key=>[$status,$type]){
+            $r=$payload[$key]??null;
+            if(!$r||$r['status']!==$status)continue;
+            $row=$r['row'];$v=$row['values'];
+            if(!$this->known($r['locally_observed_at'],$cutoff)||$row['report_date']>=$cutoff||
+                !preg_match('/^[a-f0-9]{64}$/D',(string)$r['source_sha256'])||$row['identity']!==$payload['identity'])throw new \RuntimeException('II_PIT_CONTEXT_TWSE_FACTOR_LINEAGE');
+            $period=$type==='revenue'?$row['month_reported']:($row['fiscal_year_reported'].'-Q'.$row['quarter_reported']);
+            $derived=match($type){
+                'income'=>['twse_gross_margin_pct'=>$this->ratio($v['gross_profit_reported'],$v['revenue_reported']),
+                    'twse_operating_margin_pct'=>$this->ratio($v['operating_profit_reported'],$v['revenue_reported']),
+                    'twse_net_margin_pct'=>$this->ratio($v['net_income_reported'],$v['revenue_reported'])],
+                'balance'=>['twse_liabilities_assets_pct'=>$this->ratio($v['total_liabilities_reported'],$v['total_assets_reported']),
+                    'twse_current_assets_liabilities_pct'=>$this->ratio($v['current_assets_reported'],$v['current_liabilities_reported'])],
+                'revenue'=>['twse_month_revenue_yoy_pct'=>$this->numeric($v['year_change_pct_reported']),
+                    'twse_month_revenue_mom_pct'=>$this->numeric($v['month_change_pct_reported']),
+                    'twse_cumulative_revenue_yoy_pct'=>$this->numeric($v['cumulative_change_pct_reported'])]
+            };
+            foreach($derived as $name=>$value){$values[$name]=$value;$periods[$name]=$period;$evidence[$name]=[
+                'source_url'=>$r['source_url'],'source_sha256'=>$r['source_sha256'],'locally_observed_at'=>$r['locally_observed_at'],
+                'report_date'=>$row['report_date'],'period_basis'=>$row['period_basis'],'profile_sha256'=>$r['current_profile_sha256']];}
+        }
+        return ['status'=>$values?'SOURCE_REPORTED_FACTORS_RESEARCH_ONLY':'MISSING','values'=>$values,'periods'=>$periods,'evidence'=>$evidence,
+            'original_filing_vintage_verified'=>false,'model_training_admitted'=>false,'requests'=>0];
+    }
+    /** Existing FRED archives are revised series. Local observation time is
+     * an upper bound on availability, not original publication time. */
+    private function crossAssetContext(int $owner,string $cutoff):array{
+        $series=[];
+        foreach(ExtendedMarketHistory::FRED+ExtendedMarketHistory::MACRO as $id=>$metadata){
+            $v=['status'=>'MISSING','value'=>null,'date'=>null,'source_sha256'=>null,'locally_observed_at'=>null,'metadata'=>$metadata];
+            try{
+                $r=app(ExtendedMarketHistory::class)->read($owner,'FRED',$id,$cutoff);
+                if($r){
+                    if(!$this->known($r['acquired_at'],$cutoff)||!preg_match('/^[a-f0-9]{64}$/D',(string)$r['source_sha256']))throw new \RuntimeException('II_PIT_CROSS_ASSET_LINEAGE');
+                    $rows=array_values(array_filter($r['rows'],fn($x)=>$x['date']<$cutoff));
+                    if($rows){
+                        $last=end($rows);
+                        $v=array_replace($v,['status'=>'LOCALLY_OBSERVED_REVISED_SERIES','value'=>$last['value'],'date'=>$last['date'],
+                            'source_sha256'=>$r['source_sha256'],'locally_observed_at'=>$r['acquired_at'],
+                            'age_days'=>(new \DateTimeImmutable($last['date']))->diff(new \DateTimeImmutable($cutoff))->days]);
+                    }
+                }
+            }catch(\Throwable){$v['status']='SOURCE_REVIEW_REQUIRED';}
+            $series[$id]=$v;
+        }
+        return ['series'=>$series,'original_release_vintage_verified'=>false,'model_training_admitted'=>false,'requests'=>0];
+    }
     public function build(int $owner,int $snapshotId,array $refs=[]):array{
         $this->owner($owner);
         if(!array_is_list($refs)||count($refs)>20)throw new \InvalidArgumentException('II_PIT_CONTEXT_REFS');
@@ -87,6 +150,51 @@ final class UnifiedPitContext
                     }
                 }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_BALANCE_REVIEW';}
             }
+            if(str_ends_with($identity,'@XTAI')){
+                try{
+                    $tw=app(TwseMonthlyRevenueEvidence::class)->inspect($owner,$identity,$cutoff);
+                    if($tw['status']==='SOURCE_REPORTED_MONTH_RESEARCH_ONLY')$payload['twse_revenue_evidence']=$tw;
+                }catch(\Throwable){$payload['issues'][]='HOLD_TWSE_REVENUE_REVIEW';}
+                try{$payload['twse_reported_factors']=$this->taiwanFactors($payload,$cutoff);}
+                catch(\Throwable){$payload['issues'][]='HOLD_TWSE_FACTOR_REVIEW';}
+                // Alternative historical monthly revenue is kept separate from
+                // official TWSE figures; actual local cutoff governs availability.
+                try{
+                    if(preg_match('/^([0-9]{4})@XTAI$/D',$identity,$fm)){
+                        $v=app(FinMindRevenueHistory::class)->inspect($owner,$fm[1],$cutoff);
+                        if($v['status']==='LOCALLY_OBSERVED_REVENUE_HISTORY'){
+                            $rows=$v['rows'];unset($v['rows']);
+                            $v['latest_row']=end($rows);$v['observations']=count($rows);
+                            $payload['finmind_revenue_context']=$v;
+                        }
+                    }
+                }catch(\Throwable){$payload['issues'][]='HOLD_FINMIND_REVENUE_REVIEW';}
+                // Announced ex-date information only, not realized payment or
+                // a retrospective dividend-study outcome in the feature set.
+                try{
+                    $a=$p['market']['anchor'];$m=$p['market']['evidence'];$history=null;
+                    if($a&&$m&&$a['date']===$p['to']&&$this->known($a['locally_observed_at'],$cutoff)){
+                        $history=['as_of'=>$cutoff,'series'=>[['source'=>$p['selected_source'],'currency'=>$m['currency'],
+                            'integrity'=>'RAW_HASH_VERIFIED','close'=>$a['close'],'last_date'=>$a['date'],
+                            'last_source_sha256'=>$a['source_sha256'],'price_basis'=>$m['price_basis']]]];
+                    }
+                    $cal=app(TwseDividendDistributions::class)->calendar($owner,$identity,$cutoff,$history);
+                    if($cal['source_sha256']!==null&&!$this->known($cal['observed_at'],$cutoff))throw new \RuntimeException('II_PIT_DIVIDEND_LINEAGE');
+                    $payload['dividend_announcement_context']=$cal;
+                }catch(\Throwable){$payload['issues'][]='HOLD_DIVIDEND_ANNOUNCEMENT_REVIEW';}
+            }
+            if($fundamental!==null){
+                try{
+                    $h=app(SecFundamentalArchive::class)->filingHistory($owner,$e['cik'],$cutoff,$cutoff);
+                    if(!$h||$h['source_sha256']!==$e['source_sha256']||$h['locally_observed_at']!==$e['locally_observed_at']||
+                        $h['information_mode']!=='LOCAL_OBSERVATION_BEFORE_FILING_CUTOFF'||!$h['temporal_observation_recorded'])
+                        throw new \RuntimeException('II_PIT_SEC_HISTORY_LINEAGE');
+                    $payload['sec_filing_context']=array_intersect_key($h,array_flip(['contract','cik','source_url','source_sha256','filing_before',
+                        'locally_observed_at','archive_as_of','information_mode','latest_as_filed','observations','excluded_conflicting_groups',
+                        'publication_vintage_verified','model_training_admitted','predictive_admitted','trading_authorized']));
+                }catch(\Throwable){$payload['issues'][]='HOLD_SEC_FILING_HISTORY_REVIEW';}
+            }
+            $payload['cross_asset_context']=$this->crossAssetContext($owner,$cutoff);
             $json=$this->json($payload);$hash=hash('sha256',$json);
             DB::table('ii_pit_context_packages')->insertOrIgnore(['user_id'=>$owner,'snapshot_id'=>$snapshotId,'context_sha256'=>$hash,'payload'=>$json,'created_at'=>now('UTC')]);
             return $this->read($owner,(int)DB::table('ii_pit_context_packages')->where(['user_id'=>$owner,'context_sha256'=>$hash])->value('id'));

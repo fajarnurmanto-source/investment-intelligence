@@ -82,4 +82,53 @@ final class TwseBulkBackfillTest extends TestCase {
   self::assertDatabaseCount('ii_twse_bulk_jobs',9);
   Http::assertSentCount(1);
  }
+
+ public function test_release_calendar_enrolls_missing_months_only_in_enabled_tsmc_research_scope():void{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  $rows=[];foreach(['2330','0050'] as $code)$rows[]=['Date'=>'20261207','Code'=>$code,'Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000'];
+  app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+  app(\App\Services\TwseResearchContinuity::class)->enable($u->id,'2330@XTAI','0050@XTAI');
+  $s=app(TwseBulkBackfill::class);
+  $s->seed($u->id,'2026-07','2026-07',1,['2330']);
+  DB::table('ii_twse_bulk_jobs')->where(['code'=>'2330','month'=>'2026-07'])->update(['status'=>'NEEDS_REVIEW','attempts'=>8]);
+  Http::preventStrayRequests();Http::fake([TwseMonthlyHistorySource::URL.'*'=>Http::response(['stat'=>'OK','title'=>'2026 2330 Fixture','fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],'data'=>[['115/11/02','1,000','105,000','100','110','95','105','+5','1']]],200)]);
+  self::assertSame('DISABLED',$s->tick($u->id)['status']);self::assertDatabaseCount('ii_twse_bulk_jobs',1);
+  $s->enable($u->id,true);
+  $v=$s->tick($u->id);
+  self::assertSame('OFFICIAL_STORED',$v['status']);
+  self::assertSame(24,DB::table('ii_twse_bulk_jobs')->where('code','2330')->count());
+  self::assertSame(4,DB::table('ii_twse_bulk_jobs')->where('code','0050')->count());
+  self::assertSame('NEEDS_REVIEW',DB::table('ii_twse_bulk_jobs')->where(['code'=>'2330','month'=>'2026-07'])->value('status'));
+  self::assertSame(8,(int)DB::table('ii_twse_bulk_jobs')->where(['code'=>'2330','month'=>'2026-07'])->value('attempts'));
+  Http::assertSentCount(1);$this->travelBack();
+ }
+
+ public function test_provider_access_denial_defers_other_months_without_consuming_attempts():void{
+  $u=User::factory()->create(['ii_research_role'=>'analyst']);
+  DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+  $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-08 12:00:00','UTC'));
+  app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20261207','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+  Http::preventStrayRequests();
+  $raw=['stat'=>'OK','title'=>'2025 2330 Fixture','fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],'data'=>[['114/02/03','1,000','105,000','100','110','95','105','+5','1']]];
+  Http::fake([TwseMonthlyHistorySource::URL.'*'=>Http::sequence()->push('',403)->push($raw,200)]);
+  $source=app(TwseMonthlyHistorySource::class);
+  $denied=$source->run($u->id,'2330','2025-01');
+  self::assertSame('WAIT_ACCESS',$denied['status']);self::assertSame('II_TWSE_MONTH_ACCESS_DENIED',$denied['reason']);
+  $wait=$source->run($u->id,'2330','2025-02');
+  self::assertSame('WAIT',$wait['status']);self::assertSame(0,$wait['requests']);
+  $q=app(TwseBulkBackfill::class);$q->seed($u->id,'2025-02','2025-02',1,['2330']);$q->enable($u->id,true);
+  $key=['user_id'=>$u->id,'code'=>'2330','month'=>'2025-02'];
+  DB::table('ii_twse_bulk_jobs')->where($key)->update(['attempts'=>7]);
+  self::assertSame('WAIT',$q->tick($u->id)['status']);
+  $job=DB::table('ii_twse_bulk_jobs')->where($key)->first();
+  self::assertSame(7,(int)$job->attempts);self::assertSame($wait['next_attempt_at'],$job->next_attempt_at);
+  self::assertSame('IDLE',$q->tick($u->id)['status']);Http::assertSentCount(1);
+  $this->travel(1)->days();$this->travel(1)->seconds();
+  self::assertSame('OFFICIAL_STORED',$q->tick($u->id)['status']);
+  self::assertSame(8,(int)DB::table('ii_twse_bulk_jobs')->where($key)->value('attempts'));
+  self::assertSame('ALREADY_STORED',$source->run($u->id,'2330','2025-02')['status']);
+  Http::assertSentCount(2);$this->travelBack();
+ }
 }

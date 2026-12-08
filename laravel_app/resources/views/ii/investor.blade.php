@@ -49,13 +49,13 @@
 <nav class="steps evidence-nav" aria-label="Navigasi bukti emiten"><a href="#market-evidence">Harga</a><a href="#financial-evidence">Fundamental</a><a href="#issuer-news">Pengumuman dan berita</a><a href="#index-evidence">Indeks pasar</a><a href="#reaction">Analisis peristiwa</a></nav>
 <p class="boundary">ABSTAIN · Belum ada expected net return yang dapat dipertanggungjawabkan. Bukti di bawah bersifat penelitian, bukan valuasi atau prediksi tervalidasi.</p>
 @foreach($detail['errors'] as $error)<p class="caption">{{ $error }}</p>@endforeach
-<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
+<p><a class="button" href="{{ route('ii.investor',array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity'],'export'=>'dossier'],$detail['reaction_selection']??[],$detail['dividends']['historical']['study']['cost_assumptions']??[])) }}">Unduh dossier riset emiten (JSON)</a></p>
 <p class="caption">Untuk penelitian pribadi lokal; dievaluasi ulang saat diunduh, bukan salinan historis layar ini. Hak penggunaan sumber tetap berlaku. Tidak ada izin redistribusi atau pelatihan model.</p>
 <details class="panel" @if($caseErrors->isNotEmpty()) open @endif><summary>Simpan sebagai kasus riset</summary>
 <p class="caption">Simpan evaluasi lokal terbaru beserta hipotesis Anda. Hasil tidak diperbarui diam-diam; kasus bukan rekomendasi investasi.</p>
 <form method="POST" action="{{ route('ii.investor.save-case') }}">
 @csrf
-@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[],$detail['dividends']['historical']['study']['cost_assumptions']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
 <div class="field"><label for="case-title">Judul penelitian</label><input id="case-title" name="title" required maxlength="120" value="{{ $caseForm['title']??('Riset '.$detail['candidate']['identity']) }}"></div>
 <div class="field"><label for="case-thesis">Hipotesis atau pertanyaan penelitian (opsional)</label><textarea id="case-thesis" name="thesis" maxlength="1000" rows="3">{{ $caseForm['thesis']??'' }}</textarea></div>
 <button type="submit">Simpan kasus riset</button>
@@ -73,8 +73,176 @@
 <details><summary>Jejak bukti</summary><p class="caption">{{ $s['price_basis'] }} · {{ $s['integrity'] }}</p><p class="caption hash">{{ $s['last_source_sha256']??'Hash tidak tersedia pada baris' }}</p><p class="caption">Diamati lokal: {{ $s['locally_observed_at']??'Tidak tersedia' }}</p></details>
 @empty<p>Belum ada seri lokal pada rentang dan cutoff ini.</p>@endforelse
 @if($detail['history']['source_errors'])<p class="caption">Sebagian sumber perlu diperiksa. Seri tidak digabungkan.</p>@endif
+@if(!empty($detail['history']['overlap_review']['pairs']))
+<details><summary>Perbandingan konsistensi antarseri</summary>
+<p class="caption">Perbandingan nilai yang dilaporkan pada tanggal yang sama, bukan verifikasi kesetaraan basis harga, identitas atau independensi sumber. Tidak memilih harga kanonik dan tidak menggabungkan seri.</p>
+@foreach($detail['history']['overlap_review']['pairs'] as $pair)
+<p><strong>{{ implode(' / ',$pair['sources']) }}</strong> · {{ $pair['shared_dates'] }} tanggal bersama<br>
+<span class="caption">{{ ['REPORTED_VALUE_DIFFERENCE'=>'Ada perbedaan nilai yang dilaporkan','REPORTED_VALUES_AGREE'=>'Nilai yang dilaporkan sama','NO_OVERLAP'=>'Tidak ada tanggal bersama','CURRENCY_NOT_COMPARABLE'=>'Mata uang berbeda','BASIS_NOT_COMPARABLE'=>'Basis harga berbeda'][$pair['status']]??'Perlu pemeriksaan' }}. @if($pair['reported_difference_dates']!==null){{ $pair['reported_difference_dates'] }} tanggal berbeda. @endif</span></p>
+@foreach($pair['examples'] as $example)<p class="caption">{{ $example['date'] }} · {{ implode(', ',$example['fields']) }}</p>@endforeach
+@endforeach
+</details>
+@endif
+@if(!empty($detail['history']['isin_issuer_evidence']))
+@php($gleif=$detail['history']['isin_issuer_evidence'])
+<details><summary>Pemetaan ISIN dan LEI emiten</summary>
+<p>ISIN {{ $gleif['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip pemetaan belum tersedia','NO_MATCH_REPORTED'=>'Tidak ada hasil menurut sumber','CURRENT_ISSUER_RELATION_ONLY'=>'Relasi emiten saat diamati','AMBIGUOUS_ISSUER_RELATION'=>'Lebih dari satu kandidat emiten','ATTESTED_ISSUER_DISAGREEMENT'=>'Berbeda dengan identitas emiten yang diatestasi'][$gleif['status']]??'Perlu pemeriksaan' }}</p>
+<p class="caption">Kaitan ticker–ISIN berasal dari atestasi pemilik; GLEIF melaporkan relasi ISIN–LEI saat diamati, bukan bukti riwayat pencatatan atau kesinambungan sekuritas.</p>
+@foreach($gleif['rows'] as $row)<p>{{ $row['legal_name'] }} · LEI {{ $row['lei'] }}<br><span class="caption">{{ $row['legal_jurisdiction_reported'] }} · {{ $row['entity_status_reported'] }} · {{ $row['registration_status_reported'] }}</span></p>@endforeach
+@if(!empty($gleif['change_review']))
+<p class="caption">Riwayat lokal: {{ $gleif['change_review']['distinct_content_versions'] }} versi arsip · {{ $gleif['change_review']['total_observations'] }} observasi. @if($gleif['change_review']['review_required']) Perubahan material relasi ISIN–LEI; perlu pemeriksaan, bukan bukti tanggal perubahan efektif. @else {{ ['SINGLE_OBSERVED_VERSION'=>'Satu versi teramati','STABLE_OBSERVED_MAPPING'=>'Pemetaan sama pada observasi berulang','CONTEXT_VARIATION_ONLY'=>'Perubahan konteks yang dilaporkan','REPRESENTATION_VARIATION_ONLY'=>'Perubahan representasi arsip saja'][$gleif['change_review']['status']]??'Perlu pemeriksaan' }}. @endif</p>
+@endif
+@if($gleif['source_sha256'])<p class="caption">Diamati {{ $gleif['observed_at'] }} UTC · {{ $gleif['rights_reference'] }}</p><p class="caption hash">{{ $gleif['source_sha256'] }}</p>@endif
+</details>
+@endif
+@foreach(['figi_pair_evidence','figi_composite_evidence'] as $figiKey)
+@if(!empty($detail['history'][$figiKey]))
+@php($figi=$detail['history'][$figiKey])
+<details><summary>{{ $figi['query_scope']==='EXACT_MIC'?'Pemeriksaan ticker–ISIN melalui FIGI':'Referensi FIGI komposit AS' }}</summary>
+<p>{{ $figi['identity']??($figi['ticker'].' · US composite') }} · {{ $figi['isin'] }} · {{ ['NO_LOCAL_MAPPING'=>'Arsip belum tersedia','CURRENT_PAIR_CORROBORATED'=>'Kedua permintaan menghasilkan FIGI yang sama','CURRENT_COMPOSITE_PAIR_CORROBORATED'=>'FIGI komposit konsisten; bukan bukti MIC','NO_MATCH_REPORTED'=>'Salah satu permintaan tidak menghasilkan kandidat','DISJOINT_FIGI_CANDIDATES'=>'Kandidat FIGI berbeda','AMBIGUOUS_FIGI_CANDIDATES'=>'Kandidat perlu diperiksa'][$figi['status']]??'Perlu pemeriksaan' }}</p>
+@foreach($figi['shared_figis'] as $id)<p class="caption">FIGI bersama: {{ $id }}</p>@endforeach
+<p class="caption">Kandidat ticker: {{ $figi['ticker_candidate_count'] }} · kandidat ISIN: {{ $figi['isin_candidate_count'] }}. {{ $figi['query_scope']==='EXACT_MIC'?'Ruang lingkup MIC yang sama.':'Kode komposit US, bukan MIC, domisili atau bursa pencatatan.' }} Tidak membuktikan riwayat pencatatan, status aktif atau kesinambungan identitas.</p>
+@if(!empty($figi['change_review']))
+<p class="caption">Riwayat lokal: {{ $figi['change_review']['distinct_content_versions'] }} versi arsip · {{ $figi['change_review']['total_observations'] }} observasi. @if($figi['change_review']['review_required']) Perubahan material kandidat FIGI; perlu pemeriksaan, bukan bukti tanggal perubahan efektif. @else {{ ['SINGLE_OBSERVED_VERSION'=>'Satu versi teramati','STABLE_OBSERVED_MAPPING'=>'Pemetaan sama pada observasi berulang','CONTEXT_VARIATION_ONLY'=>'Perubahan konteks yang dilaporkan','REPRESENTATION_VARIATION_ONLY'=>'Perubahan representasi arsip saja'][$figi['change_review']['status']]??'Perlu pemeriksaan' }}. @endif</p>
+@endif
+@if($figi['source_sha256'])<p class="caption">Diamati {{ $figi['observed_at'] }} UTC · <span class="hash">{{ $figi['source_sha256'] }}</span></p>@endif
+</details>
+@endif
+@endforeach
+@if(!empty($detail['historical_action_review']['series']))
+<details><summary>Pemeriksaan penyesuaian historis per seri</summary>
+<p class="caption">Memerlukan basis harga mentah, bukti identitas dan lifecycle, kalender, aksi korporasi, serta satuan kas yang sesuai. Perhitungan dari bukti yang diatestasi pemilik bukan total return terverifikasi independen.</p>
+@foreach($detail['historical_action_review']['series'] as $ar)
+<p><strong>{{ $ar['source'] }}</strong> · {{ $ar['from'] }}–{{ $ar['to'] }}<br>
+@if($ar['owner_attested_compounded_return']!==null)
+{{ number_format(100*$ar['owner_attested_compounded_return'],2,',','.') }}% · perhitungan riset teratestasi, {{ $ar['calculated_transitions'] }} transisi
+@else<span class="caption">{{ ['HOLD_REPORTED_PRICE_DISAGREEMENT'=>'Ada perbedaan harga yang perlu diperiksa','HOLD_PRICE_BASIS'=>'Basis harga belum memenuhi syarat','HOLD_IDENTITY_OR_LIFECYCLE'=>'Identitas atau lifecycle belum lengkap','HOLD_ISSUER_RELATION_REVIEW'=>'Relasi ISIN–LEI memerlukan pemeriksaan','HOLD_FIGI_PAIR_REVIEW'=>'Relasi ticker–ISIN perlu diperiksa','HOLD_MISSING_OR_CONFLICTING_COVERAGE'=>'Bukti kalender atau aksi belum lengkap / bertentangan','HOLD_CASH_CURRENCY'=>'Mata uang kas tidak terverifikasi','HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION'=>'Ada transisi yang tidak didukung','HOLD_ACTION_SESSION'=>'Tanggal aksi tidak cocok dengan sesi','INSUFFICIENT'=>'Observasi belum cukup','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$ar['status']]??'Perhitungan ditahan' }}</span>@endif
+</p>
+@endforeach
+</details>
+@endif
+@if(!empty($detail['linked_bulk']))
+<details><summary>Arsip konstituen global historis</summary>
+<p class="caption">Sampel arsip lama {{ $detail['linked_bulk']['from'] }}–{{ $detail['linked_bulk']['to'] }}. Tidak disambung dengan harga terkini. Ticker yang sama bukan bukti identitas historis.</p>
+@forelse($detail['linked_bulk']['candidates'] as $link)
+<p><strong>{{ $link['candidate'] }}</strong> · {{ $link['observations'] }} observasi · {{ ['OWNER_ATTESTED_LINK_RESEARCH_ONLY'=>'Kaitan teratestasi untuk riset','HOLD_IDENTITY_OR_LIFECYCLE'=>'Kaitan identitas atau lifecycle ditahan','NO_LOCAL_SERIES'=>'Arsip belum tersedia','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi pada rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$link['status']]??'Perlu pemeriksaan' }}.</p>
+@if($link['source_sha256'])<p class="caption hash">{{ $link['source_sha256'] }}</p>@endif
+@empty<p class="caption">{{ $detail['linked_bulk']['status']==='HOLD_MAPPING_INDEX_INCOMPLETE'?'Indeks referensi belum lengkap; pemeriksaan kaitan ditahan.':($detail['linked_bulk']['status']==='HOLD_MAPPING_SCAN_LIMIT'?'Batas pemeriksaan kaitan tercapai; tidak ada promosi identitas.':'Belum ada kaitan kandidat yang diatestasi pada rentang ini.') }}</p>@endforelse
+</details>
+@endif
+@if($detail['market_coverage'])
+@php($coverage=$detail['market_coverage'])
+<details><summary>Cakupan data dan kandidat pemulihan</summary>
+<p class="caption">{{ count($coverage['observed_index_dates']) }} tanggal indeks teramati dalam {{ $coverage['index_versions_examined'] }} versi arsip; bukan kalender perdagangan lengkap. {{ count($coverage['uncovered_observed_dates']) }} tanggal belum tercakup oleh seri harga terverifikasi pada cutoff.</p>
+@if($coverage['index_conflicts'])<p>Versi indeks atau jadwal perdagangan bertentangan pada sebagian tanggal; perlu peninjauan.</p>@foreach($coverage['index_conflicts'] as $date=>$reason)<p class="caption">{{ $date }} · {{ ['INDEX_VERSION_CONFLICT'=>'Nilai indeks berbeda','INDEX_SCHEDULE_CONFLICT'=>'Indeks teramati, tetapi jadwal resmi menyatakan tidak ada perdagangan','SCHEDULE_VERSION_CONFLICT'=>'Versi jadwal resmi bertentangan'][$reason]??'Perlu pemeriksaan' }}</p>@endforeach @endif
+@if(!empty($coverage['index_reference_errors'])||!empty($coverage['schedule_reference_errors']))<p>Arsip indeks atau jadwal perlu diperiksa; pemulihan otomatis ditahan.</p>@endif
+@foreach($coverage['uncovered_observed_dates'] as $gap)<p>{{ $gap['date'] }} · {{ ['NO_LOCAL_DAILY_ARCHIVE'=>'Arsip harian belum tersedia','ISSUER_NOT_IN_DAILY_SOURCE'=>'Kode tidak ada pada sumber harian','ROW_EXCLUDED_BY_VALIDATION'=>'Baris tidak lolos validasi','OBSERVED_AFTER_CUTOFF'=>'Arsip baru diamati setelah cutoff','VALID_ROW_AVAILABLE'=>'Baris ada, pembaca perlu diperiksa','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$gap['daily_status']]??'Perlu pemeriksaan' }}</p>@endforeach
+@foreach(($coverage['identity_recovery_holds']??[]) as $day=>$hold)<p class="caption">{{ $day }} · Pemulihan ditahan karena bukti identitas sekuritas atau lifecycle perlu diperiksa ({{ $hold['status'] }}).</p>@endforeach
+<p class="caption">{{ count($coverage['recovery_candidates']) }} kandidat pemulihan melalui sumber alternatif yang gratis dan berkuota. Belum tentu tersedia; pemulihan terpisah dari seri resmi, tanpa backdating. Membuka halaman tidak melakukan akuisisi.</p>
+@if($coverage['calendar_notice'])<p class="caption">Jadwal resmi tercatat {{ $coverage['calendar_notice']['first_date'] }}–{{ $coverage['calendar_notice']['last_date'] }} ({{ $coverage['calendar_notice']['entries'] }} entri; bukan bukti kalender lengkap).</p>@endif
+</details>
+@endif
 @else<p>Riwayat belum tersedia untuk diperiksa.</p>@endif
 </article>
+@if(!empty($detail['issuer_lifecycle']))
+<article><h3>Riwayat pencatatan dan tindakan korporasi</h3>
+<p class="caption">Bukti berdasarkan kode dalam maksimal lima observasi terakhir per sumber sebelum cutoff {{ $detail['issuer_lifecycle']['as_of'] }} UTC. Bukan verifikasi identitas historis, pelaksanaan tindakan, atau total return. Tidak menemukan catatan bukan berarti tidak ada kejadian.</p>
+@foreach($detail['issuer_lifecycle']['sources'] as $source=>$lifecycle)
+<details><summary>{{ ['TWSE_LISTINGS'=>'Pencatatan emiten','TWSE_DELISTINGS'=>'Penghapusan pencatatan','TWSE_ACTION_NOTICES'=>'Pengumuman aksi korporasi'][$source]??$source }} · {{ ['SOURCE_REPORTED_ONLY'=>'Bukti sumber tersedia','NO_MATCH_IN_BOUNDED_SAMPLE'=>'Tidak ditemukan dalam sampel','MISSING'=>'Arsip belum tersedia','REVIEW_REQUIRED'=>'Perlu pemeriksaan'][$lifecycle['status']]??'Perlu pemeriksaan' }}</summary>
+@foreach($lifecycle['rows'] as $entry)
+@php($lr=$entry['row'])
+<p><strong>{{ $lr['name'] }}</strong> · {{ ['LISTING_RECORD_REPORTED'=>'Catatan pencatatan','DELISTING_REPORTED'=>'Penghapusan pencatatan dilaporkan','DIVIDEND_NOTICE'=>'Pengumuman dividen','RIGHTS_NOTICE'=>'Pengumuman hak','COMBINED_NOTICE'=>'Pengumuman gabungan'][$lr['kind']]??'Bukti sumber' }}</p>
+@if($lr['kind']==='LISTING_RECORD_REPORTED')
+<p class="caption">Kolom ListingDate: {{ $lr['listing_date_field_reported']??'Tidak tersedia' }} · kolom ApprovedListingDate: {{ $lr['approved_listing_date_field_reported']??'Tidak tersedia' }}. Arti historis dan pelaksanaan belum terverifikasi.</p>
+@else
+<p class="caption">Tanggal menurut sumber: {{ $lr['effective_date']??$lr['announced_ex_date']??'Tidak tersedia' }}. Pelaksanaan belum terverifikasi.</p>
+@endif
+<p class="caption">Diamati lokal: {{ $entry['observed_at'] }} UTC</p><p class="caption hash">{{ $entry['archive_sha256'] }}</p>
+@endforeach
+<p class="caption">{{ $lifecycle['matched_distinct_rows'] }} catatan berbeda dalam {{ $lifecycle['versions_examined'] }} observasi diperiksa; maksimal lima ditampilkan.</p>
+<p class="caption"><a href="{{ $lifecycle['source_url'] }}" target="_blank" rel="noopener noreferrer">Sumber resmi TWSE</a></p>
+</details>
+@endforeach
+</article>
+@endif
+@if(!empty($detail['dividends']))
+<article><h3>Dividen emiten</h3>
+<p class="caption">Keputusan pembagian menurut sumber resmi, bukan bukti pembayaran atau hak menerima dividen. Nilai per saham dalam TWD; tidak dijumlahkan sebagai yield tahunan.</p>
+@forelse($detail['dividends']['rows'] as $dividend)
+<p><strong>{{ $dividend['cash_per_share_reported']===null?'Nominal belum tersedia':number_format($dividend['cash_per_share_reported'],8,'.','').' TWD/saham' }}</strong> · {{ $dividend['decision_reported'] }}</p>
+<p class="caption">Periode {{ $dividend['period_from']??'?' }} – {{ $dividend['period_to']??'?' }} · keputusan direksi {{ $dividend['board_date']??'Belum tersedia' }} · ex-date dan pembayaran belum terverifikasi.</p>
+@empty<p>Belum ada keputusan dividen untuk emiten ini dalam arsip terbaru. Bukan berarti dividen nol.</p>@endforelse
+<p class="caption">Diamati lokal: {{ $detail['dividends']['observed_at']??'Belum tersedia' }} · <a href="{{ $detail['dividends']['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a></p>
+@php($dc=$detail['dividends']['calendar'])
+<h4>Jadwal ex-dividend menurut pengumuman bursa</h4>
+<p class="caption">Jadwal terbaru yang tersimpan lokal; dapat berubah. Tidak otomatis dikaitkan dengan periode keputusan dividen di atas.</p>
+@if($dc['price_reference'])
+<p class="caption">Harga acuan penutupan TWSE {{ $dc['price_reference']['date'] }}: {{ number_format($dc['price_reference']['close'],2,',','.') }} TWD ({{ $dc['price_reference']['age_days'] }} hari kalender sebelum tanggal acuan {{ $dc['reference_date'] }}).</p>
+@endif
+@forelse($dc['events'] as $event)
+<p><strong>{{ $event['ex_date_reported'] }}</strong> · {{ $event['cash_per_share_reported']===null?'Nominal belum pasti':number_format($event['cash_per_share_reported'],8,'.','').' TWD/saham' }} · {{ ['CASH_NOTICE_ONLY'=>'Dividen kas dilaporkan','MIXED_OR_NONCASH_ACTION'=>'Aksi gabungan atau nonkas','CONFLICTING_REPORTED_AMOUNTS'=>'Nominal bertentangan','AMOUNT_NOT_AVAILABLE'=>'Nominal belum tersedia'][$event['status']]??'Perlu pemeriksaan' }}</p>
+@if($event['gross_cash_to_reference_price_pct']!==null)
+<p>Rasio kas terhadap harga acuan: {{ number_format($event['gross_cash_to_reference_price_pct'],4,',','.') }}% (bukan yield tahunan).</p>
+@if($event['break_even_exit_before_costs']!==null)<p class="caption">Titik impas ilustratif sebelum biaya/pajak: {{ number_format($event['break_even_exit_before_costs'],4,',','.') }} TWD, jika membeli pada harga acuan dan berhak atas seluruh kas yang dilaporkan. Bukan prediksi harga atau sinyal beli.</p>@endif
+@endif
+@empty<p>Jadwal belum tersedia untuk emiten ini dalam arsip terbaru.</p>@endforelse
+<p class="caption">Sumber jadwal: <a href="{{ $dc['source_url'] }}" target="_blank" rel="noopener noreferrer">TWSE</a> · diamati {{ $dc['observed_at']??'Belum tersedia' }} UTC. Tanggal pembayaran belum diketahui.</p>
+@php($dh=$detail['dividends']['historical'])
+<h4>Histori distribusi dividen — FinMind</h4>
+<p class="caption">Data historis per kode dari arsip lokal, terpisah dari pengumuman TWSE. Tanggal pembayaran menurut sumber tidak membuktikan dana diterima. Maksimal 24 catatan terbaru ditampilkan; seluruh respons asli tetap disimpan.</p>
+@if($dh['observations'])
+<p>{{ $dh['observations'] }} catatan historis tersimpan.</p>
+@foreach($dh['rows'] as $event)
+<p><strong>{{ $event['cash_per_share_reported']===null?'Nominal belum tersedia':number_format($event['cash_per_share_reported'],8,'.','').' TWD/saham' }}</strong> · {{ $event['fiscal_period_reported']??'Periode belum tersedia' }}</p>
+<p class="caption">Ex-date: {{ $event['cash_ex_date_reported']??'Belum tersedia' }} · record date: {{ $event['record_date_reported'] }} · tanggal pembayaran dilaporkan: {{ $event['payment_date_reported']??'Belum tersedia' }}. @if($event['date_order_review']) Urutan tanggal perlu diperiksa. @endif</p>
+@endforeach
+@elseif($dh['status']==='SOURCE_REPORTED_EMPTY')<p>Sumber mengembalikan catatan kosong untuk cakupan ini; tidak membuktikan dividen nol.</p>
+@else<p>{{ $dh['status']==='SOURCE_REVIEW_REQUIRED'?'Arsip histori perlu diperiksa.':'Histori belum tersedia secara lokal.' }}</p>@endif
+@if($dh['source_url'])<p class="caption"><a href="{{ $dh['source_url'] }}" target="_blank" rel="noopener noreferrer">FinMind</a> · diamati {{ $dh['observed_at'] }} UTC.</p>@endif
+@if(!empty($dh['study']))
+@php($ds=$dh['study'])
+<section id="dividend-study">
+<h4>Studi historis dividend capture</h4>
+<p class="caption">Maksimal empat ex-date terakhir sebelum {{ $ds['price_cutoff']??'—' }}. Mode {{ ($ds['archive_read_mode']??null)==='CURRENT_LOCAL_RESEARCH'?'riset lokal terkini':'cutoff UTC eksklusif' }}; arsip yang digunakan mengikuti waktu observasi sebenarnya. Harga masuk adalah penutupan terakhir yang tersedia sebelum ex-date; observasi 1 adalah penutupan pada ex-date. Observasi 3 dan 5 tidak dijamin sebagai sesi ke-3 dan ke-5 jika data berlubang. Satu seri harga per kejadian, tidak menggabungkan sumber.</p>
+<p class="caption">Skenario bersyarat, bukan backtest point-in-time atau keuntungan aktual: perhitungan kas mengasumsikan harga belum disesuaikan dividen, satu saham, hak atas dividen dan pembayaran sesuai laporan. Identitas historis, kelengkapan aksi korporasi, dan basis penyesuaian belum terverifikasi.</p>
+<form method="GET" action="{{ route('ii.investor') }}#dividend-study">
+@foreach(array_merge(['q'=>$q,'country_basis'=>$basis,'country'=>$country,'page'=>$page,'identity'=>$detail['candidate']['identity']],$detail['reaction_selection']??[]) as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+<div class="field"><label for="div-buy">Biaya beli total (basis poin; 100 = 1%)</label><input id="div-buy" name="buy_bps" type="number" min="0" max="1000" step="any" required value="{{ $ds['cost_assumptions']['buy_bps']??'' }}"></div>
+<div class="field"><label for="div-sell">Biaya jual total (basis poin)</label><input id="div-sell" name="sell_bps" type="number" min="0" max="1000" step="any" required value="{{ $ds['cost_assumptions']['sell_bps']??'' }}"></div>
+<div class="field"><label for="div-tax">Pajak dividen asumsi (%)</label><input id="div-tax" name="dividend_tax_pct" type="number" min="0" max="100" step="any" required value="{{ $ds['cost_assumptions']['dividend_tax_pct']??'' }}"></div>
+<button type="submit">Hitung skenario setelah biaya</button>
+</form>
+<p class="caption">Masukkan total biaya beli dan jual termasuk spread/slippage atau pungutan sesuai kebutuhan; tidak ada tarif bawaan yang diklaim sebagai tarif broker atau pajak yang berlaku. Biaya tetap, kurs, waktu penerimaan kas, reinvestasi dan pembiayaan belum dimodelkan.</p>
+@if(!empty($ds['summary']))
+<h5>Ringkasan sampel menurut horizon observasi</h5>
+<div class="table-wrap"><table><thead><tr><th>Observasi</th><th>Harga tersedia</th><th>Rata-rata harga saja</th><th>Sampel kas</th><th>Rata-rata harga + dividen</th><th>Sampel net</th><th>Median net</th><th>Net positif</th><th>Net terendah</th></tr></thead><tbody>
+@foreach($ds['summary'] as $stat)
+@php($net=$stat['conditional_net_return_pct'])
+<tr><td>{{ $stat['observation'] }}</td><td>{{ $stat['price_observations'] }}/{{ $stat['events_examined'] }}</td><td>{{ $stat['price_change_pct']['mean']===null?'—':number_format($stat['price_change_pct']['mean'],2,',','.') . '%' }}</td><td>{{ $stat['conditional_gross_return_pct']['count'] }}</td><td>{{ $stat['conditional_gross_return_pct']['mean']===null?'—':number_format($stat['conditional_gross_return_pct']['mean'],2,',','.') . '%' }}</td><td>{{ $net['count'] }}</td><td>{{ $net['median']===null?'—':number_format($net['median'],2,',','.') . '%' }}</td><td>{{ $net['count']?$net['positive'].'/'.$net['count']:'—' }}</td><td>{{ $net['worst']===null?'—':number_format($net['worst'],2,',','.') . '%' }}</td></tr>
+@endforeach
+</tbody></table></div>
+<p class="caption">Jumlah sampel berbeda menurut ketersediaan harga dan data dividen. Statistik deskriptif dari sampel kecil, bukan estimasi peluang profit atau pemeringkatan strategi.</p>
+@endif
+@forelse($ds['events'] as $study)
+<details @if($loop->first) open @endif>
+<summary>Ex-date {{ $study['ex_date'] }} · {{ ['OBSERVED_WINDOW'=>'Lima observasi','PARTIAL_OBSERVED_WINDOW'=>'Jendela sebagian','NO_LOCAL_PRICE_WINDOW'=>'Harga belum tersedia','PRICE_REVIEW_REQUIRED'=>'Harga perlu diperiksa'][$study['status']]??'Perlu pemeriksaan' }}</summary>
+<p>Dividen dilaporkan {{ $study['cash_per_share']===null?'belum tersedia':number_format($study['cash_per_share'],8,'.','').' TWD/saham' }} · pembayaran dilaporkan {{ $study['payment_date_reported']??'belum tersedia' }}.</p>
+@if($study['entry'])
+<p class="caption">Harga masuk {{ $study['entry']['date'] }}: {{ number_format($study['entry']['close'],4,',','.') }} TWD · {{ $study['price_source'] }}</p>
+<div class="table-wrap"><table><thead><tr><th>Observasi</th><th>Tanggal</th><th>Harga</th><th>Harga saja</th><th>Harga + dividen</th><th>Setelah biaya asumsi</th></tr></thead><tbody>
+@foreach($study['outcomes'] as $outcome)
+<tr><td>{{ $outcome['observation'] }}</td><td>{{ $outcome['date'] }}</td><td>{{ number_format($outcome['close'],4,',','.') }}</td><td>{{ number_format($outcome['price_change_pct'],2,',','.') }}%</td><td>{{ $outcome['conditional_gross_return_pct']===null?'—':number_format($outcome['conditional_gross_return_pct'],2,',','.') . '%' }}</td><td>{{ $outcome['conditional_net_return_pct']===null?'—':number_format($outcome['conditional_net_return_pct'],2,',','.') . '%' }}</td></tr>
+@endforeach
+</tbody></table></div>
+<p class="caption">Pertama mencapai harga masuk: {{ $study['first_price_recovery_date']??'Belum teramati' }} · impas dengan dividen sebelum biaya: {{ $study['first_gross_break_even_date']??'Belum teramati / belum dapat dihitung' }} · setelah biaya: {{ $study['first_net_break_even_date']??'Belum teramati / belum dapat dihitung' }}.</p>
+@if($study['cash_status']!=='REPORTED_CASH_ONLY')<p class="caption">Komponen kas tidak dihitung: {{ ['MULTIPLE_REPORTED_RECORDS'=>'Beberapa catatan untuk tanggal yang sama','MISSING_OR_UNCERTAIN_CASH'=>'Nominal atau urutan tanggal belum jelas','NONCASH_OR_UNKNOWN_COMPONENT'=>'Aksi nonkas atau komponen belum diketahui','OTHER_REPORTED_ACTION_IN_WINDOW'=>'Ada aksi distribusi lain dalam jendela'][$study['cash_status']]??'Perlu pemeriksaan' }}. Perubahan harga tetap dapat diteliti.</p>@endif
+@endif
+</details>
+@empty<p>Belum tersedia ex-date historis untuk dianalisis, atau studi perlu diperiksa.</p>@endforelse
+</section>
+@endif
+</article>
+@endif
 <article id="financial-evidence"><h3>Fundamental emiten</h3>
 @forelse($detail['fundamentals'] as $label=>$f)
 <p><strong>{{ $label }}</strong> · {{ !empty($f['row']) ? 'Bukti dilaporkan sumber' : 'Belum tersedia / perlu diperiksa' }}<br><span class="caption">{{ $f['locally_observed_at']??'Waktu observasi belum tersedia' }}</span></p>
@@ -120,6 +288,21 @@
 @php($ec=$detail['economic'])
 <p class="caption">Konteks terbaru, bukan bagian dari cutoff historis harga. Kantor pusat: {{ \App\Services\IssuerCountryContext::label($ec['headquarters_country']) }}. Domisili: {{ \App\Services\IssuerCountryContext::label($ec['domicile_country']) }}. Bursa: {{ \App\Services\IssuerCountryContext::label($ec['listing_country']) }}.</p>
 @if($ec['country_sources'])<p>Rujukan ekonomi negara kantor pusat: <a href="{{ $ec['country_sources']['bank_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['bank'] }}</a> · <a href="{{ $ec['country_sources']['statistics_url'] }}" target="_blank" rel="noopener noreferrer">{{ $ec['country_sources']['statistics'] }}</a>. Rujukan, bukan data yang sudah diakuisisi.</p>@endif
+@if(!empty($ec['cross_asset']))
+<details><summary>Observasi lintas aset dan kurs referensi</summary>
+<p class="caption">Arsip lokal sebelum cutoff {{ $ec['cross_asset']['as_of'] }} UTC, rentang {{ $ec['cross_asset']['from'] }}–{{ $ec['cross_asset']['to'] }}. Nilai sumber dipertahankan sesuai satuan; bukan kurs transaksi, konversi nilai saham atau paparan operasi emiten.</p>
+@foreach($ec['cross_asset']['series'] as $asset)
+<p><strong>{{ $asset['name'] }}</strong> · {{ $asset['source'] }}<br>
+@if(in_array($asset['status'],['LOCAL_REFERENCE_ONLY','LATEST_PERIOD_MISSING'],true))
+{{ $asset['value'] }} {{ $asset['units'] }} · {{ $asset['latest_date'] }}<br><span class="caption">Diamati lokal {{ $asset['locally_observed_at'] }} UTC. @if($asset['status']==='LATEST_PERIOD_MISSING') Periode terbaru dilaporkan tidak tersedia; nilai di atas berasal dari periode terdahulu. @endif</span>
+@else<span class="caption">{{ ['NO_LOCAL_SERIES'=>'Arsip belum tersedia pada cutoff','NO_LOCAL_OBSERVATIONS'=>'Tidak ada observasi dalam rentang','REVIEW_REQUIRED'=>'Perlu pemeriksaan integritas'][$asset['status']]??'Belum tersedia' }}</span>
+@endif
+@foreach(($asset['missing_observations']??[]) as $gap)<br><span class="caption">{{ $gap['date'] }} · Data tidak tersedia menurut sumber; tidak diestimasi. @foreach($gap['footnotes'] as $note) {{ $note['code'] }}: {{ $note['text'] }} @endforeach</span>@endforeach
+<br><span class="caption">{{ $asset['attribution'] }} · {{ implode(', ',array_map(fn($scope)=>['INTERNATIONAL_CONTEXT_ONLY'=>'Konteks internasional','HEADQUARTERS_CONTEXT_ONLY'=>'Konteks kantor pusat','DOMICILE_CONTEXT_ONLY'=>'Konteks domisili','LISTING_CONTEXT_ONLY'=>'Konteks bursa'][$scope]??$scope,$asset['scopes'])) }}. @if($asset['source']==='FRED') Hanya tampilan riset lokal; nilai tidak disertakan dalam ekspor. @endif</span></p>
+@if($asset['source_sha256'])<details><summary>Jejak sumber {{ $asset['identity'] }}</summary><p class="caption hash">{{ $asset['source_sha256'] }}</p><p class="caption hash">{{ $asset['source_url'] }}</p></details>@endif
+@endforeach
+</details>
+@endif
 <p>Berita makro di bawah belum memiliki keterkaitan emiten, paparan operasi, atau dampak harga yang terverifikasi. Berita berikut adalah konteks penelitian, bukan sinyal.</p>
 @foreach($ec['sources'] as $source)
 @if($source['events'])

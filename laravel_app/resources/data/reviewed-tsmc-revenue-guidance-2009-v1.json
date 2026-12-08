@@ -1,0 +1,57 @@
+{
+  "contract": "II_REVIEWED_TSMC_GUIDANCE_V1",
+  "reviewed_on": "2026-12-09",
+  "identity": "2330@XTAI",
+  "metric": "CONSOLIDATED_REVENUE_TWD_MILLION",
+  "scope": "SELECTED_ISSUER_GUIDANCE_VERSIONS_NOT_COMPLETE_GUIDANCE_OR_CONSENSUS",
+  "guidance": [
+    {
+      "period_end": "2009-03-31",
+      "published_on": "2009-01-22",
+      "low": 32000,
+      "high": 35000,
+      "source_url": "https://pr.tsmc.com/english/news/1532"
+    },
+    {
+      "period_end": "2009-03-31",
+      "published_on": "2009-03-10",
+      "low": 36000,
+      "high": 38000,
+      "source_url": "https://pr.tsmc.com/english/news/1539"
+    },
+    {
+      "period_end": "2009-06-30",
+      "published_on": "2009-04-30",
+      "low": 71000,
+      "high": 74000,
+      "source_url": "https://pr.tsmc.com/english/news/1548"
+    },
+    {
+      "period_end": "2009-12-31",
+      "published_on": "2009-10-29",
+      "low": 90000,
+      "high": 92000,
+      "source_url": "https://pr.tsmc.com/english/news/1583"
+    }
+  ],
+  "actuals": [
+    {
+      "period_end": "2009-03-31",
+      "published_on": "2009-04-30",
+      "value": 39500,
+      "source_url": "https://pr.tsmc.com/english/news/1548"
+    },
+    {
+      "period_end": "2009-06-30",
+      "published_on": "2009-07-30",
+      "value": 74210,
+      "source_url": "https://pr.tsmc.com/english/news/1568"
+    },
+    {
+      "period_end": "2009-12-31",
+      "published_on": "2010-01-28",
+      "value": 92090,
+      "source_url": "https://pr.tsmc.com/english/news/1599"
+    }
+  ]
+}

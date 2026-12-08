@@ -5,7 +5,12 @@ namespace App\Services;
 final class EcbReferenceRates
 {
     public const SOURCE='ECB_EXR';
-    public const CURRENCIES=['USD','IDR','JPY'];
+    // Keep the accepted base queue scope unchanged on upgrade. Additional
+    // currencies use the same published EXR dataset and exact dimensions,
+    // but require a distinct successful archive pilot before queue admission.
+    public const BASE_CURRENCIES=['USD','IDR','JPY'];
+    public const COUNTRIES=['USD'=>'US','IDR'=>'ID','JPY'=>'JP','GBP'=>'GB','CHF'=>'CH','AUD'=>'AU','CAD'=>'CA','CNY'=>'CN','HKD'=>'HK','INR'=>'IN','KRW'=>'KR','MYR'=>'MY','PHP'=>'PH','SGD'=>'SG','THB'=>'TH'];
+    public const CURRENCIES=['USD','IDR','JPY','GBP','CHF','AUD','CAD','CNY','HKD','INR','KRW','MYR','PHP','SGD','THB'];
     public const RIGHTS='Source: ECB statistics. Public reuse with attribution and unmodified statistics/metadata, excluding third-party data; information purposes only. https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html';
     public const START='2020-01-01';
     public const MAX_BYTES=3000000;

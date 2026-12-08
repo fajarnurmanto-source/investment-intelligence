@@ -40,4 +40,48 @@ final class UnifiedPitContextTest extends TestCase{
     DB::table('ii_pit_context_packages')->where('id',$v['id'])->update(['payload'=>'{}']);
     $this->expectExceptionMessage('II_PIT_CONTEXT_INTEGRITY');$s->read($u->id,$v['id']);
  }
+
+ public function test_macro_and_announced_dividend_context_never_uses_later_observations():void{
+    $u=User::factory()->create(['ii_research_role'=>'analyst']);
+    DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+    $this->travelTo(\Carbon\CarbonImmutable::parse('2025-11-20 12:00:00','UTC'));
+    $this->app->instance(\App\Services\ZeroCostAcquisitionPolicy::class,new \App\Services\ZeroCostAcquisitionPolicy());
+    $history=app(\App\Services\ExtendedMarketHistory::class);
+    $notice=['Date'=>'1141125','Code'=>'2330','Name'=>'Fixture','Exdividend'=>'息','StockDividendRatio'=>'','SubscriptionRatio'=>'','SubscriptionPricePerShare'=>'','CashDividend'=>'7','SharesOffered'=>'','SharesEmpOwner'=>'','SharesholderOwner'=>'','StockHoldingRatio'=>''];
+    $raw=json_encode([$notice],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+    $fred="observation_date,DGS10\n2025-11-18,4.1\n2025-11-19,4.2\n";
+    Http::preventStrayRequests();Http::fake([
+        $history::spec('FRED','DGS10')['url']=>Http::response($fred),
+        \App\Services\CorporateLifecycleSources::TWSE_ACTIONS=>Http::response($raw)
+    ]);
+    self::assertSame('STORED',$history->acquire($u->id,'FRED','DGS10')['status']);
+    self::assertSame('STORED',app(\App\Services\OfficialMarketReferenceArchive::class)->acquire($u->id,'TWSE_ACTION_NOTICES','ALL','')['status']);
+    app(\App\Services\GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode([['Date'=>'20251119','Code'=>'2330','Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'102','LowestPrice'=>'98','ClosingPrice'=>'100','TradeVolume'=>'1000']],JSON_THROW_ON_ERROR));
+    $store=app(PointInTimeFeatureStore::class);$context=app(UnifiedPitContext::class);
+    $early=$store->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-19','2025-11-19','2025-11-20');
+    $v=$context->build($u->id,$early['id']);
+    self::assertSame('MISSING',$v['cross_asset_context']['series']['DGS10']['status']);
+    self::assertNull($v['cross_asset_context']['series']['DGS10']['value']);
+    self::assertSame('MISSING',$v['dividend_announcement_context']['status']);
+    $this->travel(1)->days();
+    $later=$store->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-19','2025-11-19','2025-11-21');
+    $p=$context->build($u->id,$later['id']);
+    $macro=$p['cross_asset_context']['series']['DGS10'];
+    self::assertSame('LOCALLY_OBSERVED_REVISED_SERIES',$macro['status']);
+    self::assertEqualsWithDelta(4.2,$macro['value'],1e-12);
+    self::assertSame('2025-11-19',$macro['date']);
+    self::assertSame(hash('sha256',$fred),$macro['source_sha256']);
+    self::assertFalse($p['cross_asset_context']['original_release_vintage_verified']);
+    $div=$p['dividend_announcement_context'];
+    self::assertSame(hash('sha256',$raw),$div['source_sha256']);
+    self::assertSame('2025-11-25',$div['events'][0]['ex_date_reported']);
+    self::assertEqualsWithDelta(7,$div['events'][0]['gross_cash_to_reference_price_pct'],1e-12);
+    self::assertFalse($div['events'][0]['paid_verified']);
+    self::assertArrayNotHasKey('historical',$div);
+    self::assertFalse($p['predictive_admitted']);self::assertFalse($p['model_training_admitted']);
+    self::assertSame($v,$context->build($u->id,$early['id']));
+    self::assertSame($p,$context->build($u->id,$later['id']));
+    Http::assertSentCount(2);
+    $this->travelBack();
+ }
 }

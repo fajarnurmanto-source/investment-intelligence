@@ -19,9 +19,31 @@ final class IntegratedProductReadiness
             $counts[$table]=$probe($table,fn()=>DB::table($table)->where('user_id',$owner)->count());
         }
         $queues=[];
-        foreach(array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS'],ExtendedHistoryQueue::REFERENCE_SOURCES) as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
+        foreach(array_merge(['IDX','FRED','ECB_EXR',BlsCpiSeriesSource::SOURCE,'SEC_FACTS',FinMindDatedRecovery::SOURCE],ExtendedHistoryQueue::REFERENCE_SOURCES,ExtendedHistoryQueue::IDENTITY_SOURCES) as $s)$queues[$s]=$probe('queue_'.$s,fn()=>app(ExtendedHistoryQueue::class)->status($owner,$s));
         $twseCycle=$probe('twse_daily_cycle',fn()=>app(TwseAcquisitionCycle::class)->status($owner));
         $twsePlan=$probe('twse_research_plan',fn()=>app(TwseResearchContinuity::class)->status($owner));
+        $depth=$probe('taiwan_historical_depth',fn()=>app(HistoricalDepthPlanner::class)->taiwanArchivePlan($owner));
+        $universe=$probe('taiwan_depth_universe',function()use($owner){
+            $u=app(TaiwanHistoricalUniverse::class)->inspect($owner);
+            return array_intersect_key($u,array_flip(['status','candidate_count','source_archive_candidates','all_candidate_shared_dates','historical_universe_verified','new_production_dispatch_allowed','delisting_discovery']));
+        });
+        $matched=$probe('taiwan_matched_panel',function()use($owner){
+            $p=app(TaiwanMatchedHistoricalPanel::class)->inspect($owner);
+            return array_intersect_key($p,array_flip(['status','shared_dates','largest_aligned_run','horizons','input_sha256','predictive_admitted']));
+        });
+        $historicalContext=$probe('taiwan_historical_context',function()use($owner){
+            $r=app(TaiwanHistoricalResearchContext::class)->inspect($owner);
+            return array_intersect_key($r,array_flip(['status','aligned_anchor_dates','fundamental','macro','monetary_policy','economic_vintage','accounting_reconciliation','consensus_source_review','issuer_guidance','feature_eligibility','report_sha256','predictive_admitted']));
+        });
+        $panelFeedback=$probe('taiwan_panel_feedback',function()use($owner){
+            $r=app(TaiwanMatchedPanelFeedback::class)->status($owner);
+            return array_intersect_key($r,array_flip(['status','receipt_id','requests','predictive_admitted']));
+        });
+        $distributionScenario=$probe('taiwan_distribution_scenario',function()use($owner){
+            $r=app(TaiwanReviewedDistributionScenario::class)->inspect($owner,['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>0]);
+            return array_intersect_key($r,array_flip(['status','observations','report_sha256','total_return_verified','requests']));
+        });
+        $feedback=$probe('taiwan_depth_feedback',fn()=>app(TaiwanDepthResearchFeedback::class)->status($owner));
         $contact=filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL)!==false;
         $news=$probe('news',function()use($owner){
             $r=app(NewsCandidateQualification::class)->inspect($owner);
@@ -71,6 +93,24 @@ final class IntegratedProductReadiness
             $run=DB::table('ii_official_market_reference_runs')->where('source',$source)->first();
             return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'provider_status'=>$run->status??'NOT_RUN','next_at'=>$run->next_at??null,'automatic_acquisition_enabled'=>(bool)DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source])->value('enabled'),'requests'=>0];
         });
+        $schedule=$probe('twse_trading_schedule',function()use($owner){
+            $r=app(OfficialMarketReferenceArchive::class)->read($owner,TwseTradingSchedule::SOURCE,'ALL');
+            if($r&&($r['rights_reference']!==TwseTradingSchedule::RIGHTS||!$r['temporal_observation_recorded']))throw new \RuntimeException('II_TWSE_SCHEDULE_LINEAGE');
+            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'calendar_complete_verified'=>false,'requests'=>0];
+        });
+        $listings=$probe('twse_listings',function()use($owner){
+            $source='TWSE_LISTINGS';
+            $r=app(OfficialMarketReferenceArchive::class)->read($owner,$source,'ALL');
+            if($r&&($r['rights_reference']!==CorporateLifecycleSources::TWSE_RIGHTS[$source]||!$r['temporal_observation_recorded']))throw new \RuntimeException('II_LIFECYCLE_LINEAGE');
+            return ['status'=>$r?'SOURCE_HASH_CHECKED':'NOT_STORED','observations'=>$r['observations']??0,'source_sha256'=>$r['source_sha256']??null,'acquired_at'=>$r['acquired_at']??null,'automatic_acquisition_enabled'=>(bool)DB::table('ii_extended_history_policies')->where(['user_id'=>$owner,'source'=>$source])->value('enabled'),'historical_identity_verified'=>false,'requests'=>0];
+        });
+        $crossAssets=$probe('cross_asset_coverage',function()use($owner){
+            $report=app(UnifiedHistoricalMarketData::class)->crossAssetOverview($owner,now('UTC')->toDateString());
+            foreach($report['series'] as &$series)unset($series['value']);
+            unset($series);
+            return $report;
+        });
+        $caseMonitor=$probe('case_monitor',fn()=>app(InvestorCaseMonitorContinuity::class)->status($owner));
         $validation=$probe('validation',function()use($owner){
             $r=app(ScientificValidationReadiness::class)->inspect($owner);
             return ['status'=>$r['status'],'report_sha256'=>$r['report_sha256'],'blockers'=>$r['blockers'],'fold_candidates'=>count($r['folds']),'holdout_frozen'=>$r['holdout_frozen']];
@@ -100,7 +140,7 @@ final class IntegratedProductReadiness
         $r=['contract'=>'II_INTEGRATED_PRODUCT_READINESS_V1','status'=>'HOLD_FULL_PRODUCT_ACCEPTANCE',
             'inspection_scope'=>'LOCAL_READ_ONLY_COUNTS_AND_BOUNDED_PROBES_NOT_HOST_ATTESTATION','observed_at'=>now('UTC')->format('Y-m-d H:i:s'),
             'counts'=>$counts,'queues'=>$queues,'sec_contact_configured_in_process'=>$contact,'news'=>$news,'economic'=>$feeds,
-            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
+            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'taiwan_historical_depth'=>$depth,'taiwan_depth_feedback'=>$feedback,'taiwan_distribution_scenario'=>$distributionScenario,'taiwan_depth_universe'=>$universe,'taiwan_matched_panel'=>$matched,'taiwan_panel_feedback'=>$panelFeedback,'taiwan_historical_context'=>$historicalContext,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'twse_trading_schedule'=>$schedule,'twse_listings'=>$listings,'cross_asset_coverage'=>$crossAssets,'case_monitor'=>$caseMonitor,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $r+['report_sha256'=>hash('sha256',json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION))];
     }

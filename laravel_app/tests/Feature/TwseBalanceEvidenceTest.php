@@ -40,6 +40,9 @@ final class TwseBalanceEvidenceTest extends TestCase
         $snapshot=app(\App\Services\PointInTimeFeatureStore::class)->build($u->id,'2330@XTAI','TWSE_DAILY','2025-11-01','2025-11-20','2025-11-21');
         $context=app(\App\Services\UnifiedPitContext::class)->build($u->id,$snapshot['id']);
         self::assertSame($v,$context['twse_balance_evidence']);
+        self::assertEqualsWithDelta(30,$context['twse_reported_factors']['values']['twse_liabilities_assets_pct'],1e-10);
+        self::assertEqualsWithDelta(300,$context['twse_reported_factors']['values']['twse_current_assets_liabilities_pct'],1e-10);
+        self::assertSame('2025-Q3',$context['twse_reported_factors']['periods']['twse_liabilities_assets_pct']);
         self::assertFalse($context['model_training_admitted']);
         self::assertFalse($context['predictive_admitted']);
         self::assertArrayNotHasKey('basis_review',$context['twse_balance_evidence']);

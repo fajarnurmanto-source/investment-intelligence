@@ -40,7 +40,7 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
         // Pin trust explicitly for the Windows FrankenPHP web SAPI; do not
         // depend on cURL's different CLI/web CA autodiscovery behavior.
         app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new \GuzzleHttp\Psr7\Request('GET',$url));
-        $tlsOptions = self::tlsOptions();
+        $tlsOptions = array_replace(self::tlsOptions(), ['stream'=>true,'read_timeout'=>15]);
         // Native CLI trust is retained: Schannel uses the Windows certificate store.
         // Record only transport timing and numeric error metadata, never headers or contact.
         $transport = [];
@@ -78,8 +78,14 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
             throw new \InvalidArgumentException('SEC_TRANSPORT_FAILURE: Koneksi SEC gagal pada runtime; data tidak disimpan.');
         }
 
+        // Close all early-rejected streams; the shared reader also closes
+        // its stream on success, oversize or interrupted transfer.
+        try {
         if ($response->status() === 404) {
             throw new \InvalidArgumentException('CIK tidak ditemukan pada API Companyfacts SEC.');
+        }
+        if ($response->status() === 401) {
+            throw new \InvalidArgumentException('SEC_HTTP_401: SEC menolak akses; periksa identitas dan fair-access policy.');
         }
         if ($response->status() === 403) {
             throw new \InvalidArgumentException('SEC_HTTP_403: SEC menolak identitas atau pola akses; periksa kontak dan fair-access policy.');
@@ -104,9 +110,19 @@ class SecOfficialCompanyFactsService implements OfficialDataConnector
             throw new \InvalidArgumentException('SEC_INVALID_RESPONSE: Content-Type respons resmi bukan JSON.');
         }
 
-        $body = $response->body();
-        if ($body === '' || strlen($body) > self::MAX_BYTES) {
-            throw new \InvalidArgumentException('Respons SEC kosong atau lebih besar dari 20 MB.');
+        try {
+            $body=app(GlobalProviderTransport::class)->readPublicResponse($response,self::MAX_BYTES);
+        }catch(\Throwable $e){
+            $reason=match($e->getMessage()){
+                'II_PUBLIC_TRANSPORT_SIZE'=>'SEC_RESPONSE_SIZE',
+                'II_PUBLIC_TRANSPORT_EMPTY'=>'SEC_RESPONSE_EMPTY',
+                'II_PUBLIC_TRANSPORT_TIMEOUT'=>'SEC_TIMEOUT_BODY',
+                default=>'SEC_BODY_READ_FAILURE',
+            };
+            throw new \InvalidArgumentException($reason.': Respons SEC tidak lolos pembacaan terbatas; data tidak disimpan.');
+        }
+        }finally{
+            $response->toPsrResponse()->getBody()->close();
         }
 
         try {

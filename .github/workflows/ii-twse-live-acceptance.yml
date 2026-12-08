@@ -1,5 +1,59 @@
 name: II TWSE Live Acceptance
 on:
+  workflow_dispatch:
+    inputs:
+      probe_bls_archive:
+        description: 'Explicitly recheck BLS archived release after access review and cooldown'
+        type: boolean
+        default: false
+      probe_ecb_cny:
+        description: 'Explicit ECB CNY recheck after prior provider cooldown'
+        type: boolean
+        default: false
+      probe_finmind_dated:
+        description: 'Explicit exact historical FinMind recheck after reviewing prior receipt and provider gates'
+        type: boolean
+        default: false
+      probe_finmind_distribution_scenario:
+        description: 'Explicit reviewed recheck of July 2009 combined distribution; no automatic repeat'
+        type: boolean
+        default: false
+      probe_finmind_matched_panel:
+        description: 'Explicit recheck of bounded October 2009 paired source acceptance after review'
+        type: boolean
+        default: false
+      probe_finmind_universe:
+        description: 'Explicit repeat of one UMC December 2009 candidate pilot after review'
+        type: boolean
+        default: false
+      probe_taiwan_basis_overlap:
+        description: 'Explicit one-month TWSE/FinMind July 2010 comparison after source review'
+        type: boolean
+        default: false
+      probe_finmind_depth_feedback:
+        description: 'Explicit repeat of scoped November 2009 real archive-to-feedback acceptance after provider review'
+        type: boolean
+        default: false
+      probe_finmind_1999:
+        description: 'Explicit repeat of scoped TSMC January 1999 archive boundary pilot'
+        type: boolean
+        default: false
+      probe_finmind_pre2010:
+        description: 'Explicit repeat of one TSMC December 2009 pilot after provider review'
+        type: boolean
+        default: false
+      probe_finmind_revenue:
+        description: 'Optional repeat of accepted one-issuer FinMind revenue probe'
+        type: boolean
+        default: false
+      probe_revenue_calendar:
+        description: 'Explicit bounded calendar replay after reviewing prior receipt and provider limits'
+        type: boolean
+        default: false
+      probe_revenue_closure:
+        description: 'Explicit targeted closure recheck after prior receipt review; not combined with full replay'
+        type: boolean
+        default: false
   pull_request:
     branches: [development]
     paths:
@@ -10,7 +64,10 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 22
+    concurrency:
+      group: ii-twse-live-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: laravel_app
@@ -21,6 +78,31 @@ jobs:
       CACHE_STORE: array
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
+      II_PROBE_BLS_ARCHIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_bls_archive }}
+      II_PROBE_ECB_CNY: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_ecb_cny }}
+      # Initial checkpoint 94 stopped at TWSE DNS before the FinMind pilot.
+      # Permit one successor checkpoint only; no automatic repeat thereafter.
+      # One initial boundary probe; no repeat on future commits or reruns.
+      # One new exact month through the durable feedback path; no repeat on later commits/reruns.
+      # Reviewed one-off successor after the lifecycle regression passed at checkpoint123.
+      # Existing read-only PR event; no new token, permissions, recurring retries or deployment.
+      # One new exact free-tier reference event after the accepted July price probe.
+      # One isolated new pair for the reviewed UMC conversion; no rerun or successor repeat.
+      # One new bounded reference archive, no repeat of accepted issuer price probes.
+      II_PROBE_FINMIND_TRADING_CALENDAR: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 151 && github.event.pull_request.head.ref == 'feature/ii-autonomous-market-data-intelligence' && github.event.pull_request.commits == 132 && github.run_attempt == 1 }}
+      II_PROBE_FINMIND_UMC_REDUCTION: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 151 && github.event.pull_request.head.ref == 'feature/ii-autonomous-market-data-intelligence' && github.event.pull_request.commits == 129 && github.run_attempt == 1 }}
+      II_PROBE_FINMIND_DISTRIBUTION_REFERENCE: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 151 && github.event.pull_request.head.ref == 'feature/ii-autonomous-market-data-intelligence' && github.event.pull_request.commits == 126 && github.run_attempt == 1 }}
+      II_PROBE_FINMIND_DISTRIBUTION_SCENARIO: ${{ github.run_attempt == 1 && ((github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 151 && github.event.pull_request.head.ref == 'feature/ii-autonomous-market-data-intelligence' && github.event.pull_request.commits == 124) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_distribution_scenario)) }}
+      II_PROBE_FINMIND_MATCHED_PANEL: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 112 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_matched_panel) }}
+      II_PROBE_FINMIND_UNIVERSE: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 107 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_universe) }}
+      II_PROBE_TAIWAN_BASIS_OVERLAP: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 105 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_taiwan_basis_overlap) }}
+      II_PROBE_FINMIND_DEPTH_FEEDBACK: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 102 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_depth_feedback) }}
+      II_PROBE_FINMIND_1999: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 97 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_1999) }}
+      II_PROBE_FINMIND_PRE2010: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 95 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_pre2010) }}
+      II_PROBE_FINMIND_REVENUE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_revenue }}
+      II_PROBE_FINMIND_DATED: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_dated }}
+      II_PROBE_REVENUE_CALENDAR: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_calendar }}
+      II_PROBE_REVENUE_CLOSURE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_closure }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:
@@ -38,5 +120,16 @@ jobs:
           grep -qx 'II_TWSE_LIVE_STORAGE=PASS' "$tmp/receipt"
           grep -qx 'II_TWSE_RECENCY=PASS' "$tmp/receipt"
 
-          # One direct official archive request. Never retry or work around an access denial.
-          php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $owner=(int)Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->value("user_id"); $s=app(App\Services\ExtendedMarketHistory::class); $a=$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12"); if ($a["status"]!=="STORED"){echo "II_BLS_LIVE_ACCEPTANCE=NOT_VERIFIED ".json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;}else{$r=app(App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,"2025-02-12","2025-02-13"); if ($r["status"]!=="RESEARCH_ONLY"||$r["rows"][0]["cpi_u_mom_sa_pct"]!==0.5||$r["rows"][0]["cpi_u_yoy_nsa_pct"]!==3.0||$r["rows"][0]["published_at"]!=="2025-02-12 13:30:00"||$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12")["requests"]!==0)throw new RuntimeException("II_BLS_LIVE_PARITY"); echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;echo "II_BLS_LIVE_ACCEPTANCE=PASS".PHP_EOL;}'
+          # The archive has repeatedly denied CI. Disposable databases must not
+          # bypass provider cooldown on every PR revision. Explicit recheck only.
+          if [ "${II_PROBE_BLS_ARCHIVE}" = "true" ]; then
+            php artisan tinker --execute 'if (!app()->environment("testing")) throw new RuntimeException("CI only"); $owner=(int)Illuminate\Support\Facades\DB::table("ii_market_feed_settings")->value("user_id"); $s=app(App\Services\ExtendedMarketHistory::class); $a=$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12"); if ($a["status"]!=="STORED"){echo "II_BLS_LIVE_ACCEPTANCE=NOT_VERIFIED ".json_encode($a,JSON_THROW_ON_ERROR).PHP_EOL;}else{$r=app(App\Services\UnifiedHistoricalMarketData::class)->releaseVintage($owner,"2025-02-12","2025-02-13"); if ($r["status"]!=="RESEARCH_ONLY"||$r["rows"][0]["cpi_u_mom_sa_pct"]!==0.5||$r["rows"][0]["cpi_u_yoy_nsa_pct"]!==3.0||$r["rows"][0]["published_at"]!=="2025-02-12 13:30:00"||$s->acquire($owner,"BLS_CPI_RELEASE","2025-02-12")["requests"]!==0)throw new RuntimeException("II_BLS_LIVE_PARITY"); echo json_encode($r,JSON_THROW_ON_ERROR).PHP_EOL;echo "II_BLS_LIVE_ACCEPTANCE=PASS".PHP_EOL;}'
+          else
+            echo 'II_BLS_LIVE_ACCEPTANCE=NOT_RUN_ACCESS_HOLD'
+          fi
+
+          # PR151: bounded real-source pilot on the same disposable SQLite.
+          # Any provider denial is a hold, not a request to retry or bypass.
+          php artisan tinker --execute 'require base_path("tools/ci/live-market-reference-pilots.php");' | tee "$tmp/gap01-live"
+          grep -qx 'II_GAP01_LIVE_PILOT_BOUNDARY=PASS' "$tmp/gap01-live"
+

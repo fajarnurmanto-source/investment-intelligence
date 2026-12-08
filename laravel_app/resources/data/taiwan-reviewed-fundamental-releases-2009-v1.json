@@ -1,0 +1,79 @@
+{
+  "contract": "II_TAIWAN_REVIEWED_FUNDAMENTAL_RELEASES_2009_V1",
+  "reviewed_on": "2026-12-08",
+  "scope": "LIMITED_FACTUAL_EXTRACTS_FROM_ISSUER_RELEASES_AND_LATER_FILING_NOT_COMPLETE_VINTAGES",
+  "rows": [
+    {
+      "identity": "2330@XTAI",
+      "kind": "MONTHLY_REVENUE",
+      "period_end": "2009-08-31",
+      "reported_release_date": "2009-09-10",
+      "basis": "CONSOLIDATED",
+      "revenue_twd_million": 29830,
+      "net_income_twd_million": null,
+      "revenue_yoy_pct": -6.4,
+      "source_url": "https://pr.tsmc.com/english/news/1576",
+      "source_kind": "ISSUER_RELEASE_PAGE"
+    },
+    {
+      "identity": "2330@XTAI",
+      "kind": "MONTHLY_REVENUE",
+      "period_end": "2009-09-30",
+      "reported_release_date": "2009-10-09",
+      "basis": "CONSOLIDATED",
+      "revenue_twd_million": 28940,
+      "net_income_twd_million": null,
+      "revenue_yoy_pct": -1.3,
+      "source_url": "https://pr.tsmc.com/english/news/1581",
+      "source_kind": "ISSUER_RELEASE_PAGE"
+    },
+    {
+      "identity": "2303@XTAI",
+      "kind": "QUARTER_RESULT",
+      "period_end": "2009-09-30",
+      "reported_release_date": "2009-10-28",
+      "basis": "UNCONSOLIDATED",
+      "revenue_twd_million": 27410,
+      "net_income_twd_million": 6090,
+      "revenue_yoy_pct": 10.7,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1033767/000130901409000927/exhibit1.htm",
+      "source_kind": "LATER_SEC_EXHIBIT_REPORTING_ANNOUNCEMENT_DATE"
+    },
+    {
+      "identity": "2330@XTAI",
+      "kind": "QUARTER_RESULT",
+      "period_end": "2009-09-30",
+      "reported_release_date": "2009-10-29",
+      "basis": "CONSOLIDATED",
+      "revenue_twd_million": 89940,
+      "net_income_twd_million": 30550,
+      "revenue_yoy_pct": -3.3,
+      "source_url": "https://pr.tsmc.com/english/news/1583",
+      "source_kind": "ISSUER_RELEASE_PAGE"
+    },
+    {
+      "identity": "2330@XTAI",
+      "kind": "MONTHLY_REVENUE",
+      "period_end": "2009-10-31",
+      "reported_release_date": "2009-11-10",
+      "basis": "CONSOLIDATED",
+      "revenue_twd_million": 30220,
+      "net_income_twd_million": null,
+      "revenue_yoy_pct": 2.5,
+      "source_url": "https://pr.tsmc.com/english/news/1585",
+      "source_kind": "ISSUER_RELEASE_PAGE"
+    },
+    {
+      "identity": "2303@XTAI",
+      "kind": "ANNUAL_RESULT",
+      "period_end": "2009-12-31",
+      "reported_release_date": "2010-03-17",
+      "basis": "ISSUER_REPORTED_UNSPECIFIED_CONSOLIDATION",
+      "revenue_twd_million": 88618,
+      "net_income_twd_million": 3874,
+      "revenue_yoy_pct": null,
+      "source_url": "https://www.umc.com/en/News/press_release/Content/investor/20100317",
+      "source_kind": "ISSUER_RELEASE_PAGE"
+    }
+  ]
+}

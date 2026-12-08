@@ -33,12 +33,43 @@ final class GlobalProviderTransport
         })->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(), [
             'allow_redirects'=>false, 'stream'=>true, 'read_timeout'=>15,
         ]))->connectTimeout(10)->timeout(45)->get($url);
+        return $this->readPublicResponse($response,$maxBytes);
+    }
+
+    /** Exact read-only mapping POST; distinct from arbitrary public GET and
+     * owner-approved cloud calls. The body is generated from public codes. */
+    public function publicOpenFigiPair(string $subject):string
+    {
+        $body=OpenFigiPairSource::spec($subject)['body'];
+        $headers=['Accept'=>'application/json','Content-Type'=>'application/json'];
+        $policy=app(ZeroCostAcquisitionPolicy::class);
+        $policy->assertAllowed(new Request('POST',OpenFigiPairSource::URL,$headers,$body));
+        $response=Http::withHeaders($headers)->withRequestMiddleware(function($request)use($policy){
+            $policy->assertAllowed($request);return $request;
+        })->withOptions(array_replace(SecOfficialCompanyFactsService::tlsOptions(),[
+            'allow_redirects'=>false,'stream'=>true,'read_timeout'=>15,
+        ]))->connectTimeout(10)->timeout(45)->withBody($body,'application/json')->post(OpenFigiPairSource::URL);
+        return $this->readPublicResponse($response,OpenFigiPairSource::MAX_BYTES);
+    }
+    /** Shared bounded reader for already policy-checked public HTTP responses.
+     * Closes the body even on rejection or read failure. */
+    public function readPublicResponse(\Illuminate\Http\Client\Response $response,int $maxBytes):string
+    {
         $body=$response->toPsrResponse()->getBody();
         try {
-            if ($response->status()===402) throw new \RuntimeException('BLOCKED_COST');
-            if ($response->status()===429) throw new \RuntimeException('WAIT_QUOTA');
-            if (in_array($response->status(), [401,403], true)) throw new \RuntimeException('ACCESS_DENIED');
-            if ($response->status()!==200) throw new \RuntimeException('II_PUBLIC_TRANSPORT_HTTP');
+            if($maxBytes<1||$maxBytes>20*1024*1024)throw new \InvalidArgumentException('II_PUBLIC_TRANSPORT_BOUND');
+            if ($response->status()!==200) {
+                $code=$response->status();
+                $reason=match(true){
+                    $code===402=>'BLOCKED_COST',
+                    $code===429=>'WAIT_QUOTA',
+                    in_array($code,[401,403],true)=>'ACCESS_DENIED',
+                    default=>'II_PUBLIC_TRANSPORT_HTTP',
+                };
+                // Preserve the established reason contract, attach only numeric
+                // status. Never log Location, body, cookies or provider headers.
+                throw new \RuntimeException($reason,$code);
+            }
             $length=$response->header('Content-Length');
             if (is_string($length) && ctype_digit($length) && (float)$length>$maxBytes) {
                 throw new \RuntimeException('II_PUBLIC_TRANSPORT_SIZE');

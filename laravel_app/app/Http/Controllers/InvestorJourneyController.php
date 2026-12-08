@@ -28,6 +28,9 @@ final class InvestorJourneyController extends Controller
             'event'=>['nullable','string','max:170','regex:/^[A-Z0-9_]+:[a-f0-9]{64}:[a-f0-9]{64}$/D'],
             'price_source'=>['nullable','string','max:32'],
             'export'=>['nullable','in:dossier'],
+            'buy_bps'=>['nullable','required_with:sell_bps,dividend_tax_pct','numeric','min:0','max:1000'],
+            'sell_bps'=>['nullable','required_with:buy_bps,dividend_tax_pct','numeric','min:0','max:1000'],
+            'dividend_tax_pct'=>['nullable','required_with:buy_bps,sell_bps','numeric','min:0','max:100'],
         ]);
         $saving=$request->isMethod('post');
         // Render invalid case forms in the same response, rather than relying
@@ -59,11 +62,12 @@ final class InvestorJourneyController extends Controller
         try{$result=$catalog->countrySearch($owner,$q,$basis,$country,$page);}
         catch(\Throwable){$catalogErrors[]='Katalog lokal perlu diperiksa. Pencarian belum dapat dilakukan.';}
         $selected=$input['identity']??null;
+        $dividendCosts=isset($input['buy_bps'],$input['sell_bps'],$input['dividend_tax_pct'])?array_map('floatval',array_intersect_key($input,array_flip(['buy_bps','sell_bps','dividend_tax_pct']))):null;
         abort_if((isset($input['event'])||isset($input['price_source']))&&($selected===null||$result===null),422);
         if($result!==null&&$selected!==null){
             $row=collect($result['rows'])->firstWhere('identity',$selected);
             abort_unless(is_array($row),422);
-            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
+            $detail=['candidate'=>$row,'history'=>null,'market_comparison'=>null,'market_coverage'=>null,'historical_action_review'=>null,'linked_bulk'=>null,'fundamentals'=>[],'reviewed_financials'=>null,'economic'=>null,'issuer_notices'=>null,'issuer_lifecycle'=>null,'dividends'=>null,'reaction'=>null,'reaction_events'=>[],'reaction_sources'=>[],'errors'=>[],
                 'decision'=>'ABSTAIN','expected_net_return'=>null,'predictive_admitted'=>false,'trading_authorized'=>false];
             try{$detail['economic']=app(\App\Services\InvestorEconomicContext::class)->inspect($owner,$row['country_context']);}catch(\Throwable){$detail['errors'][]='Konteks ekonomi lokal belum dapat diperiksa.';}
             // Read only one selected instrument, not the entire candidate universe.
@@ -71,14 +75,24 @@ final class InvestorJourneyController extends Controller
             $today=\DateTimeImmutable::createFromInterface(now('UTC')->startOfDay());
             if(preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$selected)){
                 try{
-                    $h=app(UnifiedHistoricalMarketData::class)->read($owner,$selected,$today->modify('-120 days')->format('Y-m-d'),$today->modify('-1 day')->format('Y-m-d'),$today->format('Y-m-d'));
-                    $detail['history']=['from'=>$h['from'],'to'=>$h['to'],'as_of'=>$h['as_of'],'status'=>$h['status'],'source_errors'=>array_keys($h['source_errors']),'series'=>array_map(function($s){
+                    $h=app(UnifiedHistoricalMarketData::class)->read($owner,$selected,$today->modify('-120 days')->format('Y-m-d'),$today->modify('-1 day')->format('Y-m-d'),$today->format('Y-m-d'),true);
+                    $detail['history']=['from'=>$h['from'],'to'=>$h['to'],'as_of'=>$h['as_of'],'status'=>$h['status'],'source_errors'=>array_keys($h['source_errors']),'overlap_review'=>$h['overlap_review'],'isin_issuer_evidence'=>$h['isin_issuer_evidence'],'figi_pair_evidence'=>$h['figi_pair_evidence'],'figi_composite_evidence'=>$h['figi_composite_evidence'],'series'=>array_map(function($s){
                         $last=$s['rows'][array_key_last($s['rows'])];
                         return array_intersect_key($s,array_flip(['source','price_basis','currency','integrity','locally_observed_at','observations','first_date','last_date']))+['close'=>$last['close'],'last_source_sha256'=>$last['source_sha256']];
                     },$h['series'])];
+                    $detail['historical_action_review']=$h['action_review']??null;
+                    if($detail['historical_action_review']===null)$detail['errors'][]='Penyesuaian historis perlu diperiksa.';
+                    // Pinned constituent data ends in Aug 2025; expose a
+                    // separate historical sample rather than imply recent prices.
+                    $end=min($h['to'],'2025-08-22');
+                    $start=(new \DateTimeImmutable($end))->modify('-119 days')->format('Y-m-d');
+                    try{$detail['linked_bulk']=app(UnifiedHistoricalMarketData::class)->linkedBulk($owner,$selected,$start,$end,$h['as_of']);}
+                    catch(\Throwable){$detail['errors'][]='Kaitan arsip historis global perlu diperiksa.';}
                     if(preg_match('/^[0-9]{4}@XTAI$/D',$selected)){
                         try{$detail['market_comparison']=app(\App\Services\InvestorTaiwanMarketComparison::class)->inspect($owner,$h);}
                         catch(\Throwable){$detail['errors'][]='Perbandingan indeks perlu diperiksa.';}
+                        try{$detail['market_coverage']=app(\App\Services\TaiwanMarketCoverage::class)->inspect($owner,$selected,$h['from'],$h['to'],$h['as_of'],$h);}
+                        catch(\Throwable){$detail['errors'][]='Cakupan observasi pasar perlu diperiksa.';}
                     }
                 }catch(\Throwable){$detail['errors'][]='Riwayat harga belum dapat diperiksa.';}
             }else $detail['errors'][]='Identitas kandidat belum didukung oleh pembaca riwayat terpadu.';
@@ -92,6 +106,8 @@ final class InvestorJourneyController extends Controller
                 }
             }
             if(preg_match('/^[A-Z0-9]{2,16}@XTAI$/D',$selected)){
+                try{$detail['dividends']=app(\App\Services\TwseDividendDistributions::class)->inspect($owner,$selected,null,$detail['history'],$dividendCosts);}catch(\Throwable){$detail['errors'][]='Data keputusan dividen perlu diperiksa.';}
+                try{$detail['issuer_lifecycle']=app(\App\Services\CorporateLifecycleSources::class)->inspectTaiwan($owner,$selected,$today->format('Y-m-d'));}catch(\Throwable){$detail['errors'][]='Riwayat pencatatan dan tindakan korporasi perlu diperiksa.';}
                 try{$detail['issuer_notices']=app(\App\Services\TwseMaterialNotices::class)->inspect($owner,$selected);}catch(\Throwable){$detail['errors'][]='Pengumuman resmi emiten perlu diperiksa.';}
                 foreach($detail['issuer_notices']['events']??[] as $event){
                     $key=\App\Services\TwseMaterialNotices::SOURCE.':'.$event['archive_sha256'].':'.$event['notice_sha256'];

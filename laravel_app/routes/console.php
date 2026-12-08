@@ -183,7 +183,7 @@ Artisan::command('ii:twse-bulk {action : seed|enable|disable|tick|status|schedul
 // Bound crash recovery of the outer scheduler mutex; preserve existing cache.
 Schedule::command('ii:twse-bulk scheduled')->everyMinute()->withoutOverlapping(5);
 
-Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=} {--refresh} {--as-of=}',function(){
+Artisan::command('ii:sec-archive {action : acquire|read|analysis|filing-history} {cik} {--user=} {--refresh} {--as-of=} {--filed-before=}',function(){
  try{
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_SEC_OWNER');
@@ -192,6 +192,7 @@ Artisan::command('ii:sec-archive {action : acquire|read|analysis} {cik} {--user=
    'acquire'=>$s->acquire($owner,$cik,(string)getenv('II_SEC_CONTACT'),(bool)$this->option('refresh')),
    'read'=>$s->read($owner,$cik,true,$this->option('as-of')),
    'analysis'=>$s->analysis($owner,$cik,$this->option('as-of')),
+   'filing-history'=>$s->filingHistory($owner,$cik,(string)($this->option('filed-before')??now('UTC')->toDateString()),$this->option('as-of')),
    default=>throw new \InvalidArgumentException('II_SEC_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
@@ -227,7 +228,7 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
 
-Artisan::command('ii:historical-data {action : inventory|read|cross-asset|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--personal-research}',function(){
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|net-holding|taiwan-distribution-scenario|taiwan-entitlement-holding|umc-capital-reduction|umc-reduction-backfill|taiwan-calendar-review|taiwan-basis-review|taiwan-depth-universe|taiwan-lifecycle-universe|taiwan-matched-panel|taiwan-historical-context|monthly-rejections|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--month=}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
@@ -235,7 +236,21 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|refere
   $result=match($this->argument('action')){
    'inventory'=>$s->inventory($owner),
    'read'=>$s->read($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
-   'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),(string)$this->option('source')),
+   'linked-bulk'=>$s->linkedBulk($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'action-review'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'monthly-rejections'=>app(\App\Services\MonthlySourceRejectionEvidence::class)->inspect($owner,(string)$this->option('source'),(string)$this->option('identity'),(string)$this->option('month')),
+   'taiwan-lifecycle-universe'=>app(\App\Services\TaiwanHistoricalLifecycleUniverse::class)->inspect($owner,$this->option('from')??'1999-01-01',$this->option('to')??'2009-12-31',$this->option('as-of')),
+   'taiwan-historical-context'=>app(\App\Services\TaiwanHistoricalResearchContext::class)->inspect($owner),
+   'taiwan-matched-panel'=>app(\App\Services\TaiwanMatchedHistoricalPanel::class)->inspect($owner),
+   'taiwan-depth-universe'=>app(\App\Services\TaiwanHistoricalUniverse::class)->inspect($owner,$this->option('from')??'1999-01-01',$this->option('to')??'2009-12-31'),
+   'taiwan-distribution-scenario'=>app(\App\Services\TaiwanReviewedDistributionScenario::class)->inspect($owner,['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
+   'taiwan-entitlement-holding'=>app(\App\Services\TaiwanHistoricalEntitlementHolding::class)->inspect($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
+   'umc-capital-reduction'=>app(\App\Services\UmcReviewedCapitalReduction::class)->inspect($owner),
+   'umc-reduction-backfill'=>app(\App\Services\UmcCapitalReductionBackfill::class)->plan($owner),
+   'taiwan-calendar-review'=>app(\App\Services\FinMindTradingCalendar::class)->inspect($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to')),
+   'taiwan-basis-review'=>app(\App\Services\TaiwanMonthlyBasisReview::class)->inspect($owner,(string)$this->option('identity'),(string)$this->option('month')),
+   'net-holding'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),
    'universe'=>$r->universe($owner,(string)$this->option('to')),
@@ -324,17 +339,30 @@ Artisan::command('ii:market-reference {action : import|read|candidate|candidates
  }catch(\Throwable){$this->error('II_MARKET_REFERENCE_FAILED');return 1;}
 })->purpose('Import reference coverage, read provenance and browse bulk market candidates');
 
-Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=} {--identities=}',function(){
+Artisan::command('ii:extended-history-queue {action : seed|enable|activate-verified|disable|tick|status|scheduled} {--user=} {--source=FRED} {--rights-reference=} {--identities=}',function(){
  try{
   $s=app(\App\Services\ExtendedHistoryQueue::class);$a=$this->argument('action');
   if($a==='scheduled'){
    $failed=false;
-   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->get(['user_id','source']) as $p){
+   $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->where('id',1)->value('user_id');
+   if($owner>0&&app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner($owner)){
+    try{
+     $this->line(json_encode($s->enrollPublicReferences($owner),JSON_THROW_ON_ERROR));
+     $this->line(json_encode($s->enrollDividendHistory($owner),JSON_THROW_ON_ERROR));
+     $this->line(json_encode($s->enrollRevenueHistory($owner),JSON_THROW_ON_ERROR));
+     $this->line(json_encode(app(\App\Services\SecDailyFilingIndex::class)->collect($owner,(string)getenv('II_SEC_CONTACT')),JSON_THROW_ON_ERROR));
+    }catch(\Throwable $e){
+     $failed=true;
+     \Illuminate\Support\Facades\Log::warning('II_PUBLIC_COLLECTION_FAILED',['exception_class'=>get_class($e)]);
+     $this->error('II_PUBLIC_COLLECTION_FAILED');
+    }
+   }
+   foreach(\Illuminate\Support\Facades\DB::table('ii_extended_history_policies')->where('enabled',true)->orderByRaw("CASE WHEN source = 'FINMIND_REVENUE' THEN 0 ELSE 1 END")->get(['user_id','source']) as $p){
     try{
      if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$p->user_id))$this->line(json_encode($s->tick((int)$p->user_id,$p->source),JSON_THROW_ON_ERROR));
     }catch(\Throwable $e){
      $failed=true;
-     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR','SEC_FACTS'],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
+     \Illuminate\Support\Facades\Log::warning('II_EXTENDED_SCHEDULE_SOURCE_FAILED',['source'=>in_array($p->source,array_merge(['IDX','FRED','ECB_EXR',\App\Services\BlsCpiSeriesSource::SOURCE,'SEC_FACTS',\App\Services\FinMindDatedRecovery::SOURCE,\App\Services\FinMindDividendHistory::SOURCE,\App\Services\FinMindRevenueHistory::SOURCE],\App\Services\ExtendedHistoryQueue::REFERENCE_SOURCES,\App\Services\ExtendedHistoryQueue::IDENTITY_SOURCES),true)?$p->source:'UNKNOWN','exception_class'=>get_class($e)]);
      $this->error('II_EXTENDED_SCHEDULE_SOURCE_FAILED');
     }
    }
@@ -346,14 +374,41 @@ Artisan::command('ii:extended-history-queue {action : seed|enable|disable|tick|s
   $r=match($a){
    'seed'=>$s->seed($owner,$source,$this->option('identities')===null?null:explode(',',(string)$this->option('identities'))),
    'enable','disable'=>$s->configure($owner,$source,$a==='enable',(string)$this->option('rights-reference')),
+   'activate-verified'=>$s->activateVerified($owner,$source,(string)$this->option('rights-reference'),$this->option('identities')===null?null:explode(',',(string)$this->option('identities'))),
    'tick'=>$s->tick($owner,$source),
    'status'=>$s->status($owner,$source),
    default=>throw new \InvalidArgumentException('II_EXTENDED_QUEUE_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable){$this->error('II_EXTENDED_HISTORY_QUEUE_FAILED');return 1;}
-})->purpose('Manage durable zero-cost IDX and FRED historical acquisition');
-Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping()->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+})->purpose('Manage durable zero-cost historical and reference acquisition');
+Schedule::command('ii:extended-history-queue scheduled')->everyFiveMinutes()->withoutOverlapping(5)->when(fn()=>\Illuminate\Support\Facades\Schema::hasTable('ii_extended_history_policies'));
+
+Artisan::command('ii:twse-reference-index {--user=} {--source=} {--after=0} {--limit=100}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  $after=filter_var($this->option('after'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+  $limit=filter_var($this->option('limit'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]);
+  if(!$owner||$after===false||$limit===false)throw new \InvalidArgumentException('II_TWSE_DATE_INDEX_SCOPE');
+  $r=app(\App\Services\TwseReferenceDateIndex::class)->repair($owner,(string)$this->option('source'),$after,$limit);
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return $r['status']==='REVIEW_REQUIRED'?1:0;
+ }catch(\Throwable){$this->error('II_TWSE_DATE_INDEX_REPAIR_FAILED');return 1;}
+})->purpose('Repair derived Taiwan reference date locators from verified local originals only');
+
+Artisan::command('ii:taiwan-coverage {identity} {--user=} {--from=} {--to=} {--as-of=} {--seed}',function(){
+ try{
+  $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+  if(!$owner)throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SCOPE');
+  $cutoff=(string)($this->option('as-of')?:now('UTC')->toDateString());
+  $r=app(\App\Services\TaiwanMarketCoverage::class)->inspect($owner,(string)$this->argument('identity'),
+      (string)($this->option('from')?:now('UTC')->subDays(30)->toDateString()),(string)($this->option('to')?:now('UTC')->subDay()->toDateString()),$cutoff);
+  if($this->option('seed')){
+   if($cutoff!==now('UTC')->toDateString())throw new \InvalidArgumentException('II_TAIWAN_COVERAGE_SEED_CURRENT_ONLY');
+   $r['seed']=$r['recovery_candidates']?app(\App\Services\ExtendedHistoryQueue::class)->seed($owner,\App\Services\FinMindDatedRecovery::SOURCE,$r['recovery_candidates']):['status'=>'NO_RECOVERY_CANDIDATES','requests'=>0];
+  }
+  $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));return 0;
+ }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_TAIWAN_COVERAGE_FAILED');return 1;}
+})->purpose('Inspect observed Taiwan market dates and optionally seed exact missing-date recovery jobs without acquisition');
 
 Artisan::command('ii:official-market-reference {action : acquire|read|issuer|compare-twse|lifecycle-history} {--user=} {--source=SEC_TICKERS} {--subject=ALL} {--identity=} {--as-of=} {--rights-reference=} {--refresh} {--page=1}',function(){
  try{
@@ -457,17 +512,29 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
 })->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
 
-Artisan::command('ii:model-competition {action : definitions|synthetic} {--scenario=signal}',function(){
+Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression|prospective-profit|sec-historical|revenue-release|revenue-calendar|revenue-current|pinned-market-comparison|finmind-depth-replay} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=} {--series} {--as-of=} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--identity=} {--price-source=PINNED_GLOBAL_ARCHIVE} {--from=} {--to=}',function(){
  try{
   $s=app(\App\Services\PredictiveModelCompetition::class);
   $r=match($this->argument('action')){
    'definitions'=>$s->definitions(),
    'synthetic'=>$s->runSynthetic((string)$this->option('scenario')),
+   'historical'=>$s->runHistorical((int)$this->option('user'),(string)$this->option('ticker')),
+   'regime'=>$s->runRegimeReplay((int)$this->option('user')),
+   'similarity'=>$s->runSimilarityReplay((int)$this->option('user')),
+   'portfolio-ablation'=>app(\App\Services\PortfolioAndDriftDiagnostics::class)->historicalOptimization((int)$this->option('user')),
+   'prospective-regression'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression((int)$this->option('user'),(int)$this->option('protocol'),(bool)$this->option('series')),
+   'finmind-depth-replay'=>app(\App\Services\UnifiedFactorResearch::class)->taiwanFinMindReplay((int)$this->option('user'),(string)$this->option('from'),(string)$this->option('to'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps')]),
+   'pinned-market-comparison'=>app(\App\Services\UnifiedFactorResearch::class)->pinnedMarketComparison((int)$this->option('user'),(string)$this->option('from'),(string)$this->option('to'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps')]),
+   'revenue-current'=>app(\App\Services\EconomicEventImpact::class)->currentRevenueCalendar((int)$this->option('user'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
+   'revenue-calendar'=>app(\App\Services\EconomicEventImpact::class)->revenueReleaseStudy((int)$this->option('user'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')],true,$this->option('price-source')==='PINNED_GLOBAL_ARCHIVE'?'TWSE_MONTHLY':(string)$this->option('price-source')),
+   'revenue-release'=>app(\App\Services\EconomicEventImpact::class)->revenueReleaseStudy((int)$this->option('user'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
+   'sec-historical'=>app(\App\Services\UnifiedFactorResearch::class)->historicalSecRegression((int)$this->option('user'),(string)$this->option('identity'),(string)$this->option('price-source'),(string)$this->option('from'),(string)$this->option('to'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps')]),
+   'prospective-profit'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveProfit((int)$this->option('user'),(int)$this->option('protocol'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
    default=>throw new \InvalidArgumentException('II_MODEL_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_MODEL_COMPETITION_FAILED');return 1;}
-})->purpose('Deterministic synthetic model competition; no real-data training or trading');
+})->purpose('Deterministic synthetic competition and pinned local historical regression replay; no live prediction or trading');
 
 Artisan::command('ii:event-impact {--user=} {--event-source=} {--subject=} {--identity=} {--price-source=} {--as-of=} {--post=3} {--benchmark=} {--benchmark-source=} {--accession=}',function(){
  try{
@@ -594,13 +661,28 @@ Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
 })->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');
 
 
-Artisan::command('ii:twse-research {action : enable|disable|status|collect|scheduled} {--user=} {--target=} {--proxy=}',function(){
+Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth-feedback|depth-status|panel-feedback|panel-status|scheduled} {--user=} {--target=} {--proxy=}',function(){
  try{
   $s=app(\App\Services\TwseResearchContinuity::class);$a=$this->argument('action');
   if($a==='scheduled'){
-   foreach(\Illuminate\Support\Facades\DB::table('ii_twse_research_plans')->where('enabled',true)->pluck('user_id') as $owner)
-    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->collect((int)$owner),JSON_THROW_ON_ERROR));
-   return 0;
+   $failed=false;
+   foreach(\Illuminate\Support\Facades\DB::table('ii_twse_research_plans')->where('enabled',true)->pluck('user_id') as $owner){
+    if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))continue;
+    // Independent local feedback; a prospective HOLD does not suppress it.
+    try{$this->line(json_encode($s->collect((int)$owner),JSON_THROW_ON_ERROR));}
+    catch(\Throwable){$failed=true;$this->error('II_TWSE_RESEARCH_COLLECTION_FAILED');}
+    try{
+     $r=app(\App\Services\TaiwanDepthResearchFeedback::class)->refresh((int)$owner);
+     $this->line(json_encode(array_intersect_key($r,array_flip(['status','receipt_id','replayed','requests','predictive_admitted','trading_authorized'])),JSON_THROW_ON_ERROR));
+    }catch(\Illuminate\Contracts\Cache\LockTimeoutException){$this->line('II_DEPTH_FEEDBACK_BUSY');}
+    catch(\Throwable){$failed=true;$this->error('II_DEPTH_FEEDBACK_FAILED');}
+    try{
+     $r=app(\App\Services\TaiwanMatchedPanelFeedback::class)->refresh((int)$owner);
+     $this->line(json_encode(array_intersect_key($r,array_flip(['status','receipt_id','receipt_created','requests','predictive_admitted','trading_authorized'])),JSON_THROW_ON_ERROR));
+    }catch(\Illuminate\Contracts\Cache\LockTimeoutException){$this->line('II_MATCHED_PANEL_BUSY');}
+    catch(\Throwable){$failed=true;$this->error('II_MATCHED_PANEL_FEEDBACK_FAILED');}
+   }
+   return $failed?1:0;
   }
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_RESEARCH_OWNER');
@@ -609,6 +691,10 @@ Artisan::command('ii:twse-research {action : enable|disable|status|collect|sched
    'disable'=>$s->disable($owner),
    'status'=>$s->status($owner),
    'collect'=>$s->collect($owner),
+   'depth-feedback'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->refresh($owner),
+   'depth-status'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->status($owner),
+   'panel-feedback'=>app(\App\Services\TaiwanMatchedPanelFeedback::class)->refresh($owner),
+   'panel-status'=>app(\App\Services\TaiwanMatchedPanelFeedback::class)->status($owner),
    default=>throw new \InvalidArgumentException('II_TWSE_RESEARCH_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;

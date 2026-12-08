@@ -27,6 +27,34 @@ final class ScientificDecisionStatisticsTest extends TestCase {
         self::assertEqualsWithDelta(5/16,$b['raw_p'],1e-12);
         self::assertNull($s->pairedSign([1],[1])['raw_p']);
     }
+    public function test_paired_moving_blocks_are_deterministic_and_preserve_constant_difference():void {
+        $s=app(ScientificDecisionStatistics::class);$quarters=[];
+        for($i=0;$i<16;$i++)$quarters[]=['outcome_quarter'=>(2020+intdiv($i,4)).'-Q'.($i%4+1),
+            'zero_minus_ridge_mae_pp'=>2.0,'mean_minus_ridge_mae_pp'=>-1.0];
+        $r=$s->pairedQuarterBlocks($quarters);
+        self::assertSame('DESCRIPTIVE_BLOCK_RESAMPLING_ONLY',$r['status']);
+        self::assertSame($r,$s->pairedQuarterBlocks($quarters));
+        self::assertSame([2,4],array_column($r['scenarios'],'block_length_quarters'));
+        foreach($r['scenarios'] as $v){
+            self::assertSame(2.0,$v['metrics']['zero_minus_ridge_mae_pp']['resample_q025_pp']);
+            self::assertSame(-1.0,$v['metrics']['mean_minus_ridge_mae_pp']['resample_q975_pp']);
+            self::assertSame('ALL_CENTRAL_RESAMPLES_NEGATIVE',$v['metrics']['mean_minus_ridge_mae_pp']['sign_sensitivity']);
+            self::assertSame(1.0,(float)$v['metrics']['zero_minus_ridge_mae_pp']['positive_resample_fraction']);
+            self::assertSame(64,strlen($v['draw_indices_sha256']));
+        }
+        self::assertNull($r['confidence_interval']);self::assertNull($r['p_value']);self::assertNull($r['effective_sample_size']);
+        self::assertFalse($r['predictive_admitted']);
+        self::assertSame('INSUFFICIENT_QUARTERS',$s->pairedQuarterBlocks(array_slice($quarters,0,11))['status']);
+        $missing=$quarters;unset($missing[8]);$gap=$s->pairedQuarterBlocks(array_values($missing));
+        self::assertSame('HOLD_NONCONTIGUOUS_QUARTERS',$gap['status']);self::assertSame([],$gap['scenarios']);
+        foreach($quarters as $i=>&$q){$q['zero_minus_ridge_mae_pp']=(float)($i%3-1);$q['mean_minus_ridge_mae_pp']=2*$q['zero_minus_ridge_mae_pp'];}unset($q);
+        $r=$s->pairedQuarterBlocks($quarters);
+        foreach($r['scenarios'] as $v){
+            // identical sampled indices and monotone transform imply exact quantile scaling.
+            foreach(['resample_q025_pp','resample_median_pp','resample_q975_pp'] as $k)
+                self::assertEqualsWithDelta(2*$v['metrics']['zero_minus_ridge_mae_pp'][$k],$v['metrics']['mean_minus_ridge_mae_pp'][$k],1e-12);
+        }
+    }
     public function test_fractional_empirical_tail_and_cost_stress():void {
         $s=app(ScientificDecisionStatistics::class);
         self::assertSame('INSUFFICIENT_CALIBRATION_SCENARIOS',$s->netRisk(1.0,[0.0])['status']);

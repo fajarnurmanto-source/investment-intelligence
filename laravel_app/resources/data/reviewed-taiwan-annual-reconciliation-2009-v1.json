@@ -1,0 +1,57 @@
+{
+  "contract": "II_REVIEWED_TAIWAN_ANNUAL_RECONCILIATION_V1",
+  "reviewed_on": "2026-12-09",
+  "scope": "LIMITED_FISCAL_2009_FACTUAL_EXTRACTS_NOT_CERTIFIED_COMMON_ACCOUNTING_POLICY",
+  "rows": [
+    {
+      "identity": "2330@XTAI",
+      "period_end": "2009-12-31",
+      "release_date": "2010-02-09",
+      "source_timezone": "Asia/Taipei",
+      "basis": "CONSOLIDATED",
+      "accounting_standard": "NOT_EXPLICIT_IN_REVIEWED_RELEASE",
+      "revenue_twd_million": 295740,
+      "parent_income_twd_million": null,
+      "reported_net_income_twd_million": 89220,
+      "total_group_income_twd_million": null,
+      "source_url": "https://pr.tsmc.com/english/news/1600",
+      "filing_index_url": null
+    },
+    {
+      "identity": "2303@XTAI",
+      "period_end": "2009-12-31",
+      "release_date": "2010-04-30",
+      "source_timezone": "America/New_York",
+      "basis": "CONSOLIDATED",
+      "accounting_standard": "ROC_GAAP",
+      "revenue_twd_million": 91390,
+      "parent_income_twd_million": 3874,
+      "reported_net_income_twd_million": 1671,
+      "total_group_income_twd_million": 1671,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312510100488/d20f.htm",
+      "filing_index_url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312510100488/0001193125-10-100488-index.htm"
+    }
+  ],
+  "quarter_basis_evidence": [
+    {
+      "identity": "2303@XTAI",
+      "period_end": "2009-09-30",
+      "basis": "UNCONSOLIDATED",
+      "accounting_standard": "ROC_GAAP",
+      "revenue_twd_million": 27406,
+      "net_income_twd_million": 6091,
+      "source_url": "https://www.umc.com/upload/media/08_Investors/Financials/Quarterly_Results/Quarterly_2000-2009_English_pdf/2009/Q3_2009/UMC09Q3_financial_statements-E.pdf",
+      "source_page": 2
+    },
+    {
+      "identity": "2330@XTAI",
+      "period_end": "2009-09-30",
+      "basis": "CONSOLIDATED",
+      "accounting_standard": "NOT_EXPLICIT_IN_REVIEWED_RELEASE",
+      "revenue_twd_million": 89936,
+      "net_income_twd_million": 30551,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1046179/000095012309055187/h03742e6vk.htm",
+      "source_page": null
+    }
+  ]
+}

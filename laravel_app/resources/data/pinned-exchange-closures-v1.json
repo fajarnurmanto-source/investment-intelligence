@@ -1,0 +1,154 @@
+{
+  "contract": "II_PINNED_EXCHANGE_CLOSURES_V1",
+  "reviewed_on": "2026-12-07",
+  "scope": "SELECTED_OFFICIAL_CLOSURE_NOTICES_NOT_COMPLETE_SESSION_CALENDAR",
+  "rows": [
+    {
+      "mic": "XSHG",
+      "from": "2016-02-07",
+      "to": "2016-02-13",
+      "published_on": "2015-12-24",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20151224_4027676.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2016-10-01",
+      "to": "2016-10-07",
+      "published_on": "2015-12-24",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20151224_4027676.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2017-01-27",
+      "to": "2017-02-02",
+      "published_on": "2016-12-22",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20161222_4218613.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2017-10-01",
+      "to": "2017-10-08",
+      "published_on": "2016-12-22",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20161222_4218613.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2018-02-15",
+      "to": "2018-02-21",
+      "published_on": "2017-12-22",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20171222_4438363.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2018-10-01",
+      "to": "2018-10-07",
+      "published_on": "2017-12-22",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20171222_4438363.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2019-02-04",
+      "to": "2019-02-10",
+      "published_on": "2018-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20181220_4696473.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2019-10-01",
+      "to": "2019-10-07",
+      "published_on": "2018-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20181220_4696473.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2020-01-24",
+      "to": "2020-01-30",
+      "published_on": "2019-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20191220_4969627.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2020-10-01",
+      "to": "2020-10-08",
+      "published_on": "2019-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20191220_4969627.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2021-02-11",
+      "to": "2021-02-17",
+      "published_on": "2020-12-24",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20201224_5286949.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2021-10-01",
+      "to": "2021-10-07",
+      "published_on": "2020-12-24",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20201224_5286949.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2022-01-31",
+      "to": "2022-02-06",
+      "published_on": "2021-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20211220_5662606.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2022-10-01",
+      "to": "2022-10-07",
+      "published_on": "2021-12-20",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20211220_5662606.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2023-01-21",
+      "to": "2023-01-27",
+      "published_on": "2022-12-27",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20221227_5714458.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2023-09-29",
+      "to": "2023-10-06",
+      "published_on": "2022-12-27",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20221227_5714458.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2024-02-09",
+      "to": "2024-02-17",
+      "published_on": "2023-12-26",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20231226_5733939.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2024-10-01",
+      "to": "2024-10-07",
+      "published_on": "2023-12-26",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20231226_5733939.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2025-01-28",
+      "to": "2025-02-04",
+      "published_on": "2024-12-23",
+      "source_url": "https://www.sse.com.cn/disclosure/announcement/general/c/c_20241223_10767108.shtml"
+    },
+    {
+      "mic": "XSHG",
+      "from": "2020-01-31",
+      "to": "2020-02-02",
+      "published_on": "2020-01-27",
+      "source_url": "https://www.sse.com.cn/star/media/news/c/c_20200127_4991583.shtml"
+    },
+    {
+      "mic": "XTKS",
+      "from": "2019-04-27",
+      "to": "2019-05-06",
+      "published_on": "2019-04-11",
+      "source_url": "https://www.jpx.co.jp/english/news/1030/20190411-01.html"
+    }
+  ]
+}

@@ -33,9 +33,12 @@ final class InvestorEconomicContext
                     'events'=>$events,'issuer_link_verified'=>false];
             }catch(\Throwable){$errors[]=$provider;}
         }
+        $crossAsset=null;
+        try{$crossAsset=app(UnifiedHistoricalMarketData::class)->crossAssetOverview($owner,now('UTC')->toDateString(),$countryContext);}
+        catch(\Throwable){$errors[]='CROSS_ASSET_CONTEXT';}
         return ['headquarters_country'=>$hq,'domicile_country'=>$domicile,'listing_country'=>$listing,
             'operating_exposure_verified'=>false,'country_sources'=>$country?IssuerCountryContext::macroContext($country):null,
-            'sources'=>$sources,'source_errors'=>$errors,'mode'=>'CURRENT_CONTEXT_ONLY',
+            'sources'=>$sources,'source_errors'=>$errors,'cross_asset'=>$crossAsset,'mode'=>'CURRENT_CONTEXT_ONLY',
             'issuer_link_verified'=>false,'causal_impact_verified'=>false,'predictive_admitted'=>false,'requests'=>0];
     }
 }

@@ -1,0 +1,41 @@
+{
+  "contract": "II_TSMC_REVENUE_RELEASE_SPECIMEN_V1",
+  "identity": "2330@XTAI",
+  "reviewed_on": "2026-12-07",
+  "scope": "MANUALLY_REVIEWED_PUBLIC_FACTS_NOT_ORIGINAL_ARCHIVE_OR_COMPLETE_RELEASE_CALENDAR",
+  "selection": "Four releases with official price month visible in web review; May and August publication-month price requests unavailable; not random or confirmatory",
+  "rows": [
+    {
+      "period": "2026-05",
+      "publication_date": "2026-06-10",
+      "revenue_billion_twd": 416.98,
+      "yoy_pct": 30.1,
+      "mom_pct": 1.5,
+      "source_url": "https://pr.tsmc.com/english/news/3320"
+    },
+    {
+      "period": "2026-08",
+      "publication_date": "2026-09-10",
+      "revenue_billion_twd": 514.81,
+      "yoy_pct": 53.3,
+      "mom_pct": 10.1,
+      "source_url": "https://pr.tsmc.com/english/news/3340"
+    },
+    {
+      "period": "2026-09",
+      "publication_date": "2026-10-08",
+      "revenue_billion_twd": 511.86,
+      "yoy_pct": 54.6,
+      "mom_pct": -0.6,
+      "source_url": "https://pr.tsmc.com/english/news/3343"
+    },
+    {
+      "period": "2026-10",
+      "publication_date": "2026-11-10",
+      "revenue_billion_twd": 586.89,
+      "yoy_pct": 59.7,
+      "mom_pct": 14.7,
+      "source_url": "https://pr.tsmc.com/english/news/3349"
+    }
+  ]
+}

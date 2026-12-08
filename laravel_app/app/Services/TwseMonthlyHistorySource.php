@@ -19,7 +19,13 @@ final class TwseMonthlyHistorySource
         if (($j['stat']??null)!=='OK'||!is_array($j['fields']??null)||array_slice($j['fields'],0,9)!==$fields||!preg_match('/(?:^|\s)'.preg_quote($code,'/').'(?:\s|$)/u',(string)($j['title']??''))||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>31) throw new \RuntimeException('II_TWSE_MONTH_SCHEMA');
         $rows=[];$seen=[];$excluded=0;
         foreach($j['data'] as $r){
-            if(!is_array($r)||!array_is_list($r)||count($r)<9||!is_string($r[0])||!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$r[0],$m)) throw new \RuntimeException('II_TWSE_MONTH_ROW');
+            if(!is_array($r)||!array_is_list($r)||count($r)<9||!is_string($r[0])) throw new \RuntimeException('II_TWSE_MONTH_ROW');
+            // Legacy ROC two-digit years are space-padded to width three.
+            // Accept exactly that documented dialect, not arbitrary markup,
+            // whitespace, unpadded month/day or a different date format.
+            $day=$r[0];
+            if(preg_match('/^ [0-9]{2}\//D',$day))$day=substr($day,1);
+            if(!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$day,$m)) throw new \RuntimeException('II_TWSE_MONTH_ROW');
             $date=sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]);
             if(substr($date,0,7)!==$month||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]+1911)||isset($seen[$date])) throw new \RuntimeException('II_TWSE_MONTH_DATE');
             $seen[$date]=true;$v=[];
@@ -63,7 +69,10 @@ final class TwseMonthlyHistorySource
                 }
             }
             if((clone $table)->where('status','BLOCKED_COST')->exists()) return ['status'=>'BLOCKED_COST','requests'=>0];
-            if((clone $table)->where('next_attempt_at','>',now('UTC'))->where(function($q)use($key){$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA'])->orWhere(fn($s)=>$s->where($key));})->exists()) return ['status'=>'WAIT','requests'=>0];
+            // A provider access or quota denial applies across all monthly scopes.
+            // Keep local verified archive reuse above this gate.
+            $next=(clone $table)->where('next_attempt_at','>',now('UTC'))->where(function($q)use($key){$q->whereIn('status',['PENDING','STORED','WAIT_QUOTA','WAIT_ACCESS'])->orWhere(fn($s)=>$s->where($key));})->max('next_attempt_at');
+            if($next!==null)return ['status'=>'WAIT','requests'=>0,'next_attempt_at'=>$next];
             $url=self::URL.'?date='.str_replace('-','',$month).'01&stockNo='.$code.'&response=json';
             app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));
             (clone $table)->updateOrInsert($key,['status'=>'PENDING','next_attempt_at'=>now('UTC')->addSeconds(30),'updated_at'=>now('UTC')]);
@@ -73,6 +82,7 @@ final class TwseMonthlyHistorySource
                 try{
                     if($response->status()===402) throw new \RuntimeException('II_PAYMENT_REQUIRED');
                     if($response->status()===429) throw new \RuntimeException('II_FREE_QUOTA_EXHAUSTED');
+                    if(in_array($response->status(),[401,403],true))throw new \RuntimeException('II_TWSE_MONTH_ACCESS_DENIED');
                     if($response->status()!==200) throw new \RuntimeException('II_TWSE_MONTH_HTTP');
                     $raw='';
                     while(!$stream->eof()){
@@ -82,7 +92,14 @@ final class TwseMonthlyHistorySource
                         if(strlen($raw)>1048576) throw new \RuntimeException('II_TWSE_MONTH_SIZE');
                     }
                 } finally {$stream->close();}
-                $r=$this->normalize($raw,$code,$month);
+                try{$r=$this->normalize($raw,$code,$month);}
+                catch(\Throwable $parse){
+                    // Capture only complete HTTP200 body after bounded read.
+                    $reason=preg_match('/^II_TWSE_MONTH_[A-Z_]{1,60}$/D',$parse->getMessage())?$parse->getMessage():'II_SOURCE_JSON_INVALID';
+                    try{app(MonthlySourceRejectionEvidence::class)->record($owner,'TWSE',$code,$month,$raw,$reason);}
+                    catch(\Throwable){\Illuminate\Support\Facades\Log::warning('II_MONTH_REJECTION_RECORD_FAILED',['provider'=>'TWSE','code'=>$code,'month'=>$month]);}
+                    throw $parse;
+                }
                 DB::transaction(function()use($key,$owner,$code,$r,$raw,$url){
                     $id=DB::table('ii_twse_monthly_receipts')->where($key)->value('id');
                     foreach($r['rows'] as $row){
@@ -99,7 +116,7 @@ final class TwseMonthlyHistorySource
                 });
                 return ['status'=>'STORED','requests'=>1,'observations'=>count($r['rows']),'excluded'=>$r['excluded'],'trading_authorized'=>false];
             }catch(\Throwable $e){
-                $status=match($e->getMessage()){'II_PAYMENT_REQUIRED'=>'BLOCKED_COST','II_FREE_QUOTA_EXHAUSTED'=>'WAIT_QUOTA',default=>'RETRY'};
+                $status=match($e->getMessage()){'II_PAYMENT_REQUIRED'=>'BLOCKED_COST','II_FREE_QUOTA_EXHAUSTED'=>'WAIT_QUOTA','II_TWSE_MONTH_ACCESS_DENIED'=>'WAIT_ACCESS',default=>'RETRY'};
                 DB::table('ii_twse_monthly_receipts')->where($key)->update(['status'=>$status,'next_attempt_at'=>$status==='BLOCKED_COST'?null:now('UTC')->addDay(),'updated_at'=>now('UTC')]);
                 return ['status'=>$status,'requests'=>1,'observations'=>0,'reason'=>$e instanceof \Illuminate\Http\Client\ConnectionException?'II_CONNECTION_FAILED':(preg_match('/^II_[A-Z_]+$/D',$e->getMessage())?$e->getMessage():'II_TWSE_UNKNOWN')];
             }

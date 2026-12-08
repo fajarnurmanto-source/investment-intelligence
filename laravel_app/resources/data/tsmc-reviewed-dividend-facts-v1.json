@@ -1,0 +1,87 @@
+{
+  "contract": "II_TSMC_REVIEWED_COMMON_SHARE_DIVIDEND_FACTS_V1",
+  "identity": "2330@XTAI",
+  "currency": "TWD",
+  "reviewed_on": "2026-12-08",
+  "source_url": "https://investor.tsmc.com/english/dividends",
+  "scope": "REVIEWED_ISSUER_REPORTED_EX_DATE_AMOUNTS_ONLY_NOT_FULL_ACTION_CALENDAR",
+  "rows": [
+    {
+      "period": "1998",
+      "ex_date": "1999-06-15",
+      "stock_shares_per_old": 0.23,
+      "cash_per_old": 0,
+      "reference_url": "https://investor.tsmc.com/english/dividends/1998"
+    },
+    {
+      "period": "1999",
+      "ex_date": "2000-05-15",
+      "stock_shares_per_old": 0.28,
+      "cash_per_old": 0,
+      "reference_url": "https://investor.tsmc.com/english/dividends/1999"
+    },
+    {
+      "period": "2000",
+      "ex_date": "2001-06-26",
+      "stock_shares_per_old": 0.4,
+      "cash_per_old": 0,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2000"
+    },
+    {
+      "period": "2001",
+      "ex_date": "2002-06-19",
+      "stock_shares_per_old": 0.1,
+      "cash_per_old": 0,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2001"
+    },
+    {
+      "period": "2002",
+      "ex_date": "2003-07-07",
+      "stock_shares_per_old": 0.08,
+      "cash_per_old": 0,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2002"
+    },
+    {
+      "period": "2003",
+      "ex_date": "2004-06-14",
+      "stock_shares_per_old": 0.1408668,
+      "cash_per_old": 0.6037,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2003"
+    },
+    {
+      "period": "2004",
+      "ex_date": "2005-06-13",
+      "stock_shares_per_old": 0.0499971,
+      "cash_per_old": 1.9998,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2004"
+    },
+    {
+      "period": "2005",
+      "ex_date": "2006-06-20",
+      "stock_shares_per_old": 0.0299903,
+      "cash_per_old": 2.4991,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2005"
+    },
+    {
+      "period": "2006",
+      "ex_date": "2007-06-08",
+      "stock_shares_per_old": 0.0049991748,
+      "cash_per_old": 2.99950486,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2006"
+    },
+    {
+      "period": "2007",
+      "ex_date": "2008-07-16",
+      "stock_shares_per_old": 0.00504178823,
+      "cash_per_old": 3.0250729,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2007"
+    },
+    {
+      "period": "2008",
+      "ex_date": "2009-07-15",
+      "stock_shares_per_old": 0.00499982072,
+      "cash_per_old": 2.99989241,
+      "reference_url": "https://investor.tsmc.com/english/dividends/2008"
+    }
+  ]
+}

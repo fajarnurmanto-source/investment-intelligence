@@ -19,6 +19,39 @@
 <section class="panel"><h2>Kontinuitas sumber</h2>
 <p>Kontak SEC: {{ $r['sec_contact_configured_in_process'] ? 'Tersedia pada proses ini' : 'Belum tersedia pada proses ini' }}. Status kontak bukan bukti hak akses.</p>
 <p>Kandidat berita: {{ $r['news']['candidate_count'] ?? 'Belum terverifikasi' }}. Kandidat bukan sumber yang telah disetujui.</p>
+<p>Perluasan historis FinMind TSMC (1999–2009): {{ $r['taiwan_historical_depth']['status'] ?? 'Belum diperiksa' }}.
+@if(isset($r['taiwan_historical_depth']['source_receipts_verified'])) {{ $r['taiwan_historical_depth']['source_receipts_verified'] }}/132 arsip bulanan terverifikasi; {{ $r['taiwan_historical_depth']['source_observations_verified'] }} observasi sumber. @endif
+@if(isset($r['taiwan_historical_depth']['receipt_continuity'])) Rangkaian arsip bulanan terbesar: {{ $r['taiwan_historical_depth']['receipt_continuity']['largest_run_observations'] }} observasi sumber. @endif
+Bukan bukti kelengkapan kalender atau kelayakan prediksi.</p>
+<p>Universe kandidat historis Taiwan: {{ $r['taiwan_depth_universe']['status'] ?? 'Belum diperiksa' }}.
+@if(isset($r['taiwan_depth_universe']['source_archive_candidates'])) {{ $r['taiwan_depth_universe']['source_archive_candidates'] }}/{{ $r['taiwan_depth_universe']['candidate_count'] }} kandidat memiliki arsip sumber lokal. @endif
+Bukan universe bebas survivorship bias atau bukti kompatibilitas harga.</p>
+<p>Kandidat delisting historis: {{ $r['taiwan_depth_universe']['delisting_discovery']['status'] ?? 'Belum diperiksa' }}. @if(isset($r['taiwan_depth_universe']['delisting_discovery']['candidate_count'])) {{ $r['taiwan_depth_universe']['delisting_discovery']['candidate_count'] }} catatan kandidat pada arsip yang diperiksa. @endif Tidak membuktikan cakupan historis lengkap.</p>
+<p>Panel TSMC–UMC: {{ $r['taiwan_matched_panel']['status'] ?? 'Belum diperiksa' }}.
+@if(isset($r['taiwan_matched_panel']['shared_dates'])) {{ $r['taiwan_matched_panel']['shared_dates'] }} tanggal bersama; rangkaian selaras terbesar {{ $r['taiwan_matched_panel']['largest_aligned_run'] }} observasi. @endif
+Bukan panel pelatihan tervalidasi. Receipt panel: {{ $r['taiwan_panel_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_panel_feedback']['receipt_id'])) #{{ $r['taiwan_panel_feedback']['receipt_id'] }}. @endif</p>
+<p>Konteks fundamental dan makro historis: {{ $r['taiwan_historical_context']['status'] ?? 'Belum diperiksa' }}.
+@if(isset($r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'])) {{ $r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'] }} tanggal dengan konteks rilis kedua emiten. @endif
+Retrospektif, bukan fitur model atau bukti vintage publikasi.</p>
+@if(!empty($r['taiwan_historical_context']['accounting_reconciliation']))
+<p>Rekonsiliasi tahunan 2009: {{ $r['taiwan_historical_context']['accounting_reconciliation']['after_sec_source_day_elapsed']['status'] }}. Tidak tersedia pada tanggal panel historis 2009; atribusi laba dan standar akuntansi belum disamakan.</p>
+<p>Pasangan Form 20-F 2009: {{ $r['taiwan_historical_context']['accounting_reconciliation']['sec_annual_pair_after_both_filings']['status'] ?? 'Belum diperiksa' }}. Rasio berbasis laba grup dan laba induk dipisahkan; bukan fitur yang tersedia dalam 2009.</p>
+@if(isset($r['taiwan_historical_context']['economic_vintage']['first_release_baseline']))
+<p>Benchmark CPI rilis awal: {{ $r['taiwan_historical_context']['economic_vintage']['first_release_baseline']['matured_targets'] }} target matang. Bukan konsensus, bukan bukti keterampilan prediksi.</p>
+@endif
+<p>Panduan emiten: {{ $r['taiwan_historical_context']['issuer_guidance']['at_panel_end']['status'] ?? 'Belum diperiksa' }}. Bukan konsensus analis.</p>
+<p>Sumber konsensus: {{ $r['taiwan_historical_context']['consensus_source_review']['status'] ?? 'Belum diperiksa' }}. Angka konsensus tidak diimpor apabila hak penggunaan belum jelas.</p>
+@endif
+@if(!empty($r['taiwan_historical_context']['feature_eligibility']['horizons']))
+<p>Kelayakan fitur: {{ $r['taiwan_historical_context']['feature_eligibility']['status'] }}.</p>
+<div class="tablewrap"><table><thead><tr><th>Horizon</th><th>Jendela kandidat</th><th>Konteks kedua emiten, moneter &amp; CPI</th><th>Fitur diterima</th><th>Label diterima</th></tr></thead><tbody>
+@foreach($r['taiwan_historical_context']['feature_eligibility']['horizons'] as $h)
+<tr><td>{{ $h['horizon_observations'] }}</td><td>{{ $h['candidate_windows'] }}</td><td>{{ $h['all_three_context_families_windows'] }}</td><td>{{ $h['admitted_feature_windows'] }}</td><td>{{ $h['admitted_total_return_labels'] }}</td></tr>
+@endforeach
+</tbody></table></div>
+@endif
+<p>Distribusi saham dan kas TSMC Juli 2009: {{ $r['taiwan_distribution_scenario']['status'] ?? 'Belum diperiksa' }}. Skenario penilaian hak, bukan laba terealisasi atau total return terverifikasi.</p>
+<p>Evaluasi ulang historis: {{ $r['taiwan_depth_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_depth_feedback']['receipt_id'])) Receipt lokal #{{ $r['taiwan_depth_feedback']['receipt_id'] }}; {{ $r['taiwan_depth_feedback']['receipt']['observations'] }} observasi. @endif Hasil eksploratif, bukan rekomendasi transaksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>
 <div class="tablewrap"><table><thead><tr><th>Sumber</th><th>Status terakhir</th><th>Versi tersimpan</th><th>Bukti batch terjadwal</th></tr></thead><tbody>
@@ -27,8 +60,8 @@
 @endforeach
 </tbody></table></div>
 <p class="caption">Bukti batch mencatat jalur perintah, bukan pengesahan scheduler sistem operasi.</p>
-<div class="tablewrap"><table><thead><tr><th>Antrean historis</th><th>Kebijakan</th><th>Pekerjaan tersimpan</th></tr></thead><tbody>
-@foreach($r['queues'] as $source=>$q)<tr><td>{{ $source }}</td><td>{{ $q===null?'Perlu ditinjau':($q['enabled']?'Aktif':'Nonaktif') }}</td><td>@foreach(($q['jobs'] ?? []) as $state=>$count){{ $state }}: {{ $count }} · @endforeach</td></tr>@endforeach
+<div class="tablewrap"><table><thead><tr><th>Antrean historis</th><th>Kebijakan</th><th>Pekerjaan tersimpan</th><th>Jadwal antrean (UTC)</th></tr></thead><tbody>
+@foreach($r['queues'] as $source=>$q)<tr><td>{{ $source }}</td><td>{{ $q===null?'Perlu ditinjau':($q['enabled']?'Aktif':'Nonaktif') }} @if(($q['provider_status']??null)==='BLOCKED_COST') · Biaya dihentikan @endif</td><td>@foreach(($q['jobs'] ?? []) as $state=>$count){{ $state }}: {{ $count }} · @endforeach</td><td>{{ !empty($q['enabled'])?($q['next_due_at']??'Belum ada jadwal'):'Nonaktif' }} @if(!empty($q['enabled'])&&!empty($q['policy_next_at']))<br><span class="caption">Batas kebijakan: {{ $q['policy_next_at'] }}</span>@endif @if(!empty($q['enabled'])&&!empty($q['provider_network_not_before']))<br><span class="caption">Batas akses jaringan penyedia: {{ $q['provider_network_not_before'] }} UTC</span>@endif</td></tr>@endforeach
 </tbody></table></div>
 </section>
 <section class="panel"><h2>Penelitian prospektif</h2>
