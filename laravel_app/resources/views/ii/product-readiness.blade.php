@@ -26,6 +26,7 @@ Bukan bukti kelengkapan kalender atau kelayakan prediksi.</p>
 <p>Universe kandidat historis Taiwan: {{ $r['taiwan_depth_universe']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_depth_universe']['source_archive_candidates'])) {{ $r['taiwan_depth_universe']['source_archive_candidates'] }}/{{ $r['taiwan_depth_universe']['candidate_count'] }} kandidat memiliki arsip sumber lokal. @endif
 Bukan universe bebas survivorship bias atau bukti kompatibilitas harga.</p>
+<p>Kandidat delisting historis: {{ $r['taiwan_depth_universe']['delisting_discovery']['status'] ?? 'Belum diperiksa' }}. @if(isset($r['taiwan_depth_universe']['delisting_discovery']['candidate_count'])) {{ $r['taiwan_depth_universe']['delisting_discovery']['candidate_count'] }} catatan kandidat pada arsip yang diperiksa. @endif Tidak membuktikan cakupan historis lengkap.</p>
 <p>Panel TSMC–UMC: {{ $r['taiwan_matched_panel']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_matched_panel']['shared_dates'])) {{ $r['taiwan_matched_panel']['shared_dates'] }} tanggal bersama; rangkaian selaras terbesar {{ $r['taiwan_matched_panel']['largest_aligned_run'] }} observasi. @endif
 Bukan panel pelatihan tervalidasi. Receipt panel: {{ $r['taiwan_panel_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_panel_feedback']['receipt_id'])) #{{ $r['taiwan_panel_feedback']['receipt_id'] }}. @endif</p>

@@ -31,6 +31,8 @@ final class TaiwanHistoricalUniverse
             'source_archive_candidates'=>0,'new_production_dispatch_allowed'=>false,
             'bounded_companion_plan'=>app(TaiwanCompanionBackfill::class)->plan($owner)]+$flags;
         if(now('UTC')->toDateString()<self::REVIEWED_ON)return ['status'=>'NOT_YET_REVIEWED']+$base;
+        $lifecycle=app(TaiwanHistoricalLifecycleUniverse::class)->inspect($owner,$from,$to);
+        $base['delisting_discovery']=array_intersect_key($lifecycle,array_flip(['status','candidate_count','total_source_observations','source_observations_examined','distinct_originals_examined','truncated','report_sha256']));
         $known=array_column(app(GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
         $reader=app(TaiwanLocalHistory::class);$dates=[];$available=0;$hold=false;
         foreach(self::CANDIDATES as $code=>$meta){

@@ -25,7 +25,7 @@ final class IntegratedProductReadiness
         $depth=$probe('taiwan_historical_depth',fn()=>app(HistoricalDepthPlanner::class)->taiwanArchivePlan($owner));
         $universe=$probe('taiwan_depth_universe',function()use($owner){
             $u=app(TaiwanHistoricalUniverse::class)->inspect($owner);
-            return array_intersect_key($u,array_flip(['status','candidate_count','source_archive_candidates','all_candidate_shared_dates','historical_universe_verified','new_production_dispatch_allowed']));
+            return array_intersect_key($u,array_flip(['status','candidate_count','source_archive_candidates','all_candidate_shared_dates','historical_universe_verified','new_production_dispatch_allowed','delisting_discovery']));
         });
         $matched=$probe('taiwan_matched_panel',function()use($owner){
             $p=app(TaiwanMatchedHistoricalPanel::class)->inspect($owner);
