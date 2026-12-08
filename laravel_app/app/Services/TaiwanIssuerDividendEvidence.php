@@ -5,6 +5,31 @@ namespace App\Services;
  * action package. Common shares only; never mix ADS amounts/dates. */
 final class TaiwanIssuerDividendEvidence
 {
+    /** Count candidate feature/outcome windows crossing known issuer
+     * events; no claim that other windows have complete action coverage.
+     * Treat any known event in the full feature-to-outcome interval as
+     * potentially affected until price adjustment is reconciled. */
+    public function windowDiagnostics(array $windows,array $dates):array
+    {
+        $affected=0;$matured=0;$feature=0;$outcome=0;$unresolved=0;
+        foreach($windows as $v){
+            $featureStart=$v['feature_start'];$anchor=$v['date'];$end=$v['end'];
+            $inFeature=false;$inOutcome=false;
+            foreach($dates as $date){
+                if($date>=$featureStart&&$date<=$anchor)$inFeature=true;
+                if($date>$anchor&&$date<=$end)$inOutcome=true;
+            }
+            if(!$inFeature&&!$inOutcome)continue;
+            $affected++;$feature+=(int)$inFeature;$outcome+=(int)$inOutcome;
+            if($v['y']===null)$unresolved++;else $matured++;
+        }
+        return ['candidate_feature_windows'=>count($windows),'known_action_affected_windows'=>$affected,
+            'affected_feature_windows'=>$feature,'affected_outcome_windows'=>$outcome,
+            'affected_matured_windows'=>$matured,'affected_unresolved_windows'=>$unresolved,
+            'other_windows'=>count($windows)-$affected,'scope'=>'DESCRIPTIVE_KNOWN_EVENT_OVERLAP_NOT_CLEAN_SAMPLE_OR_ADJUSTED_RETURN',
+            'action_coverage_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+    }
+
     public function inspect(string $identity,string $from,string $to,array $rows):array
     {
         if($identity!=='2330@XTAI'||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to)

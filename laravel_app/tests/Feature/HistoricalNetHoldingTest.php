@@ -38,6 +38,21 @@ final class HistoricalNetHoldingTest extends TestCase
         self::assertEqualsWithDelta(0,$r['net_holding_return_pct'],1e-12);
     }
 
+    public function test_known_event_window_overlap_retains_unknown_coverage_and_maturity():void{
+        $s=app(TaiwanIssuerDividendEvidence::class);
+        $windows=[
+            ['feature_start'=>'2009-07-10','date'=>'2009-07-15','end'=>'2009-07-21','y'=>1.0],
+            ['feature_start'=>'2009-07-09','date'=>'2009-07-14','end'=>'2009-07-16','y'=>null],
+            ['feature_start'=>'2009-07-16','date'=>'2009-07-21','end'=>'2009-07-23','y'=>0.0],
+        ];
+        $r=$s->windowDiagnostics($windows,['2009-07-15']);
+        self::assertSame(3,$r['candidate_feature_windows']);self::assertSame(2,$r['known_action_affected_windows']);
+        self::assertSame(1,$r['affected_feature_windows']);self::assertSame(1,$r['affected_outcome_windows']);
+        self::assertSame(1,$r['affected_matured_windows']);self::assertSame(1,$r['affected_unresolved_windows']);
+        self::assertSame(1,$r['other_windows']);self::assertFalse($r['action_coverage_verified']);
+        self::assertFalse($r['predictive_admitted']);
+    }
+
     public function test_reviewed_issuer_events_preserve_separate_share_and_cash_terms():void{
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 00:00:00','UTC'));
         $s=app(TaiwanIssuerDividendEvidence::class);

@@ -37,6 +37,10 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   $a=$f->status($owner);
   self::assertSame('CURRENT_RESEARCH_RECEIPT',$a['status']);self::assertSame(1,$a['receipt']['observations']);
   self::assertNull($a['receipt']['coverage_delta']);
+  self::assertCount(11,$a['receipt']['issuer_dividend_evidence']['known_event_dates']);
+  self::assertSame($a['receipt']['scope']['issuer_dividend_manifest_sha256'],$a['receipt']['issuer_dividend_evidence']['manifest_sha256']);
+  self::assertCount(4,$a['receipt']['known_action_window_diagnostics']);
+  self::assertFalse($a['receipt']['issuer_dividend_evidence']['full_action_coverage_verified']);
   $this->travel(1)->minutes();
   $b=$f->refresh($owner);self::assertSame('UNCHANGED_RESEARCH_INPUT',$b['status']);
   self::assertSame($a['receipt_id'],$b['receipt_id']);self::assertFalse($b['replayed']);

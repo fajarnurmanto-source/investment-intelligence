@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Schema;
 final class TaiwanDepthResearchFeedback
 {
     public const TABLE='ii_taiwan_depth_research_receipts';
-    public const METHOD='II_TAIWAN_DEPTH_FEEDBACK_V1';
+    public const METHOD='II_TAIWAN_DEPTH_FEEDBACK_V2';
     private const COSTS=['buy_bps'=>10.0,'sell_bps'=>30.0];
 
     private function flags():array{
@@ -22,8 +22,12 @@ final class TaiwanDepthResearchFeedback
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_DEPTH_FEEDBACK_OWNER');
     }
     private function scope():array{
-        return ['method'=>self::METHOD,'identity'=>FinMindHistoryFallback::DEPTH_CODE.'@XTAI',
-            'from'=>FinMindHistoryFallback::DEPTH_FROM.'-01','to'=>FinMindHistoryFallback::DEPTH_TO.'-31',
+        $identity=FinMindHistoryFallback::DEPTH_CODE.'@XTAI';
+        $from=FinMindHistoryFallback::DEPTH_FROM.'-01';$to=FinMindHistoryFallback::DEPTH_TO.'-31';
+        $reference=app(TaiwanIssuerDividendEvidence::class)->inspect($identity,$from,$to,[]);
+        return ['method'=>self::METHOD,'identity'=>$identity,'from'=>$from,'to'=>$to,
+            'issuer_dividend_manifest_sha256'=>$reference['manifest_sha256'],
+            'issuer_dividend_review_status'=>$reference['status'],
             'cost_assumptions'=>self::COSTS,'source'=>'FINMIND','scope'=>'EXPLORATORY_FIXED_SCOPE_NOT_MATCHED_PERFORMANCE_COMPARISON'];
     }
     private function sha(array $value):string{
@@ -88,7 +92,9 @@ final class TaiwanDepthResearchFeedback
             $scope=$this->scope();
             $r=app(UnifiedFactorResearch::class)->taiwanFinMindReplay($owner,$scope['from'],$scope['to'],self::COSTS);
             if($r['status']!=='EXPLORATORY_ARCHIVE_REPLAY'||$r['requests']!==0||$r['predictive_admitted']||
-                $r['trading_authorized']||$r['observations']!==$p['source_observations_verified'])
+                $r['trading_authorized']||$r['observations']!==$p['source_observations_verified']||
+                $r['issuer_dividend_evidence']['manifest_sha256']!==$scope['issuer_dividend_manifest_sha256']||
+                $r['issuer_dividend_evidence']['status']!==$scope['issuer_dividend_review_status'])
                 return $this->response('HOLD_REPLAY_EVIDENCE');
             $after=$this->plan($owner);
             if($this->gate($after)!==null||($after['archive_manifest_sha256']??null)!==$manifest)
@@ -123,7 +129,9 @@ final class TaiwanDepthResearchFeedback
                 'replay_report_sha256'=>$r['report_sha256'],'created_at'=>now('UTC')->toDateTimeString(),
                 'observations'=>$r['observations'],'verified_months'=>$p['source_receipts_verified'],
                 'largest_run_observations'=>$p['receipt_continuity']['largest_run_observations'],
-                'first_date'=>$r['first_date'],'last_date'=>$r['last_date'],'horizons'=>$horizons,'coverage_delta'=>$delta,'flags'=>$this->flags()];
+                'first_date'=>$r['first_date'],'last_date'=>$r['last_date'],'horizons'=>$horizons,
+                'issuer_dividend_evidence'=>array_intersect_key($r['issuer_dividend_evidence'],array_flip(['status','manifest_sha256','reviewed_on','known_event_dates','full_action_coverage_verified'])),
+                'known_action_window_diagnostics'=>$r['known_action_window_diagnostics'],'coverage_delta'=>$delta,'flags'=>$this->flags()];
             $json=json_encode($payload,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
             if(strlen($json)>65536)throw new \RuntimeException('II_DEPTH_FEEDBACK_SIZE');
             DB::table(self::TABLE)->insertOrIgnore(['user_id'=>$owner,'scope_sha256'=>$this->sha($scope),'manifest_sha256'=>$manifest,
