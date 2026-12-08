@@ -362,7 +362,12 @@ if(getenv('II_PROBE_TAIWAN_BASIS_OVERLAP')==='true'&&
        'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE']),true)){
     $id='TAIWAN_BASIS_OVERLAP:2330:2010-07';
     $known=array_column(app(\App\Services\GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
-    if(!in_array('2330@XTAI',$known,true)||\App\Services\FinMindDatedRecovery::providerStop()){
+    // Checkpoint105 received HTTP data but rejected a row. Its raw bytes
+    // were not retained; do not bypass the existing 24h retry boundary
+    // merely because the next isolated CI database starts empty.
+    if(now('UTC')->toDateTimeString()<'2026-12-09 12:23:00'){
+        $receipt($id,'NOT_RUN_PRIOR_PARSE_FAILURE_COOLDOWN',['requests'=>0,'next_attempt_at'=>'2026-12-09 12:23:00']);
+    }elseif(!in_array('2330@XTAI',$known,true)||\App\Services\FinMindDatedRecovery::providerStop()){
         $receipt($id,'NOT_RUN_IDENTITY_OR_PROVIDER_STOP',['requests'=>0]);
     }else{
         $tw=app(\App\Services\TwseMonthlyHistorySource::class);$fm=app(\App\Services\FinMindHistoryFallback::class);

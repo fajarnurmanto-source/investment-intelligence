@@ -19,7 +19,13 @@ final class TwseMonthlyHistorySource
         if (($j['stat']??null)!=='OK'||!is_array($j['fields']??null)||array_slice($j['fields'],0,9)!==$fields||!preg_match('/(?:^|\s)'.preg_quote($code,'/').'(?:\s|$)/u',(string)($j['title']??''))||!is_array($j['data']??null)||!array_is_list($j['data'])||count($j['data'])>31) throw new \RuntimeException('II_TWSE_MONTH_SCHEMA');
         $rows=[];$seen=[];$excluded=0;
         foreach($j['data'] as $r){
-            if(!is_array($r)||!array_is_list($r)||count($r)<9||!is_string($r[0])||!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$r[0],$m)) throw new \RuntimeException('II_TWSE_MONTH_ROW');
+            if(!is_array($r)||!array_is_list($r)||count($r)<9||!is_string($r[0])) throw new \RuntimeException('II_TWSE_MONTH_ROW');
+            // Legacy ROC two-digit years are space-padded to width three.
+            // Accept exactly that documented dialect, not arbitrary markup,
+            // whitespace, unpadded month/day or a different date format.
+            $day=$r[0];
+            if(preg_match('/^ [0-9]{2}\//D',$day))$day=substr($day,1);
+            if(!preg_match('/^([0-9]{2,3})\/([0-9]{2})\/([0-9]{2})$/D',$day,$m)) throw new \RuntimeException('II_TWSE_MONTH_ROW');
             $date=sprintf('%04d-%s-%s',(int)$m[1]+1911,$m[2],$m[3]);
             if(substr($date,0,7)!==$month||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]+1911)||isset($seen[$date])) throw new \RuntimeException('II_TWSE_MONTH_DATE');
             $seen[$date]=true;$v=[];

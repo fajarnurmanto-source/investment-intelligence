@@ -24,8 +24,8 @@ final class TaiwanMonthlyBasisReviewTest extends TestCase
         Http::fake([
             TwseMonthlyHistorySource::URL.'*'=>Http::response(['stat'=>'OK','title'=>'99年07月 2330 Fixture',
                 'fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],
-                'data'=>[['99/07/05','1000','100000','100','105','95','100','0','1'],
-                    ['99/07/06','2000','194000','97','100','95','97','0','1']]],200),
+                'data'=>[[' 99/07/05','1000','100000','100','105','95','100','0','1'],
+                    [' 99/07/06','2000','194000','97','100','95','97','0','1']]],200),
             FinMindHistoryFallback::URL.'*'=>Http::response(['status'=>200,'data'=>[
                 ['date'=>'2010-07-05','stock_id'=>'2330','open'=>100,'max'=>105,'min'=>95,'close'=>100,'Trading_Volume'=>1000],
                 ['date'=>'2010-07-06','stock_id'=>'2330','open'=>97,'max'=>100,'min'=>95,'close'=>97,'Trading_Volume'=>2000],
@@ -33,6 +33,30 @@ final class TaiwanMonthlyBasisReviewTest extends TestCase
         ]);
         self::assertSame('STORED',app(TwseMonthlyHistorySource::class)->run($owner,'2330','2010-07')['status']);
         self::assertSame('STORED',app(FinMindHistoryFallback::class)->run($owner,'2330','2010-07')['status']);
+    }
+    public function test_legacy_roc_padding_is_narrow_and_duplicate_dates_remain_rejected():void{
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
+        $s=app(TwseMonthlyHistorySource::class);
+        $j=['stat'=>'OK','title'=>'99年07月 2330 Fixture',
+            'fields'=>['日期','成交股數','成交金額','開盤價','最高價','最低價','收盤價','漲跌價差','成交筆數'],
+            'data'=>[[' 99/07/05','1000','100000','100','105','95','100','0','1']]];
+        $raw=json_encode($j,JSON_THROW_ON_ERROR);
+        $a=$s->normalize($raw,'2330','2010-07');
+        self::assertSame('2010-07-05',$a['rows'][0]['date']);
+        self::assertSame(hash('sha256',$raw),$a['sha256']);
+        foreach(['99/07/05','099/07/05'] as $valid){
+            $v=$j;$v['data'][0][0]=$valid;
+            self::assertSame($a['rows'],$s->normalize(json_encode($v,JSON_THROW_ON_ERROR),'2330','2010-07')['rows']);
+        }
+        foreach(['  99/07/05',' 099/07/05',"99/07/05\n",'99/7/05','<b>99/07/05</b>','99/07/32','99/08/05'] as $invalid){
+            $v=$j;$v['data'][0][0]=$invalid;
+            try{$s->normalize(json_encode($v,JSON_THROW_ON_ERROR),'2330','2010-07');self::fail('invalid date accepted');}
+            catch(\RuntimeException $e){self::assertContains($e->getMessage(),['II_TWSE_MONTH_ROW','II_TWSE_MONTH_DATE']);}
+        }
+        $j['data'][]=$j['data'][0];$j['data'][1][0]='99/07/05';
+        try{$s->normalize(json_encode($j,JSON_THROW_ON_ERROR),'2330','2010-07');self::fail('duplicate date accepted');}
+        catch(\RuntimeException $e){self::assertSame('II_TWSE_MONTH_DATE',$e->getMessage());}
+        $this->travelBack();
     }
     public function test_local_review_and_conditional_event_are_not_basis_certification():void{
         $owner=$this->owner();$s=app(TaiwanMonthlyBasisReview::class);
