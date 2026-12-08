@@ -45,6 +45,9 @@ final class TaiwanLocalHistory
   $months=0;$officialRows=$rows;
   try{
   foreach(DB::table('ii_finmind_history_receipts')->where('user_id',$owner)->where('code',$code)->where('status','STORED')->orderBy('month')->cursor() as $a){
+   // Same bounded original and exact locator requirements as source-specific reads.
+   if(!is_string($a->raw_base64)||strlen($a->raw_base64)>1398104||
+      $a->source_url!==FinMindHistoryFallback::monthlyUrl($code,$a->month))throw new \RuntimeException('II_FINMIND_READ_INTEGRITY');
    $raw=base64_decode($a->raw_base64,true);
    if($raw===false||!hash_equals($a->source_sha256,hash('sha256',$raw))||$a->rights_reference!==FinMindHistoryFallback::RIGHTS)throw new \RuntimeException('II_FINMIND_READ_INTEGRITY');
    $alt=$fallback->normalize($raw,$code,$a->month);

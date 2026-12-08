@@ -481,10 +481,10 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_SCENARIO')==='true'&&
        'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
        'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE','II_PROBE_FINMIND_MATCHED_PANEL']),true)){
     $id='FINMIND_COMBINED_DISTRIBUTION:2330:2009-07';$month='2009-07';
-    // Prior exact checkpoint121 acquired successfully but failed local
-    // review-date parity at 21:41:01 UTC. Preserve its one-minute
-    // successful acquisition cooldown across disposable CI databases.
-    if(now('UTC')->toDateTimeString()<'2026-12-08 21:42:02'){
+    // Checkpoint122 failed after archive acquisition and terminal transition.
+    // Explicit reviewed recheck only; preserve the successful-request
+    // cooldown across disposable CI databases, even after a local test failure.
+    if(now('UTC')->toDateTimeString()<'2026-12-08 21:43:52'){
         $receipt($id,'NOT_RUN_PRIOR_SUCCESS_COOLDOWN',['requests'=>0]);
     }else{
     $w=app(\App\Services\GlobalResearchWarehouse::class);
@@ -498,15 +498,24 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_SCENARIO')==='true'&&
         DB::table('ii_twse_bulk_jobs')->insert($key+['status'=>'RUNNING','updated_at'=>now('UTC')]);
         $a=$fm->run($owner,'2330',$month);
         if($a['status']==='STORED'){
+            // An acquisition reuse check still requires the RUNNING lease.
+            $reuse=$fm->run($owner,'2330',$month);
             DB::table('ii_twse_bulk_jobs')->where($key)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+            // After terminal transition use the authenticated, read-only archive path.
+            $local=app(\App\Services\TaiwanLocalHistory::class)->currentFinMind($owner,'2330','2009-07-01','2009-07-31');
             $s=app(\App\Services\TaiwanReviewedDistributionScenario::class);$costs=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>0];
             $r=$s->inspect($owner,$costs);
-            if($a['requests']!==1||$r['observations']!==$a['observations']||$r!==$s->inspect($owner,$costs)||
-                $fm->run($owner,'2330',$month)['requests']!==0||$r['total_return_verified']||$r['price_basis_verified']||
+            if($a['requests']!==1||$reuse['status']!=='ALREADY_STORED'||$reuse['requests']!==0||
+                $reuse['observations']!==$a['observations']||$local['requests']!==0||
+                count($local['rows'])!==$a['observations']||
+                array_values(array_unique(array_column($local['rows'],'source_sha256')))!==$r['source_hashes']||
+                $r['observations']!==$a['observations']||$r!==$s->inspect($owner,$costs)||
+                $r['total_return_verified']||$r['price_basis_verified']||
                 $r['predictive_admitted']||$r['trading_authorized']||$r['requests']!==0)
                 {
                     $receipt($id,'HOLD_SCENARIO_PARITY',['requests'=>$a['requests'],'archive_observations'=>$a['observations'],
-                        'review_status'=>$r['status'],'review_observations'=>$r['observations']]);
+                        'review_status'=>$r['status'],'review_observations'=>$r['observations'],
+                        'reuse_status'=>$reuse['status'],'reuse_requests'=>$reuse['requests'],'local_observations'=>count($local['rows'])]);
                     throw new RuntimeException('II_LIVE_DISTRIBUTION_SCENARIO_PARITY');
                 }
             $receipt($id,$r['status']==='CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED'?

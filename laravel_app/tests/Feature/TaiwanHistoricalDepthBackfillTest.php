@@ -58,6 +58,46 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner,$costs)['status']);
   Http::assertNothingSent();$this->travelBack();
  }
+ public function test_distribution_acquisition_lease_and_terminal_archive_read_are_distinct():void{
+  $owner=$this->setupOwner();
+  app()->instance(ZeroCostAcquisitionPolicy::class,new ZeroCostAcquisitionPolicy());
+  $bulk=app(TwseBulkBackfill::class);$research=app(TwseResearchContinuity::class);
+  $bulk->enable($owner,true);$research->enable($owner,'2330@XTAI','0050@XTAI');
+  $key=['user_id'=>$owner,'code'=>'2330','month'=>'2009-07'];
+  DB::table('ii_twse_bulk_jobs')->insert($key+['status'=>'RUNNING','updated_at'=>now('UTC')]);
+  $url=FinMindHistoryFallback::monthlyUrl('2330','2009-07');
+  $a=['date'=>'2009-07-14','stock_id'=>'2330','open'=>100,'max'=>110,'min'=>95,'close'=>100,'Trading_Volume'=>1000];
+  $b=['date'=>'2009-07-15','stock_id'=>'2330','open'=>96,'max'=>100,'min'=>95,'close'=>96,'Trading_Volume'=>1000];
+  Http::preventStrayRequests();Http::fake([$url=>Http::response(['status'=>200,'data'=>[$a,$b]],200)]);
+  $fm=app(FinMindHistoryFallback::class);
+  $first=$fm->run($owner,'2330','2009-07');
+  self::assertSame('STORED',$first['status']);self::assertSame(1,$first['requests']);
+  $reuse=$fm->run($owner,'2330','2009-07');
+  self::assertSame('ALREADY_STORED',$reuse['status']);self::assertSame(0,$reuse['requests']);
+  self::assertSame($first['observations'],$reuse['observations']);
+  DB::table('ii_twse_bulk_jobs')->where($key)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+  try{$fm->run($owner,'2330','2009-07');self::fail('terminal job must not authorize acquisition');}
+  catch(\InvalidArgumentException $e){self::assertSame('II_FINMIND_SCOPE',$e->getMessage());}
+  try{app(ZeroCostAcquisitionPolicy::class)->assertAllowed(new Request('GET',$url));self::fail('terminal transport not authorized');}
+  catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  $research->disable($owner);$bulk->enable($owner,false);
+  $reader=app(\App\Services\TaiwanLocalHistory::class);
+  $local=$reader->currentFinMind($owner,'2330','2009-07-01','2009-07-31');
+  $costs=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>0];
+  $s=app(\App\Services\TaiwanReviewedDistributionScenario::class);$r=$s->inspect($owner,$costs);
+  self::assertSame('CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED',$r['status']);
+  self::assertSame($first['observations'],count($local['rows']));
+  self::assertSame(array_values(array_unique(array_column($local['rows'],'source_sha256'))),$r['source_hashes']);
+  self::assertSame($r,$s->inspect($owner,$costs));self::assertSame(0,$r['requests']);
+  self::assertFalse($r['total_return_verified']);self::assertFalse($r['trading_authorized']);
+  self::assertSame(2,count($reader->read($owner,'2330',true)['provider_series']['FINMIND']));
+  DB::table('ii_finmind_history_receipts')->where($key)->update(['source_url'=>$url.'&unexpected=1']);
+  $partial=$reader->read($owner,'2330',true,true);
+  self::assertSame('II_FINMIND_READ_INTEGRITY',$partial['provider_errors']['FINMIND']);
+  self::assertSame([],$partial['provider_series']['FINMIND']);
+  self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner,$costs)['status']);
+  Http::assertSentCount(1);$this->travelBack();
+ }
  public function test_scheduled_feedback_reuses_exact_manifest_and_records_coverage_change():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);
   $f=app(\App\Services\TaiwanDepthResearchFeedback::class);
