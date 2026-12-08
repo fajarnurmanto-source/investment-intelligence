@@ -591,4 +591,30 @@ if(getenv('II_PROBE_FINMIND_UMC_REDUCTION')==='true'&&
             ['requests'=>$requests,'reuse_requests'=>$reuses,'months'=>$months,'review'=>$r]);
     }
 }else $receipt('FINMIND_UMC_CAPITAL_REDUCTION:2303:2007-09+10','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+if(getenv('II_PROBE_FINMIND_TRADING_CALENDAR')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
+       'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE','II_PROBE_FINMIND_MATCHED_PANEL',
+       'II_PROBE_FINMIND_DISTRIBUTION_SCENARIO','II_PROBE_FINMIND_DISTRIBUTION_REFERENCE','II_PROBE_FINMIND_UMC_REDUCTION']),true)){
+    $id='FINMIND_TRADING_CALENDAR:XTAI:1999-2009';
+    if(now('UTC')->toDateTimeString()<'2026-12-08 22:59:12'||\App\Services\FinMindDatedRecovery::providerStop())
+        $receipt($id,'NOT_RUN_PROVIDER_COOLDOWN',['requests'=>0]);
+    else{
+        $s=app(\App\Services\FinMindTradingCalendar::class);$source=\App\Services\FinMindTradingCalendar::SOURCE;$key=\App\Services\FinMindTradingCalendar::ID;
+        $a=$history->acquire($owner,$source,$key);
+        if($a['status']!=='STORED')$receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason','failure_stage','http_status'])));
+        else{
+            $r=$history->read($owner,$source,$key);$reuse=$history->acquire($owner,$source,$key);
+            $review=$s->inspect($owner,'2303@XTAI','2007-09-19','2007-10-09');
+            if($a['requests']!==1||$reuse['status']!=='ALREADY_STORED'||$reuse['requests']!==0||
+                $r['source_sha256']!==$a['source_sha256']||!$r['temporal_observation_recorded']||
+                $review['calendar_source_sha256']!==$a['source_sha256']||$review['requests']!==0||
+                $review['calendar_complete_verified']||$review['predictive_admitted']||$review['trading_authorized']||
+                $review!==$s->inspect($owner,'2303@XTAI','2007-09-19','2007-10-09'))
+                throw new RuntimeException('II_LIVE_TRADING_CALENDAR_PARITY');
+            $receipt($id,'REAL_PROVIDER_CALENDAR_ARCHIVE_VERIFIED_NOT_OFFICIAL_CALENDAR',
+                ['requests'=>1,'reuse_requests'=>0,'observations'=>$r['observations'],'first_date'=>$r['first_date'],'last_date'=>$r['last_date'],'source_sha256'=>$r['source_sha256'],'review'=>$review]);
+        }
+    }
+}else $receipt('FINMIND_TRADING_CALENDAR:XTAI:1999-2009','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

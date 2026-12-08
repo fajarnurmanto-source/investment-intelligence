@@ -100,6 +100,7 @@ class ZeroCostAcquisitionPolicy
         if (FinMindDividendHistory::allowed((string)$uri)) return;
         if (FinMindRevenueHistory::allowed((string)$uri)) return;
         if (FinMindDistributionReference::allowed((string)$uri)) return;
+        if (FinMindTradingCalendar::allowed((string)$uri)) return;
         if ((string)$uri===TwseIndexObservation::URL) return;
         if ((string)$uri===TwseDailyIndexCloses::URL) return;
         if ((string)$uri===TwseMaterialNotices::URL) return;

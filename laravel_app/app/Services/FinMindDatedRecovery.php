@@ -29,7 +29,7 @@ final class FinMindDatedRecovery
     public static function providerStop():?string
     {
         $monthly=DB::table('ii_finmind_history_receipts');
-        $dated=DB::table('ii_market_history_runs')->whereIn('source',[self::SOURCE,FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE,FinMindDistributionReference::SOURCE]);
+        $dated=DB::table('ii_market_history_runs')->whereIn('source',[self::SOURCE,FinMindDividendHistory::SOURCE,FinMindRevenueHistory::SOURCE,FinMindDistributionReference::SOURCE,FinMindTradingCalendar::SOURCE]);
         if((clone $monthly)->where('status','BLOCKED_COST')->exists()||(clone $dated)->where('status','BLOCKED_COST')->exists())return 'BLOCKED_COST';
         if((clone $monthly)->whereIn('status',['PENDING','STORED','WAIT_QUOTA','ACCESS_DENIED'])->where('next_attempt_at','>',now('UTC'))->exists()||
             (clone $dated)->whereIn('status',['PENDING','STORED','WAIT_QUOTA','ACCESS_DENIED'])->where('next_at','>',now('UTC'))->exists())return 'COOLDOWN';
