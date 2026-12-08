@@ -23,6 +23,9 @@
 @if(isset($r['taiwan_historical_depth']['source_receipts_verified'])) {{ $r['taiwan_historical_depth']['source_receipts_verified'] }}/132 arsip bulanan terverifikasi; {{ $r['taiwan_historical_depth']['source_observations_verified'] }} observasi sumber. @endif
 @if(isset($r['taiwan_historical_depth']['receipt_continuity'])) Rangkaian arsip bulanan terbesar: {{ $r['taiwan_historical_depth']['receipt_continuity']['largest_run_observations'] }} observasi sumber. @endif
 Bukan bukti kelengkapan kalender atau kelayakan prediksi.</p>
+<p>Universe kandidat historis Taiwan: {{ $r['taiwan_depth_universe']['status'] ?? 'Belum diperiksa' }}.
+@if(isset($r['taiwan_depth_universe']['source_archive_candidates'])) {{ $r['taiwan_depth_universe']['source_archive_candidates'] }}/{{ $r['taiwan_depth_universe']['candidate_count'] }} kandidat memiliki arsip sumber lokal. @endif
+Bukan universe bebas survivorship bias atau bukti kompatibilitas harga.</p>
 <p>Evaluasi ulang historis: {{ $r['taiwan_depth_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_depth_feedback']['receipt_id'])) Receipt lokal #{{ $r['taiwan_depth_feedback']['receipt_id'] }}; {{ $r['taiwan_depth_feedback']['receipt']['observations'] }} observasi. @endif Hasil eksploratif, bukan rekomendasi transaksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>

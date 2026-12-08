@@ -23,6 +23,10 @@ final class IntegratedProductReadiness
         $twseCycle=$probe('twse_daily_cycle',fn()=>app(TwseAcquisitionCycle::class)->status($owner));
         $twsePlan=$probe('twse_research_plan',fn()=>app(TwseResearchContinuity::class)->status($owner));
         $depth=$probe('taiwan_historical_depth',fn()=>app(HistoricalDepthPlanner::class)->taiwanArchivePlan($owner));
+        $universe=$probe('taiwan_depth_universe',function()use($owner){
+            $u=app(TaiwanHistoricalUniverse::class)->inspect($owner);
+            return array_intersect_key($u,array_flip(['status','candidate_count','source_archive_candidates','all_candidate_shared_dates','historical_universe_verified','new_production_dispatch_allowed']));
+        });
         $feedback=$probe('taiwan_depth_feedback',fn()=>app(TaiwanDepthResearchFeedback::class)->status($owner));
         $contact=filter_var((string)getenv('II_SEC_CONTACT'),FILTER_VALIDATE_EMAIL)!==false;
         $news=$probe('news',function()use($owner){
@@ -120,7 +124,7 @@ final class IntegratedProductReadiness
         $r=['contract'=>'II_INTEGRATED_PRODUCT_READINESS_V1','status'=>'HOLD_FULL_PRODUCT_ACCEPTANCE',
             'inspection_scope'=>'LOCAL_READ_ONLY_COUNTS_AND_BOUNDED_PROBES_NOT_HOST_ATTESTATION','observed_at'=>now('UTC')->format('Y-m-d H:i:s'),
             'counts'=>$counts,'queues'=>$queues,'sec_contact_configured_in_process'=>$contact,'news'=>$news,'economic'=>$feeds,
-            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'taiwan_historical_depth'=>$depth,'taiwan_depth_feedback'=>$feedback,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'twse_trading_schedule'=>$schedule,'twse_listings'=>$listings,'cross_asset_coverage'=>$crossAssets,'case_monitor'=>$caseMonitor,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
+            'twse_daily_cycle'=>$twseCycle,'twse_research_plan'=>$twsePlan,'taiwan_historical_depth'=>$depth,'taiwan_depth_feedback'=>$feedback,'taiwan_depth_universe'=>$universe,'twse_profile'=>$profile,'twse_income'=>$income,'twse_balance'=>$balance,'twse_revenue'=>$revenue,'taiex_price_index'=>$taiex,'twse_daily_index_closes'=>$indexCloses,'twse_material_notices'=>$material,'twse_trading_schedule'=>$schedule,'twse_listings'=>$listings,'cross_asset_coverage'=>$crossAssets,'case_monitor'=>$caseMonitor,'validation'=>$validation,'recent_protocols_max5'=>$protocols,'probe_errors'=>$errors,'gaps'=>$gaps,
             'decision'=>'ABSTAIN','predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $r+['report_sha256'=>hash('sha256',json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION))];
     }

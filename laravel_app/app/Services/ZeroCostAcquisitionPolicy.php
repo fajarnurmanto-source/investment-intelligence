@@ -60,6 +60,7 @@ class ZeroCostAcquisitionPolicy
             if (EcbReferenceRates::allowed((string)$uri)) return;
             throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
         }
+        if ((string)$uri===FinMindHistoryFallback::monthlyUrl('2303','2009-12')&&FinMindHistoryFallback::universePilot('2303','2009-12')) return;
         if ((string)$uri===FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id=2330&start_date=2009-12-01&end_date=2009-12-31'
             &&FinMindHistoryFallback::pre2010Pilot('2330','2009-12')) return;
         if ($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&

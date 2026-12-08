@@ -394,4 +394,30 @@ if(getenv('II_PROBE_TAIWAN_BASIS_OVERLAP')==='true'&&
         }
     }
 }else $receipt('TAIWAN_BASIS_OVERLAP:2330:2010-07','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+// One new issuer/month; no TWSE monthly request, no TSMC repeat.
+if(getenv('II_PROBE_FINMIND_UNIVERSE')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
+       'II_PROBE_TAIWAN_BASIS_OVERLAP']),true)){
+    $id='FINMIND_UNIVERSE:2303:2009-12';$s=app(\App\Services\TaiwanHistoricalUniverse::class);
+    $before=$s->inspect($owner,'2009-12-01','2009-12-31');
+    if(!$before['candidates']['2303@XTAI']['current_snapshot_member']||\App\Services\FinMindDatedRecovery::providerStop()){
+        $receipt($id,'NOT_RUN_IDENTITY_OR_PROVIDER_STOP',['requests'=>0]);
+    }else{
+        $fm=app(\App\Services\FinMindHistoryFallback::class);$a=$fm->run($owner,'2303','2009-12');
+        if($a['status']==='STORED'){
+            $r=$s->inspect($owner,'2009-12-01','2009-12-31');$u=$r['candidates']['2303@XTAI'];
+            if($a['requests']!==1||$fm->run($owner,'2303','2009-12')['requests']!==0||
+                $u['source_observations']!==$a['observations']||$u['status']!=='SOURCE_ARCHIVE_VERIFIED_NOT_BASIS_CERTIFIED'||
+                $u['production_depth_scope']||$r['new_production_dispatch_allowed']||$r['historical_universe_verified']||
+                $r['predictive_admitted']||$r['trading_authorized']||$r['requests']!==0||$r['queue_writes']!==0||
+                $r!==$s->inspect($owner,'2009-12-01','2009-12-31'))
+                throw new RuntimeException('II_LIVE_UNIVERSE_PARITY');
+            $receipt($id,'ADDITIONAL_ISSUER_SOURCE_ARCHIVE_VERIFIED_NOT_UNIVERSE_CERTIFIED',[
+                'candidate'=>$u,'source_archive_candidates'=>$r['source_archive_candidates'],'report_sha256'=>$r['report_sha256'],
+                'requests'=>1,'reuse_requests'=>0,'new_production_dispatch_allowed'=>false,
+                'historical_universe_verified'=>false,'price_basis_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+        }else $receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
+    }
+}else $receipt('FINMIND_UNIVERSE:2303:2009-12','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
