@@ -457,6 +457,38 @@ final class UnifiedFactorResearch
 
     /** Pinned multi-market research, using the same chronological regression
      * and non-overlapping price windows as the SEC replay. No acquisition. */
+    /** Reuse the existing chronological technical and rule research on
+     * one independently verified monthly FinMind series. Current archive
+     * reconstruction never creates a historical PIT snapshot or signal. */
+    public function taiwanFinMindReplay(int $owner,string $from,string $to,array $costs):array{
+        $this->owner($owner);
+        $costs=$this->pinnedReplayScope($from,$to,$costs,10227);
+        if($from<'1999-01-01')throw new \InvalidArgumentException('II_FINMIND_REPLAY_SCOPE');
+        $identity=FinMindHistoryFallback::DEPTH_CODE.'@XTAI';
+        $base=['contract'=>'II_FINMIND_DEPTH_REPLAY_V1','identity'=>$identity,'source'=>'FINMIND','from'=>$from,'to'=>$to,
+            'price_basis'=>'SOURCE_REPORTED_ADJUSTMENT_NOT_VERIFIED','cost_assumptions'=>$costs,
+            'scope'=>'SINGLE_SOURCE_RETROSPECTIVE_PRICE_PROXY_NO_PIT_NO_PRICE_SPLICE',
+            'calendar_verified'=>false,'historical_identity_verified'=>false,'total_return_verified'=>false,
+            'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+        try{$read=app(TaiwanLocalHistory::class)->currentFinMind($owner,FinMindHistoryFallback::DEPTH_CODE,$from,$to);}
+        catch(\RuntimeException $e){return ['status'=>'HOLD_ARCHIVE_REVIEW','observations'=>0,'reason'=>'II_FINMIND_REPLAY_INTEGRITY']+$base;}
+        $rows=$read['rows'];
+        $base+=['evaluated_at'=>$read['evaluated_at'],'locally_observed_at'=>$read['locally_observed_at'],
+            'observations'=>count($rows),'first_date'=>$rows[0]['date']??null,'last_date'=>$rows?$rows[array_key_last($rows)]['date']:null,
+            'source_hashes'=>array_values(array_unique(array_column($rows,'source_sha256')))];
+        if(!$rows)return ['status'=>'MISSING_LOCAL_ARCHIVE','historical_depth_plan'=>null]+$base;
+        // No relaxation for unknown exchange closures; gaps and nonpositive
+        // volume remain explicit holds. No inferred corporate actions.
+        $panel=$this->historicalSecRows($rows,[]);
+        $fixed=$this->pinnedUntrainedRules($panel,$rows,5,$costs);
+        $horizons=$this->pinnedHorizonDiagnostics($rows,[],$costs);
+        $depth=app(HistoricalDepthPlanner::class)->plan($identity,$base['price_basis'],$base['first_date'],$base['last_date'],
+            array_merge([$fixed],array_column($horizons['horizons'],'fixed_rule_research')));
+        $report=['status'=>'EXPLORATORY_ARCHIVE_REPLAY','fixed_rule_research'=>$fixed,'horizon_diagnostics'=>$horizons,
+            'historical_depth_plan'=>$depth]+$base;
+        return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
+    }
+
     public function pinnedMarketComparison(int $owner,string $from,string $to,string $asOf,array $costs):array{
         $this->owner($owner);
         $costs=$this->pinnedReplayScope($from,$to,$costs);
@@ -588,9 +620,9 @@ final class UnifiedFactorResearch
             'instruments'=>$reports,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
-    private function pinnedReplayScope(string $from,string $to,array $costs):array{
+    private function pinnedReplayScope(string $from,string $to,array $costs,int $maxDays=3660):array{
         if(!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to||$to>=now('UTC')->toDateString()||
-            (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>3660)throw new \InvalidArgumentException('II_PINNED_REPLAY_SCOPE');
+            (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days>$maxDays)throw new \InvalidArgumentException('II_PINNED_REPLAY_SCOPE');
         foreach(['buy_bps','sell_bps'] as $k){
             $v=$costs[$k]??null;
             if(!is_numeric($v)||!is_finite((float)$v)||$v<0||$v>1000)throw new \InvalidArgumentException('II_PINNED_REPLAY_COSTS');

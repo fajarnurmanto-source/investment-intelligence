@@ -108,6 +108,12 @@ final class TaiwanLocalHistory
   $observed=now('UTC')->toDateTimeString();
   return $this->monthlyRange($owner,$code,$from,$to,$observed,'TWSE_MONTHLY','ii_twse_monthly_receipts',true)+['evaluated_at'=>$observed,'requests'=>0];
  }
+ /** Current source-specific retrospective read, not a PIT reconstruction. */
+ public function currentFinMind(int $owner,string $code,string $from,string $to):array{
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||$from>$to||$to>=now('UTC')->toDateString()||$from<'1999-01-01')throw new \InvalidArgumentException('II_TAIWAN_CURRENT_SCOPE');
+  $observed=now('UTC')->toDateTimeString();
+  return $this->monthlyRange($owner,$code,$from,$to,$observed,'FINMIND','ii_finmind_history_receipts',true)+['evaluated_at'=>$observed,'requests'=>0];
+ }
  private function monthlyRange(int $owner,string $code,string $from,string $to,string $cutoff,string $provider,string $table,bool $inclusive):array{
     $rows=[];$observed=null;
     foreach(DB::table($table)->where(['user_id'=>$owner,'code'=>$code,'status'=>'STORED'])->whereBetween('month',[substr($from,0,7),substr($to,0,7)])->where('updated_at',$inclusive?'<=':'<',$cutoff)->orderBy('month')->cursor() as $a){

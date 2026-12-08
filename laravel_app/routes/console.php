@@ -500,7 +500,7 @@ Artisan::command('ii:factor-research {action : definitions|study|readiness} {--u
  }catch(\Throwable $e){$this->error(preg_match('/^II_[A-Z0-9_]{1,100}$/D',$e->getMessage())?$e->getMessage():'II_FACTOR_FAILED');return 1;}
 })->purpose('Local factor diagnostics over immutable feature snapshots; no model admission');
 
-Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression|prospective-profit|sec-historical|revenue-release|revenue-calendar|revenue-current|pinned-market-comparison} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=} {--series} {--as-of=} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--identity=} {--price-source=PINNED_GLOBAL_ARCHIVE} {--from=} {--to=}',function(){
+Artisan::command('ii:model-competition {action : definitions|synthetic|historical|regime|similarity|portfolio-ablation|prospective-regression|prospective-profit|sec-historical|revenue-release|revenue-calendar|revenue-current|pinned-market-comparison|finmind-depth-replay} {--scenario=signal} {--user=} {--ticker=BBCA} {--protocol=} {--series} {--as-of=} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--identity=} {--price-source=PINNED_GLOBAL_ARCHIVE} {--from=} {--to=}',function(){
  try{
   $s=app(\App\Services\PredictiveModelCompetition::class);
   $r=match($this->argument('action')){
@@ -511,6 +511,7 @@ Artisan::command('ii:model-competition {action : definitions|synthetic|historica
    'similarity'=>$s->runSimilarityReplay((int)$this->option('user')),
    'portfolio-ablation'=>app(\App\Services\PortfolioAndDriftDiagnostics::class)->historicalOptimization((int)$this->option('user')),
    'prospective-regression'=>app(\App\Services\UnifiedFactorResearch::class)->prospectiveRegression((int)$this->option('user'),(int)$this->option('protocol'),(bool)$this->option('series')),
+   'finmind-depth-replay'=>app(\App\Services\UnifiedFactorResearch::class)->taiwanFinMindReplay((int)$this->option('user'),(string)$this->option('from'),(string)$this->option('to'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps')]),
    'pinned-market-comparison'=>app(\App\Services\UnifiedFactorResearch::class)->pinnedMarketComparison((int)$this->option('user'),(string)$this->option('from'),(string)$this->option('to'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps')]),
    'revenue-current'=>app(\App\Services\EconomicEventImpact::class)->currentRevenueCalendar((int)$this->option('user'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
    'revenue-calendar'=>app(\App\Services\EconomicEventImpact::class)->revenueReleaseStudy((int)$this->option('user'),(string)$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')],true,$this->option('price-source')==='PINNED_GLOBAL_ARCHIVE'?'TWSE_MONTHLY':(string)$this->option('price-source')),

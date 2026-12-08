@@ -48,6 +48,22 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertSame('IDLE',$q->tick($owner)['status']);Http::assertSentCount(1);
   $this->travelBack();
  }
+ public function test_single_source_replay_reads_earlier_archive_and_retains_non_admission():void{
+  $owner=$this->setupOwner();Http::fake();
+  $s=app(\App\Services\UnifiedFactorResearch::class);$cost=['buy_bps'=>10,'sell_bps'=>30];
+  self::assertSame('MISSING_LOCAL_ARCHIVE',$s->taiwanFinMindReplay($owner,'1999-01-01','2009-12-31',$cost)['status']);
+  $this->receipt($owner,'1999-01');$this->receipt($owner,'2009-12');
+  $r=$s->taiwanFinMindReplay($owner,'1999-01-01','2009-12-31',$cost);
+  self::assertSame('EXPLORATORY_ARCHIVE_REPLAY',$r['status']);self::assertSame(2,$r['observations']);
+  self::assertSame('1999-01-02',$r['first_date']);self::assertSame('2009-12-02',$r['last_date']);
+  self::assertSame(2,count($r['source_hashes']));self::assertSame(60,$r['historical_depth_plan']['priority_horizon_observations']);
+  self::assertSame(7339,$r['historical_depth_plan']['horizons'][0]['additional_observations_adaptive']);
+  self::assertFalse($r['predictive_admitted']);self::assertFalse($r['total_return_verified']);self::assertSame(0,$r['requests']);
+  self::assertSame('INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',$r['fixed_rule_research']['status']);
+  DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'month'=>'1999-01'])->update(['source_sha256'=>str_repeat('f',64)]);
+  self::assertSame('HOLD_ARCHIVE_REVIEW',$s->taiwanFinMindReplay($owner,'1999-01-01','2009-12-31',$cost)['status']);
+  Http::assertNothingSent();$this->travelBack();
+ }
  public function test_corrupt_and_terminal_months_pause_plan_and_exact_policy_scope():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);
   $q->enable($owner,true);app(TwseResearchContinuity::class)->enable($owner,'2330@XTAI','0050@XTAI');

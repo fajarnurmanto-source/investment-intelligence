@@ -261,4 +261,41 @@ if(getenv('II_PROBE_FINMIND_PRE2010')==='true'){
 }else{
     $receipt('FINMIND_PRE2010:2330:2009-12','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 }
+// One real boundary acquisition using the scoped production policy and
+// isolated queue lease (not a claim of live scheduler/owner deployment).
+if(getenv('II_PROBE_FINMIND_1999')==='true'&&getenv('II_PROBE_FINMIND_PRE2010')!=='true'&&
+   getenv('II_PROBE_FINMIND_REVENUE')!=='true'&&getenv('II_PROBE_FINMIND_DATED')!=='true'){
+    $source=app(\App\Services\FinMindHistoryFallback::class);
+    $known=array_column(app(\App\Services\GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
+    if(!in_array('2330@XTAI',$known,true)||!in_array('0050@XTAI',$known,true)){
+        $receipt('FINMIND_DEPTH:2330:1999-01','NOT_VERIFIED_IDENTITY_SCOPE',['requests'=>0]);
+    }elseif(\App\Services\FinMindDatedRecovery::providerStop()){
+        $receipt('FINMIND_DEPTH:2330:1999-01','NOT_RUN_PROVIDER_STOP',['requests'=>0]);
+    }else{
+        $bulk=app(\App\Services\TwseBulkBackfill::class);$research=app(\App\Services\TwseResearchContinuity::class);
+        $bulk->enable($owner,true);$research->enable($owner,'2330@XTAI','0050@XTAI');
+        $key=['user_id'=>$owner,'code'=>'2330','month'=>'1999-01'];
+        DB::table('ii_twse_bulk_jobs')->insert($key+['status'=>'RUNNING','updated_at'=>now('UTC')]);
+        $a=$source->run($owner,'2330','1999-01');
+        if($a['status']==='STORED'){
+            $read=app(\App\Services\TaiwanLocalHistory::class)->currentFinMind($owner,'2330','1999-01-01','1999-01-31');
+            $r=app(\App\Services\UnifiedFactorResearch::class)->taiwanFinMindReplay($owner,'1999-01-01','1999-01-31',['buy_bps'=>10,'sell_bps'=>30]);
+            $p=app(\App\Services\HistoricalDepthPlanner::class)->taiwanArchivePlan($owner);
+            if($a['requests']!==1||$source->run($owner,'2330','1999-01')['requests']!==0||
+                count($read['rows'])!==$a['observations']||$r['observations']!==$a['observations']||
+                $p['source_receipts_verified']!==1||$r['requests']!==0||$r['predictive_admitted']||$r['trading_authorized'])throw new RuntimeException('II_FINMIND_DEPTH_BOUNDARY_PARITY');
+            DB::table('ii_twse_bulk_jobs')->where($key)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+            $receipt('FINMIND_DEPTH:2330:1999-01','SOURCE_ARCHIVE_AND_REPLAY_VERIFIED',[
+                'observations'=>$r['observations'],'first_date'=>$r['first_date'],'last_date'=>$r['last_date'],
+                'source_hashes'=>$r['source_hashes'],'observed_at'=>$r['locally_observed_at'],'report_sha256'=>$r['report_sha256'],
+                'priority_horizon'=>$r['historical_depth_plan']['priority_horizon_observations'],'requests'=>1,'reuse_requests'=>0,
+                'predictive_admitted'=>false,'trading_authorized'=>false]);
+        }else{
+            $receipt('FINMIND_DEPTH:2330:1999-01','NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
+        }
+        $research->disable($owner);$bulk->enable($owner,false);
+    }
+}else{
+    $receipt('FINMIND_DEPTH:2330:1999-01','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

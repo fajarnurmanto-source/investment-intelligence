@@ -99,6 +99,7 @@ final class TwseBulkBackfill
      if(in_array($plan['status'],['HOLD_ARCHIVE_REVIEW','HOLD_CURRENT_IDENTITY','DISABLED'],true))$depthActive=false;
     }
    }
+   if($depthActive&&FinMindDatedRecovery::providerStop())$depthActive=false;
    $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
    $jobs->where(function($q)use($depthActive){
     $q->where('month','>=','2010-01');
