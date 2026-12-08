@@ -298,4 +298,61 @@ if(getenv('II_PROBE_FINMIND_1999')==='true'&&getenv('II_PROBE_FINMIND_PRE2010')!
 }else{
     $receipt('FINMIND_DEPTH:2330:1999-01','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 }
+// New month, not another download of already accepted Jan1999/Dec2009.
+// Verify real source bytes -> existing reader -> durable feedback -> reuse.
+// No fake source receipts or claims about installed scheduler execution.
+if(getenv('II_PROBE_FINMIND_DEPTH_FEEDBACK')==='true'&&
+   getenv('II_PROBE_FINMIND_1999')!=='true'&&getenv('II_PROBE_FINMIND_PRE2010')!=='true'&&
+   getenv('II_PROBE_FINMIND_REVENUE')!=='true'&&getenv('II_PROBE_FINMIND_DATED')!=='true'){
+    $id='FINMIND_DEPTH_FEEDBACK:2330:2009-11';
+    $known=array_column(app(\App\Services\GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
+    if(!in_array('2330@XTAI',$known,true)||!in_array('0050@XTAI',$known,true)){
+        $receipt($id,'NOT_VERIFIED_IDENTITY_SCOPE',['requests'=>0]);
+    }elseif(\App\Services\FinMindDatedRecovery::providerStop()){
+        $receipt($id,'NOT_RUN_PROVIDER_STOP',['requests'=>0]);
+    }else{
+        $bulk=app(\App\Services\TwseBulkBackfill::class);
+        $research=app(\App\Services\TwseResearchContinuity::class);
+        $feedback=app(\App\Services\TaiwanDepthResearchFeedback::class);
+        $source=app(\App\Services\FinMindHistoryFallback::class);
+        $bulk->enable($owner,true);$research->enable($owner,'2330@XTAI','0050@XTAI');
+        if($feedback->status($owner)['status']!=='MISSING_LOCAL_ARCHIVE')
+            throw new RuntimeException('II_LIVE_FEEDBACK_INITIAL_SCOPE');
+        $key=['user_id'=>$owner,'code'=>'2330','month'=>'2009-11'];
+        DB::table('ii_twse_bulk_jobs')->insert($key+['status'=>'RUNNING','updated_at'=>now('UTC')]);
+        $a=$source->run($owner,'2330','2009-11');
+        if($a['status']==='STORED'){
+            $raw=DB::table('ii_finmind_history_receipts')->where($key)->first();
+            if(!$raw||$a['requests']!==1||$source->run($owner,'2330','2009-11')['requests']!==0)
+                throw new RuntimeException('II_LIVE_FEEDBACK_ACQUISITION');
+            $rows=$source->verifiedReceipt($raw,'2330','2009-11');
+            DB::table('ii_twse_bulk_jobs')->where($key)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+            if($feedback->status($owner)['status']!=='RESEARCH_RECALCULATION_REQUIRED')
+                throw new RuntimeException('II_LIVE_FEEDBACK_STALE');
+            $r=$feedback->refresh($owner);$reuse=$feedback->refresh($owner);$current=$feedback->status($owner);
+            if($r['status']!=='RESEARCH_RECEIPT_STORED'||!$r['replayed']||
+                $reuse['status']!=='UNCHANGED_RESEARCH_INPUT'||$reuse['replayed']||
+                $current['status']!=='CURRENT_RESEARCH_RECEIPT'||$r['receipt_id']!==$reuse['receipt_id']||
+                $r['receipt_id']!==$current['receipt_id']||$r['receipt']!==$current['receipt']||
+                $r['receipt']['observations']!==count($rows)||$r['receipt']['verified_months']!==1||
+                count($r['receipt']['horizons'])!==4||$r['receipt']['coverage_delta']!==null||
+                $r['requests']!==0||$reuse['requests']!==0||$r['predictive_admitted']||$r['trading_authorized']||
+                DB::table(\App\Services\TaiwanDepthResearchFeedback::TABLE)->where('user_id',$owner)->count()!==1)
+                throw new RuntimeException('II_LIVE_FEEDBACK_PARITY');
+            $receipt($id,'REAL_ARCHIVE_TO_DURABLE_FEEDBACK_VERIFIED',[
+                'observations'=>count($rows),'first_date'=>$r['receipt']['first_date'],'last_date'=>$r['receipt']['last_date'],
+                'source_sha256'=>$raw->source_sha256,'observed_at'=>$raw->updated_at,
+                'archive_manifest_sha256'=>$r['receipt']['archive_manifest_sha256'],
+                'research_input_sha256'=>$r['receipt']['research_input_sha256'],
+                'replay_report_sha256'=>$r['receipt']['replay_report_sha256'],'receipt_id'=>$r['receipt_id'],
+                'horizons'=>$r['receipt']['horizons'],'requests'=>1,'feedback_requests'=>0,'reuse_requests'=>0,
+                'reuse_replayed'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+        }else{
+            $receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
+        }
+        $research->disable($owner);$bulk->enable($owner,false);
+    }
+}else{
+    $receipt('FINMIND_DEPTH_FEEDBACK:2330:2009-11','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

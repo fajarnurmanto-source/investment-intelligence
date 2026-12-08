@@ -14,6 +14,10 @@ on:
         description: 'Explicit exact historical FinMind recheck after reviewing prior receipt and provider gates'
         type: boolean
         default: false
+      probe_finmind_depth_feedback:
+        description: 'Explicit repeat of scoped November 2009 real archive-to-feedback acceptance after provider review'
+        type: boolean
+        default: false
       probe_finmind_1999:
         description: 'Explicit repeat of scoped TSMC January 1999 archive boundary pilot'
         type: boolean
@@ -63,6 +67,8 @@ jobs:
       # Initial checkpoint 94 stopped at TWSE DNS before the FinMind pilot.
       # Permit one successor checkpoint only; no automatic repeat thereafter.
       # One initial boundary probe; no repeat on future commits or reruns.
+      # One new exact month through the durable feedback path; no repeat on later commits/reruns.
+      II_PROBE_FINMIND_DEPTH_FEEDBACK: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 102 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_depth_feedback) }}
       II_PROBE_FINMIND_1999: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 97 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_1999) }}
       II_PROBE_FINMIND_PRE2010: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 95 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_pre2010) }}
       II_PROBE_FINMIND_REVENUE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_revenue }}
