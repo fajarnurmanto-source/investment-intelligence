@@ -24,6 +24,37 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
    'raw_base64'=>base64_encode($raw),'source_sha256'=>$corrupt?str_repeat('0',64):hash('sha256',$raw),
    'source_url'=>FinMindHistoryFallback::monthlyUrl('2330',$month),'rights_reference'=>FinMindHistoryFallback::RIGHTS,'observations'=>1,'updated_at'=>now('UTC')->subDay()]);
  }
+ public function test_combined_distribution_mark_uses_exact_observed_pair_and_explicit_costs():void{
+  $owner=$this->setupOwner();Http::preventStrayRequests();Http::fake();
+  $s=app(\App\Services\TaiwanReviewedDistributionScenario::class);$costs=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>0];
+  self::assertSame('MISSING_LOCAL_ARCHIVE',$s->inspect($owner,$costs)['status']);
+  $store=function(array $rows)use($owner){
+   $raw=json_encode(['status'=>200,'data'=>$rows],JSON_THROW_ON_ERROR);
+   DB::table('ii_finmind_history_receipts')->updateOrInsert(['user_id'=>$owner,'code'=>'2330','month'=>'2009-07'],[
+    'status'=>'STORED','raw_base64'=>base64_encode($raw),'source_sha256'=>hash('sha256',$raw),
+    'source_url'=>FinMindHistoryFallback::monthlyUrl('2330','2009-07'),'rights_reference'=>FinMindHistoryFallback::RIGHTS,
+    'observations'=>count($rows),'updated_at'=>now('UTC')->subDay()]);
+  };
+  $a=['date'=>'2009-07-14','stock_id'=>'2330','open'=>100,'max'=>110,'min'=>95,'close'=>100,'Trading_Volume'=>1000];
+  $b=['date'=>'2009-07-15','stock_id'=>'2330','open'=>96,'max'=>100,'min'=>95,'close'=>96,'Trading_Volume'=>1000];
+  $store([$b]);self::assertSame('HOLD_EVENT_OBSERVED_DATE_PAIR',$s->inspect($owner,$costs)['status']);
+  $store([$a,$b]);$r=$s->inspect($owner,$costs);
+  self::assertSame('CONDITIONAL_COMBINED_DISTRIBUTION_MARK_CALCULATED',$r['status']);
+  self::assertSame('2009-08-11',$r['reported_distribution_date']);
+  self::assertEqualsWithDelta(-4,$r['result']['price_only_change_pct'],1e-12);
+  $q=1.00499982072;$d=2.99989241;
+  self::assertEqualsWithDelta(100*(96*$q+$d-100)/100,$r['result']['gross_entitlement_mark_change_pct'],1e-10);
+  self::assertEqualsWithDelta(100*(96*$q*.997+$d-100.1)/100.1,$r['result']['hypothetical_net_equivalent_mark_change_pct'],1e-10);
+  self::assertEqualsWithDelta((100-$d)/$q,$r['result']['theoretical_ex_right_reference_before_tick_rounding'],1e-10);
+  self::assertFalse($r['result']['cash_or_stock_received_on_ex_date_assumed']);self::assertFalse($r['stock_delivery_verified']);
+  self::assertFalse($r['price_basis_verified']);self::assertFalse($r['total_return_verified']);self::assertFalse($r['predictive_admitted']);
+  self::assertSame($r,$s->inspect($owner,$costs));
+  $this->artisan('ii:historical-data taiwan-distribution-scenario --user='.$owner.' --buy-bps=10 --sell-bps=30 --dividend-tax-pct=0')->assertExitCode(0);
+  $b['Trading_Volume']=0;$store([$a,$b]);self::assertSame('HOLD_EVENT_OBSERVED_DATE_PAIR',$s->inspect($owner,$costs)['status']);
+  DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2330','month'=>'2009-07'])->update(['source_sha256'=>str_repeat('0',64)]);
+  self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner,$costs)['status']);
+  Http::assertNothingSent();$this->travelBack();
+ }
  public function test_scheduled_feedback_reuses_exact_manifest_and_records_coverage_change():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);
   $f=app(\App\Services\TaiwanDepthResearchFeedback::class);

@@ -50,6 +50,7 @@ Retrospektif, bukan fitur model atau bukti vintage publikasi.</p>
 @endforeach
 </tbody></table></div>
 @endif
+<p>Distribusi saham dan kas TSMC Juli 2009: {{ $r['taiwan_distribution_scenario']['status'] ?? 'Belum diperiksa' }}. Skenario penilaian hak, bukan laba terealisasi atau total return terverifikasi.</p>
 <p>Evaluasi ulang historis: {{ $r['taiwan_depth_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_depth_feedback']['receipt_id'])) Receipt lokal #{{ $r['taiwan_depth_feedback']['receipt_id'] }}; {{ $r['taiwan_depth_feedback']['receipt']['observations'] }} observasi. @endif Hasil eksploratif, bukan rekomendasi transaksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>
