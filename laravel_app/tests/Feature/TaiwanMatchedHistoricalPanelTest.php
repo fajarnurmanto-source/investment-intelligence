@@ -48,6 +48,36 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_annual_scope_reconciliation_and_consensus_rights_hold():void{
+        $owner=$this->owner();Http::preventStrayRequests();Http::fake();
+        $s=app(\App\Services\ReviewedTaiwanAccountingReconciliation::class);
+        self::assertSame([],$s->at('2009-12-31')['records']);
+        self::assertSame([],$s->at('2010-02-09')['records']);
+        self::assertCount(1,$s->at('2010-02-10')['records']);
+        self::assertCount(1,$s->at('2010-05-01')['records']);
+        $r=$s->at('2010-05-02');
+        self::assertSame('SAME_FISCAL_PERIOD_CONSOLIDATION_ONLY',$r['status']);
+        self::assertTrue($r['same_period_consolidation_currency']);
+        self::assertSame(91390,$r['records']['2303@XTAI']['revenue_twd_million']);
+        self::assertSame(3874,$r['records']['2303@XTAI']['parent_income_twd_million']);
+        self::assertSame(1671,$r['records']['2303@XTAI']['total_group_income_twd_million']);
+        self::assertFalse($r['same_accounting_standard_verified']);self::assertFalse($r['same_income_attribution_verified']);
+        self::assertNull($r['comparative_net_margin_pct']);self::assertFalse($r['model_training_admitted']);
+        self::assertSame('HOLD_DIFFERENT_CONSOLIDATION_SCOPE',$r['quarter_basis_review']['status']);
+        $c=app(\App\Services\HistoricalConsensusSourceReview::class)->inspect();
+        self::assertSame('HOLD_FORECAST_DATA_RIGHTS',$c['status']);self::assertCount(2,$c['source_leads']);
+        self::assertSame(0,$c['forecast_values_imported']);self::assertNull($c['consensus_pct']);self::assertNull($c['surprise_pp']);
+        self::assertFalse($c['new_acquisition_authorized']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        $this->store($owner,'2330',['2009-10-01','2009-10-02']);
+        $this->store($owner,'2303',['2009-10-01','2009-10-02']);
+        $context=app(\App\Services\TaiwanHistoricalResearchContext::class)->inspect($owner);
+        self::assertSame([],$context['accounting_reconciliation']['historical_panel_end']['records']);
+        self::assertSame($c,$context['consensus_source_review']);
+        self::assertSame(0,$context['feature_eligibility']['horizons'][5]['eligible_training_windows']);
+        Http::assertNothingSent();$this->travelBack();
+    }
+
     public function test_reviewed_cpi_revision_and_exact_window_eligibility():void{
         $owner=$this->owner();Http::preventStrayRequests();Http::fake();
         $cpi=app(\App\Services\ReviewedCpiVintageContext::class);

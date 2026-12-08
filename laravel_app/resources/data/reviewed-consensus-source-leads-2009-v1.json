@@ -1,0 +1,26 @@
+{
+  "contract": "II_REVIEWED_CONSENSUS_SOURCE_LEADS_V1",
+  "reviewed_on": "2026-12-09",
+  "scope": "SOURCE_DISCOVERY_METADATA_ONLY_NO_FORECAST_VALUES_OR_ACQUISITION_RIGHTS",
+  "rows": [
+    {
+      "period": "2009-09",
+      "instrument": "US_CPI_U_ALL_ITEMS_MOM_SA",
+      "source_document_date": "2009-10-13",
+      "scheduled_release_date": "2009-10-15",
+      "source_url": "https://fraser.stlouisfed.org/title/us-financial-data-5335/october-13-2009-537449/content/fulltext/frbsl_usfd_20091013",
+      "original_forecast_provider": "Thomson Reuters",
+      "rights_status": "HOLD_EXPLICIT_THIRD_PARTY_RESTRICTION"
+    },
+    {
+      "period": "2009-10",
+      "instrument": "US_CPI_U_ALL_ITEMS_MOM_SA",
+      "source_document_date": "2009-11-13",
+      "scheduled_release_date": "2009-11-18",
+      "source_url": "https://fraser.stlouisfed.org/title/us-financial-data-5335/november-13-2009-537454/content/fulltext/frbsl_usfd_20091113",
+      "original_forecast_provider": "Thomson Reuters",
+      "rights_status": "HOLD_EXPLICIT_THIRD_PARTY_RESTRICTION"
+    }
+  ],
+  "rights_reference": "https://fraser.stlouisfed.org/faq"
+}

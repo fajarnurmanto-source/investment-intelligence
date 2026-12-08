@@ -33,6 +33,10 @@ Bukan panel pelatihan tervalidasi. Receipt panel: {{ $r['taiwan_panel_feedback']
 <p>Konteks fundamental dan makro historis: {{ $r['taiwan_historical_context']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'])) {{ $r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'] }} tanggal dengan konteks rilis kedua emiten. @endif
 Retrospektif, bukan fitur model atau bukti vintage publikasi.</p>
+@if(!empty($r['taiwan_historical_context']['accounting_reconciliation']))
+<p>Rekonsiliasi tahunan 2009: {{ $r['taiwan_historical_context']['accounting_reconciliation']['after_sec_source_day_elapsed']['status'] }}. Tidak tersedia pada tanggal panel historis 2009; atribusi laba dan standar akuntansi belum disamakan.</p>
+<p>Sumber konsensus: {{ $r['taiwan_historical_context']['consensus_source_review']['status'] ?? 'Belum diperiksa' }}. Angka konsensus tidak diimpor apabila hak penggunaan belum jelas.</p>
+@endif
 @if(!empty($r['taiwan_historical_context']['feature_eligibility']['horizons']))
 <p>Kelayakan fitur: {{ $r['taiwan_historical_context']['feature_eligibility']['status'] }}.</p>
 <div class="tablewrap"><table><thead><tr><th>Horizon</th><th>Jendela kandidat</th><th>Konteks kedua emiten, moneter &amp; CPI</th><th>Fitur diterima</th><th>Label diterima</th></tr></thead><tbody>
