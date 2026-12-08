@@ -6,7 +6,7 @@ namespace App\Services;
  * ex-date close, NOT assumed delivered or immediately sellable. */
 final class TaiwanReviewedDistributionScenario
 {
-    public const METHOD='II_TAIWAN_REVIEWED_DISTRIBUTION_SCENARIO_V1';
+    public const METHOD='II_TAIWAN_REVIEWED_DISTRIBUTION_SCENARIO_V2';
     public function inspect(int $owner,array $costs):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))
             throw new \InvalidArgumentException('II_DISTRIBUTION_SCENARIO_OWNER');
@@ -48,6 +48,15 @@ final class TaiwanReviewedDistributionScenario
         ],'unadjusted_close','TWD',true,$costs);
         if($hypothesis['status']!=='OWNER_ATTESTED_CONDITIONAL_NET_HOLDING')
             return ['status'=>'HOLD_CONDITIONAL_ARITHMETIC']+$base;
+        // Compare like-for-like transaction costs without adding entitlement
+        // to the reported prices. This is a sensitivity, not evidence that
+        // the provider has adjusted prices or that either basis is correct.
+        $priceOnly=HistoricalCorporateActionMath::netHolding([$a,$b],[],'unadjusted_close','TWD',true,$costs);
+        if($priceOnly['status']!=='OWNER_ATTESTED_CONDITIONAL_NET_HOLDING')
+            return ['status'=>'HOLD_CONDITIONAL_ARITHMETIC']+$base;
+        $outlay=$a['close']*(1+$costs['buy_bps']/10000);
+        $saleMultiplier=1-$costs['sell_bps']/10000;
+        $netCash=$hypothesis['net_cash_entitlement_per_initial_share'];
         $base['result']=[
             'assumptions'=>'REPORTED_CLOSES_ASSUMED_RAW_ONE_EVENT_ONLY_FRACTIONAL_ENTITLEMENT_MARK_COSTS_HYPOTHETICAL',
             'previous_close'=>$a['close'],'ex_date_close'=>$b['close'],
@@ -59,6 +68,11 @@ final class TaiwanReviewedDistributionScenario
             'reference_price_observed_from_exchange'=>false,
             'gross_entitlement_mark_change_pct'=>$hypothesis['gross_holding_return_pct'],
             'hypothetical_net_equivalent_mark_change_pct'=>$hypothesis['net_holding_return_pct'],
+            'cost_matched_price_only_net_change_pct'=>$priceOnly['net_holding_return_pct'],
+            'conditional_entitlement_increment_pp'=>$hypothesis['net_holding_return_pct']-$priceOnly['net_holding_return_pct'],
+            'price_only_break_even_exit_close'=>$outlay/$saleMultiplier,
+            'conditional_entitlement_break_even_exit_close'=>max(0.0,$outlay-$netCash)/($e['new_per_old']*$saleMultiplier),
+            'break_even_scope'=>'HYPOTHETICAL_CLOSE_MARK_ONLY_NOT_EXECUTABLE_PRICE_OR_ADJUSTMENT_BASIS_EVIDENCE',
             'hypothetical_capital_component_pct'=>$hypothesis['capital_component_net_pct'],
             'hypothetical_cash_component_pct'=>$hypothesis['cash_component_net_pct'],
             'cash_or_stock_received_on_ex_date_assumed'=>false,

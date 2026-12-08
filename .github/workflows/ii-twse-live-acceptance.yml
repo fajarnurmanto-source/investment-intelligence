@@ -84,7 +84,9 @@ jobs:
       # Permit one successor checkpoint only; no automatic repeat thereafter.
       # One initial boundary probe; no repeat on future commits or reruns.
       # One new exact month through the durable feedback path; no repeat on later commits/reruns.
-      II_PROBE_FINMIND_DISTRIBUTION_SCENARIO: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_distribution_scenario && github.run_attempt == 1 }}
+      # Reviewed one-off successor after the lifecycle regression passed at checkpoint123.
+      # Existing read-only PR event; no new token, permissions, recurring retries or deployment.
+      II_PROBE_FINMIND_DISTRIBUTION_SCENARIO: ${{ github.run_attempt == 1 && ((github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 151 && github.event.pull_request.head.ref == 'feature/ii-autonomous-market-data-intelligence' && github.event.pull_request.commits == 124) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_distribution_scenario)) }}
       II_PROBE_FINMIND_MATCHED_PANEL: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 112 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_matched_panel) }}
       II_PROBE_FINMIND_UNIVERSE: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 107 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_universe) }}
       II_PROBE_TAIWAN_BASIS_OVERLAP: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 105 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_taiwan_basis_overlap) }}

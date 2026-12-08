@@ -49,6 +49,14 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertEqualsWithDelta(100*(96*$q+$d-100)/100,$r['result']['gross_entitlement_mark_change_pct'],1e-10);
   self::assertEqualsWithDelta(100*(96*$q*.997+$d-100.1)/100.1,$r['result']['hypothetical_net_equivalent_mark_change_pct'],1e-10);
   self::assertEqualsWithDelta((100-$d)/$q,$r['result']['theoretical_ex_right_reference_before_tick_rounding'],1e-10);
+  self::assertEqualsWithDelta(100*(96*.997-100.1)/100.1,$r['result']['cost_matched_price_only_net_change_pct'],1e-10);
+  self::assertEqualsWithDelta(100*(96*.997*($q-1)+$d)/100.1,$r['result']['conditional_entitlement_increment_pp'],1e-10);
+  self::assertEqualsWithDelta(100.1/.997,$r['result']['price_only_break_even_exit_close'],1e-10);
+  self::assertEqualsWithDelta((100.1-$d)/($q*.997),$r['result']['conditional_entitlement_break_even_exit_close'],1e-10);
+  $taxed=$s->inspect($owner,['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>20]);
+  self::assertEqualsWithDelta((100.1-$d*.8)/($q*.997),$taxed['result']['conditional_entitlement_break_even_exit_close'],1e-10);
+  self::assertEqualsWithDelta($r['result']['cost_matched_price_only_net_change_pct'],$taxed['result']['cost_matched_price_only_net_change_pct'],1e-10);
+  self::assertNotSame($r['report_sha256'],$taxed['report_sha256']);
   self::assertFalse($r['result']['cash_or_stock_received_on_ex_date_assumed']);self::assertFalse($r['stock_delivery_verified']);
   self::assertFalse($r['price_basis_verified']);self::assertFalse($r['total_return_verified']);self::assertFalse($r['predictive_admitted']);
   self::assertSame($r,$s->inspect($owner,$costs));
