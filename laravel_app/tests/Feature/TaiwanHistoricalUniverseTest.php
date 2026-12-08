@@ -50,6 +50,45 @@ final class TaiwanHistoricalUniverseTest extends TestCase
         self::assertNull($r['pairs'][0]['shared_observed_dates']);
         $this->assertDatabaseCount('ii_twse_bulk_jobs',0);Http::assertNothingSent();$this->travelBack();
     }
+    public function test_capital_reduction_pilot_exact_months_shared_stop_and_local_reuse():void{
+        $owner=$this->owner();$old=getenv('II_PROBE_FINMIND_UMC_REDUCTION');$gh=getenv('GITHUB_ACTIONS');
+        $policy=new ZeroCostAcquisitionPolicy();app()->instance(ZeroCostAcquisitionPolicy::class,$policy);
+        $sep=FinMindHistoryFallback::monthlyUrl('2303','2007-09');$oct=FinMindHistoryFallback::monthlyUrl('2303','2007-10');
+        try{
+            putenv('GITHUB_ACTIONS=true');putenv('II_PROBE_FINMIND_UMC_REDUCTION=false');
+            try{$policy->assertAllowed(new Request('GET',$sep));self::fail('disabled pilot');}
+            catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+            putenv('II_PROBE_FINMIND_UMC_REDUCTION=true');
+            foreach([$sep,$oct] as $url)$policy->assertAllowed(new Request('GET',$url));
+            foreach([FinMindHistoryFallback::monthlyUrl('2303','2007-08'),FinMindHistoryFallback::monthlyUrl('2317','2007-09'),$sep.'&token=bad'] as $url){
+                try{$policy->assertAllowed(new Request('GET',$url));self::fail('expanded scope');}
+                catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+            }
+            $row=static fn($date,$close)=>['date'=>$date,'stock_id'=>'2303','open'=>$close,'max'=>$close,'min'=>$close,'close'=>$close,'Trading_Volume'=>1000];
+            Http::preventStrayRequests();Http::fake([
+                $sep=>Http::response(['status'=>200,'data'=>[$row('2007-09-19',20)]],200),
+                $oct=>Http::response(['status'=>200,'data'=>[$row('2007-10-09',24)]],200),
+            ]);
+            self::assertSame('2026-12-08',\App\Services\UmcReviewedCapitalReduction::REVIEWED_ON);
+            $fm=app(FinMindHistoryFallback::class);
+            self::assertSame('STORED',$fm->run($owner,'2303','2007-09')['status']);
+            self::assertSame('WAIT',$fm->run($owner,'2303','2007-10')['status']);
+            Http::assertSentCount(1);
+            self::assertSame(0,$fm->run($owner,'2303','2007-09')['requests']);
+            $this->travel(61)->seconds();
+            self::assertSame('STORED',$fm->run($owner,'2303','2007-10')['status']);
+            putenv('II_PROBE_FINMIND_UMC_REDUCTION=false');
+            $r=app(\App\Services\UmcReviewedCapitalReduction::class)->inspect($owner);
+            self::assertSame('CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_CALCULATED',$r['status']);
+            self::assertCount(2,$r['source_hashes']);self::assertSame(0,$r['requests']);
+            self::assertFalse($r['total_return_verified']);self::assertNull($r['result']['hypothetical_net_return_pct']);
+            Http::assertSentCount(2);
+            $this->assertDatabaseCount('ii_twse_bulk_jobs',0);
+        }finally{
+            putenv($old===false?'II_PROBE_FINMIND_UMC_REDUCTION':'II_PROBE_FINMIND_UMC_REDUCTION='.$old);
+            putenv($gh===false?'GITHUB_ACTIONS':'GITHUB_ACTIONS='.$gh);$this->travelBack();
+        }
+    }
     public function test_early_issuer_pilot_exact_url_and_isolated_flag():void{
         $old=getenv('II_PROBE_FINMIND_UNIVERSE');$gh=getenv('GITHUB_ACTIONS');$policy=new ZeroCostAcquisitionPolicy();
         $url=FinMindHistoryFallback::monthlyUrl('2303','2009-12');

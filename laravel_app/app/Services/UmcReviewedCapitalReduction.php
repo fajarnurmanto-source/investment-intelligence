@@ -7,7 +7,7 @@ namespace App\Services;
 final class UmcReviewedCapitalReduction
 {
     public const METHOD='II_UMC_REVIEWED_CAPITAL_REDUCTION_V1';
-    public const REVIEWED_ON='2026-12-09';
+    public const REVIEWED_ON='2026-12-08'; // UTC date of checkpoint128 review (Dec9 WIB)
     public const EFFECTIVE='2007-08-07';
     public const PRIOR_DATE='2007-09-19';
     public const SUSPENSION_FROM='2007-09-20';
@@ -41,6 +41,7 @@ final class UmcReviewedCapitalReduction
             'annual_report_treasury_shares_cancelled_million'=>348,
             'reported_dividend_income_fraction_of_cash_pct'=>0.137518,
             'source_urls'=>[
+                'https://www.umc.com/en/News/press_release/Content/technology_related/20070823',
                 'https://www.sec.gov/Archives/edgar/data/1033767/000130901407000519/exhibit1.htm',
                 'https://www.umc.com/en/News/press_release/Content/investor/20071009',
                 'https://www.sec.gov/Archives/edgar/data/1033767/000114554908000782/h02077e20vf.htm',

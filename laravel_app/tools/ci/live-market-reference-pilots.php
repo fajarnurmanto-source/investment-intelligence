@@ -554,4 +554,41 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_REFERENCE')==='true'&&
         }
     }
 }else $receipt('FINMIND_DISTRIBUTION_REFERENCE:2330:2009-07-15','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+// New exact issuer/month pair. Same disposable DB, provider lock and stops.
+if(getenv('II_PROBE_FINMIND_UMC_REDUCTION')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
+       'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE','II_PROBE_FINMIND_MATCHED_PANEL',
+       'II_PROBE_FINMIND_DISTRIBUTION_SCENARIO','II_PROBE_FINMIND_DISTRIBUTION_REFERENCE']),true)){
+    $id='FINMIND_UMC_CAPITAL_REDUCTION:2303:2007-09+10';
+    if(now('UTC')->toDateTimeString()<'2026-12-08 22:26:34'||\App\Services\FinMindDatedRecovery::providerStop())
+        $receipt($id,'NOT_RUN_PROVIDER_COOLDOWN',['requests'=>0]);
+    else{
+        $fm=app(\App\Services\FinMindHistoryFallback::class);$requests=0;$reuses=0;$months=[];
+        foreach(['2007-09','2007-10'] as $month){
+            if($requests>0){
+                // Wait beyond the successful-request cooldown. This is not a
+                // retry; the second month is a distinct qualified scope.
+                sleep(61);
+                if(\App\Services\FinMindDatedRecovery::providerStop())break;
+            }
+            $a=$fm->run($owner,'2303',$month);$requests+=$a['requests'];
+            $months[$month]=['status'=>$a['status'],'requests'=>$a['requests'],'observations'=>$a['observations']??null];
+            if($a['status']!=='STORED')break;
+            $reuse=$fm->run($owner,'2303',$month);$reuses+=$reuse['requests'];
+            if($reuse['status']!=='ALREADY_STORED'||$reuse['requests']!==0||$reuse['observations']!==$a['observations'])
+                throw new RuntimeException('II_LIVE_UMC_REDUCTION_REUSE');
+            $r=DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2303','month'=>$month,'status'=>'STORED'])->first();
+            $months[$month]['source_sha256']=$r->source_sha256;
+            $receipt($id.':'.$month,'SOURCE_MONTH_ARCHIVE_VERIFIED',$months[$month]);
+        }
+        $s=app(\App\Services\UmcReviewedCapitalReduction::class);$r=$s->inspect($owner);
+        if($requests>2||$reuses!==0||$r['requests']!==0||$r['writes']!==0||$r['price_basis_verified']||
+            $r['total_return_verified']||$r['predictive_admitted']||$r['trading_authorized']||$r!==$s->inspect($owner))
+            throw new RuntimeException('II_LIVE_UMC_REDUCTION_PARITY');
+        $receipt($id,$r['status']==='CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_CALCULATED'?
+            'REAL_ARCHIVES_CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_NOT_TOTAL_RETURN_CERTIFIED':'SOURCE_OR_EVENT_REVIEW_HOLD',
+            ['requests'=>$requests,'reuse_requests'=>$reuses,'months'=>$months,'review'=>$r]);
+    }
+}else $receipt('FINMIND_UMC_CAPITAL_REDUCTION:2303:2007-09+10','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
