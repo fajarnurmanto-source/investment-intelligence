@@ -30,6 +30,24 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
                 'observations'=>count($rows),'updated_at'=>now('UTC')->toDateTimeString()]);
         }
     }
+    public function test_policy_date_only_timezone_embargo_and_distinct_instruments():void{
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
+        $s=app(\App\Services\ReviewedMonetaryPolicyContext::class);
+        self::assertSame([],$s->at('2009-09-24')['records']);
+        $oct=$s->at('2009-10-01');
+        self::assertCount(2,$oct['records']);
+        self::assertSame('CBC_TW',$oct['records'][0]['authority']);
+        self::assertSame('DISCOUNT_RATE',$oct['records'][0]['instrument']);self::assertSame(1.25,$oct['records'][0]['lower_pct']);
+        self::assertSame('FED_FUNDS_TARGET_RANGE',$oct['records'][1]['instrument']);
+        self::assertSame(0,$oct['records'][1]['lower_pct']);self::assertSame(.25,$oct['records'][1]['upper_pct']);
+        self::assertSame('2009-09-23',$s->at('2009-11-05')['records'][1]['release_date']);
+        self::assertSame('2009-11-04',$s->at('2009-11-06')['records'][1]['release_date']);
+        self::assertSame('2009-09-24',$s->at('2009-12-24')['records'][0]['release_date']);
+        self::assertSame('2009-12-24',$s->at('2009-12-25')['records'][0]['release_date']);
+        self::assertFalse($oct['publication_vintage_verified']);self::assertFalse($oct['policy_history_complete']);self::assertFalse($oct['predictive_admitted']);
+        $this->travelBack();
+    }
+
     public function test_context_uses_strict_reported_release_date_and_macro_never_admitted():void{
         $owner=$this->owner();Http::preventStrayRequests();Http::fake();
         $s=app(\App\Services\TaiwanHistoricalResearchContext::class);
@@ -55,6 +73,7 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         $r=$s->inspect($owner);
         self::assertSame('CONTEXT_COVERAGE_RESEARCH_ONLY',$r['status']);self::assertSame(5,$r['aligned_anchor_dates']);
         self::assertSame(2,$r['fundamental']['both_issuers_any_reported_release_context']);
+        self::assertSame(5,$r['monetary_policy']['both_authorities_last_reviewed_decisions']);
         self::assertSame(0,$r['fundamental']['locally_observed_before_historical_anchor']);
         self::assertSame(1,$r['macro']['FEDFUNDS']['matching_anchor_dates_or_months']);
         self::assertSame(0,$r['macro']['FEDFUNDS']['eligible_historical_feature_dates']);

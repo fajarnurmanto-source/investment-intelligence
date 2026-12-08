@@ -6,7 +6,7 @@ namespace App\Services;
  * FRED snapshots are restricted research display only, not release vintages. */
 final class TaiwanHistoricalResearchContext
 {
-    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V1';
+    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V2';
     private const MACRO=['DEXTAUS'=>'DAILY','DGS10'=>'DAILY','DCOILWTICO'=>'DAILY','CPIAUCSL'=>'MONTHLY','FEDFUNDS'=>'MONTHLY'];
     private function manifest():array{
         $raw=file_get_contents(resource_path('data/taiwan-reviewed-fundamental-releases-2009-v1.json'));
@@ -58,7 +58,7 @@ final class TaiwanHistoricalResearchContext
         $p=app(TaiwanMatchedHistoricalPanel::class)->inspect($owner);
         $base=['contract'=>self::METHOD,'panel_status'=>$p['status'],'panel_input_sha256'=>$p['input_sha256'],
             'scope'=>'DESCRIPTIVE_CONTEXT_COVERAGE_NOT_FEATURES_OR_CAUSALITY','aligned_anchor_dates'=>0,
-            'fundamental'=>[],'macro'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
+            'fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
             'original_publication_vintage_verified'=>false,'historical_identity_verified'=>false,
             'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         if(!in_array($p['status'],['ALIGNED_COVERAGE_DIAGNOSTICS_NOT_MODEL_PANEL','NO_SHARED_OBSERVED_DATES'],true))
@@ -88,6 +88,16 @@ final class TaiwanHistoricalResearchContext
             'missing_context_not_zero'=>true,'scope'=>'COUNTS_OF_REPORTED_RELEASE_DATE_ELIGIBILITY_NOT_ADMITTED_FEATURES'];
         foreach(['2009-10-09','2009-10-12','2009-10-29','2009-10-30','2009-11-10','2009-11-11'] as $date)
             $base['release_examples'][$date]=$this->releaseContext($date);
+        $policy=app(ReviewedMonetaryPolicyContext::class);$policyCounts=[];$bothPolicy=0;
+        foreach($dates as $date){
+            $v=$policy->at($date);
+            foreach($v['records'] as $record)$policyCounts[$record['authority']]=($policyCounts[$record['authority']]??0)+1;
+            if(count($v['records'])===2)$bothPolicy++;
+        }
+        $base['monetary_policy']=['anchor_counts_by_authority'=>$policyCounts,'both_authorities_last_reviewed_decisions'=>$bothPolicy,
+            'october_start_example'=>$policy->at('2009-10-01'),'november_before_us_date_elapsed'=>$policy->at('2009-11-05'),
+            'november_after_us_date_elapsed'=>$policy->at('2009-11-06'),
+            'scope'=>'DATE_ONLY_RELEASE_CONTEXT_NOT_EFFECTIVE_RATE_OR_COMPLETE_POLICY_SERIES','model_training_admitted'=>false];
         foreach(self::MACRO as $id=>$frequency){
             $item=['source'=>'FRED','identity'=>$id,'frequency'=>$frequency,'status'=>'NO_LOCAL_SERIES',
                 'source_sha256'=>null,'locally_observed_at'=>null,'observations_in_2009'=>0,'matching_anchor_dates_or_months'=>0,
@@ -103,7 +113,7 @@ final class TaiwanHistoricalResearchContext
             }catch(\Throwable){$item['status']='HOLD_SOURCE_REVIEW';}
             $base['macro'][$id]=$item;
         }
-        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'release_examples'=>[]]);
+        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'release_examples'=>[]]);
         $report=['status'=>'CONTEXT_COVERAGE_RESEARCH_ONLY']+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }

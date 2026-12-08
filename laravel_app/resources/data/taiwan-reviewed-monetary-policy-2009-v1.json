@@ -1,0 +1,47 @@
+{
+  "contract": "II_REVIEWED_MONETARY_POLICY_2009_V1",
+  "reviewed_on": "2026-12-08",
+  "scope": "SELECTED_REPORTED_POLICY_DECISIONS_NOT_COMPLETE_POLICY_HISTORY",
+  "rows": [
+    {
+      "authority": "FED",
+      "instrument": "FED_FUNDS_TARGET_RANGE",
+      "release_date": "2009-09-23",
+      "source_timezone": "America/New_York",
+      "lower_pct": 0,
+      "upper_pct": 0.25,
+      "decision": "MAINTAIN",
+      "source_url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20090923a.htm"
+    },
+    {
+      "authority": "CBC_TW",
+      "instrument": "DISCOUNT_RATE",
+      "release_date": "2009-09-24",
+      "source_timezone": "Asia/Taipei",
+      "lower_pct": 1.25,
+      "upper_pct": 1.25,
+      "decision": "MAINTAIN",
+      "source_url": "https://www.cbc.gov.tw/en/cp-448-35305-98123-2.html"
+    },
+    {
+      "authority": "FED",
+      "instrument": "FED_FUNDS_TARGET_RANGE",
+      "release_date": "2009-11-04",
+      "source_timezone": "America/New_York",
+      "lower_pct": 0,
+      "upper_pct": 0.25,
+      "decision": "MAINTAIN",
+      "source_url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20091104a.htm"
+    },
+    {
+      "authority": "CBC_TW",
+      "instrument": "DISCOUNT_RATE",
+      "release_date": "2009-12-24",
+      "source_timezone": "Asia/Taipei",
+      "lower_pct": 1.25,
+      "upper_pct": 1.25,
+      "decision": "MAINTAIN",
+      "source_url": "https://www.cbc.gov.tw/en/cp-448-35834-B357F-2.html"
+    }
+  ]
+}
