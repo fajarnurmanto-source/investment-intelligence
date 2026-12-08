@@ -48,6 +48,27 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_fixed_cpi_baselines_do_not_use_future_or_revised_targets():void{
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
+        $c=app(\App\Services\ReviewedCpiVintageContext::class);
+        self::assertSame(0,$c->baseline('2009-10-15')['matured_targets']);
+        self::assertNull($c->baseline('2009-10-15')['mean_absolute_error_pp']);
+        $a=$c->baseline('2009-11-18');
+        self::assertSame(1,$a['matured_targets']);
+        $b=$c->baseline('2009-12-31');
+        self::assertSame(2,$b['matured_targets']);
+        self::assertSame(.4,$b['rows'][0]['previous_initial_baseline_pct']);
+        self::assertSame(.2,$b['rows'][0]['actual_initial_pct']);
+        self::assertSame(.2,$b['rows'][1]['previous_initial_baseline_pct']);
+        self::assertSame(.3,$b['rows'][1]['actual_initial_pct']);
+        self::assertEqualsWithDelta(.15,$b['mean_absolute_error_pp']['previous_initial'],1e-12);
+        self::assertEqualsWithDelta(.25,$b['mean_absolute_error_pp']['zero'],1e-12);
+        self::assertSame($b['rows'],$c->baseline('2010-02-20')['rows']);
+        self::assertNull($b['consensus']);self::assertNull($b['surprise_pp']);
+        self::assertFalse($b['statistical_skill_verified']);self::assertFalse($b['predictive_admitted']);
+        $this->travelBack();
+    }
+
     public function test_same_standard_annual_attribution_and_issuer_guidance_chronology():void{
         $owner=$this->owner();Http::preventStrayRequests();Http::fake();
         $s=app(\App\Services\ReviewedTaiwanSecAnnualPair::class);

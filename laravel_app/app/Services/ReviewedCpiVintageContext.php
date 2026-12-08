@@ -6,6 +6,39 @@ namespace App\Services;
 final class ReviewedCpiVintageContext
 {
     public const METHOD='II_REVIEWED_US_CPI_VINTAGES_V1';
+    /** Fixed descriptive baseline: prior adjacent month's first reviewed
+     * release versus zero-change forecast. First-release targets never
+     * substituted with revised observations. Decision dates are reconstructed
+     * from the known release schedule; no prospective protocol claim. */
+    public function baseline(string $asOf):array{
+        $review=$this->at($asOf);$rows=[];$excluded=[];
+        foreach([['2009-08','2009-09','2009-10-15'],['2009-09','2009-10','2009-11-18']] as [$prior,$target,$anchor]){
+            if($asOf<=$anchor){$excluded[]=['period'=>$target,'reason'=>'NOT_MATURED_AT_CUTOFF'];continue;}
+            $before=$this->at($anchor,$prior);$targetBefore=$this->at($anchor,$target);$after=$this->at($asOf,$target);
+            $a=$before['initial'];$b=$after['initial'];
+            if(!$a||!$b||$targetBefore['latest']!==null||$b['release_date']!==$anchor||
+                $a['published_at_utc']>=$b['published_at_utc']||$before['manifest_sha256']!==$after['manifest_sha256']||
+                $after['manifest_sha256']!==$review['manifest_sha256']){
+                $excluded[]=['period'=>$target,'reason'=>'HOLD_EXACT_FIRST_RELEASE_OR_CHRONOLOGY'];continue;
+            }
+            $forecast=$a['mom_sa_pct'];$actual=$b['mom_sa_pct'];
+            $rows[]=['period'=>$target,'previous_period'=>$prior,'decision_date_taipei'=>$anchor,
+                'prior_initial_release'=>$a,'target_initial_release'=>$b,
+                'previous_initial_baseline_pct'=>$forecast,'zero_baseline_pct'=>0,
+                'actual_initial_pct'=>$actual,'previous_initial_error_pp'=>round($actual-$forecast,8),
+                'zero_error_pp'=>round($actual,8)];
+        }
+        $n=count($rows);$mae=null;
+        if($n)$mae=['previous_initial'=>array_sum(array_map(fn($r)=>abs($r['previous_initial_error_pp']),$rows))/$n,
+            'zero'=>array_sum(array_map(fn($r)=>abs($r['zero_error_pp']),$rows))/$n];
+        return ['status'=>$n?'DESCRIPTIVE_FIRST_RELEASE_BASELINES_ONLY':'NO_MATURED_REVIEWED_BASELINE',
+            'as_of'=>$asOf,'manifest_sha256'=>$review['manifest_sha256'],'scope'=>'FIXED_TWO_TARGETS_RECONSTRUCTED_CHRONOLOGY_NOT_PROSPECTIVE',
+            'matured_targets'=>$n,'rows'=>$rows,'excluded'=>$excluded,'mean_absolute_error_pp'=>$mae,
+            'statistical_skill_verified'=>false,'consensus'=>null,'surprise_pp'=>null,
+            'original_publication_vintage_verified'=>false,'model_training_admitted'=>false,
+            'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
     public function at(string $anchor,?string $period=null):array{
         if(!UnifiedHistoricalMarketData::date($anchor)||$anchor<'2009-01-01'||$anchor>'2010-12-31'||
             ($period!==null&&!preg_match('/^2009-(0[1-9]|1[0-2])$/D',$period)))

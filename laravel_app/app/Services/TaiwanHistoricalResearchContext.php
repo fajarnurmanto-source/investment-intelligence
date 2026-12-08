@@ -6,7 +6,7 @@ namespace App\Services;
  * FRED snapshots are restricted research display only, not release vintages. */
 final class TaiwanHistoricalResearchContext
 {
-    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V5';
+    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V6';
     private const MACRO=['DEXTAUS'=>'DAILY','DGS10'=>'DAILY','DCOILWTICO'=>'DAILY','CPIAUCSL'=>'MONTHLY','FEDFUNDS'=>'MONTHLY'];
     private function manifest():array{
         $raw=file_get_contents(resource_path('data/taiwan-reviewed-fundamental-releases-2009-v2.json'));
@@ -149,6 +149,7 @@ final class TaiwanHistoricalResearchContext
         $base['economic_vintage']=['anchors_with_reviewed_cpi_release'=>$cpiDates,
             'october_period_before_revision'=>$cpi->at('2009-11-19','2009-10'),
             'october_period_after_revision'=>$cpi->at('2010-02-20','2009-10'),
+            'first_release_baseline'=>$cpi->baseline('2009-12-31'),
             'consensus_verified'=>false,'scope'=>'SELECTED_RECONSTRUCTED_RELEASES_AND_REVISIONS_NOT_PIT_FEATURES'];
         $base['feature_eligibility']=$this->windowCoverage($p,$dates,$contextByDate);
         $accounting=app(ReviewedTaiwanAccountingReconciliation::class);

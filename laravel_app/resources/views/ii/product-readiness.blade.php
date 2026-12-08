@@ -36,6 +36,9 @@ Retrospektif, bukan fitur model atau bukti vintage publikasi.</p>
 @if(!empty($r['taiwan_historical_context']['accounting_reconciliation']))
 <p>Rekonsiliasi tahunan 2009: {{ $r['taiwan_historical_context']['accounting_reconciliation']['after_sec_source_day_elapsed']['status'] }}. Tidak tersedia pada tanggal panel historis 2009; atribusi laba dan standar akuntansi belum disamakan.</p>
 <p>Pasangan Form 20-F 2009: {{ $r['taiwan_historical_context']['accounting_reconciliation']['sec_annual_pair_after_both_filings']['status'] ?? 'Belum diperiksa' }}. Rasio berbasis laba grup dan laba induk dipisahkan; bukan fitur yang tersedia dalam 2009.</p>
+@if(isset($r['taiwan_historical_context']['economic_vintage']['first_release_baseline']))
+<p>Benchmark CPI rilis awal: {{ $r['taiwan_historical_context']['economic_vintage']['first_release_baseline']['matured_targets'] }} target matang. Bukan konsensus, bukan bukti keterampilan prediksi.</p>
+@endif
 <p>Panduan emiten: {{ $r['taiwan_historical_context']['issuer_guidance']['at_panel_end']['status'] ?? 'Belum diperiksa' }}. Bukan konsensus analis.</p>
 <p>Sumber konsensus: {{ $r['taiwan_historical_context']['consensus_source_review']['status'] ?? 'Belum diperiksa' }}. Angka konsensus tidak diimpor apabila hak penggunaan belum jelas.</p>
 @endif
