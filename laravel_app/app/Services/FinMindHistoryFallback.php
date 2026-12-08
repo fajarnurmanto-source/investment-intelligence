@@ -79,7 +79,7 @@ final class FinMindHistoryFallback
   return $out;
  }
  public function run(int $owner,string $code,string $month): array {
-  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^(?:19|20)[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||($month<'2010-01'&&!self::pre2010Pilot($code,$month)&&!self::universePilot($code,$month)&&!self::reductionPilot($code,$month)&&!self::depthDispatchAllowed($owner,$code,$month)&&!app(TaiwanCompanionBackfill::class)->dispatchAllowed($owner,$code,$month))||$month>=now('Asia/Taipei')->format('Y-m')) throw new \InvalidArgumentException('II_FINMIND_SCOPE');
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^(?:19|20)[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||($month<'2010-01'&&!self::pre2010Pilot($code,$month)&&!self::universePilot($code,$month)&&!self::reductionPilot($code,$month)&&!app(UmcCapitalReductionBackfill::class)->dispatchAllowed($owner,$code,$month)&&!self::depthDispatchAllowed($owner,$code,$month)&&!app(TaiwanCompanionBackfill::class)->dispatchAllowed($owner,$code,$month))||$month>=now('Asia/Taipei')->format('Y-m')) throw new \InvalidArgumentException('II_FINMIND_SCOPE');
   // Require TWSE membership evidenced by the official local snapshot. Never infer exchange from code alone.
   $snapshot=app(GlobalResearchWarehouse::class)->latestTaiwan($owner);
   if(!in_array($code.'@XTAI',array_column($snapshot['rows'],'identity'),true)) return ['status'=>'UNVERIFIED_IDENTITY','requests'=>0];

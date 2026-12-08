@@ -82,7 +82,7 @@ final class TwseBulkBackfill
    // priorities. Only plan older history once those due jobs are served.
    $depthActive=$priority!==null&&$priority['codes'][0]===FinMindHistoryFallback::DEPTH_CODE&&
     FinMindHistoryFallback::depthEnabled($owner)&&FinMindHistoryFallback::depthScope('2330','2009-12');
-   $depthPriority=[];$companionMonths=[];
+   $depthPriority=[];$companionMonths=[];$reductionMonths=[];
    if($depthActive){
     $recent=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])
       ->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))
@@ -106,19 +106,30 @@ final class TwseBulkBackfill
        $companion=app(TaiwanCompanionBackfill::class)->plan($owner);
       }
       $companionMonths=$companion['eligible_pending_months'];
+      // After currently available companion pairs, acquire the two
+      // accepted UMC event months using one outstanding job at a time.
+      if(!$companionMonths&&$companion['status']==='AVAILABLE_ANCHOR_MONTHS_PAIRED_NOT_CALENDAR_VERIFIED'){
+       $event=app(UmcCapitalReductionBackfill::class)->plan($owner);
+       if($event['status']==='EVENT_MONTH_MISSING'){
+        DB::table('ii_twse_bulk_jobs')->insertOrIgnore(['user_id'=>$owner,'code'=>UmcCapitalReductionBackfill::CODE,'month'=>$event['next_month'],'status'=>'QUEUED','updated_at'=>now('UTC')]);
+        $event=app(UmcCapitalReductionBackfill::class)->plan($owner);
+       }
+       $reductionMonths=$event['eligible_pending_months'];
+      }
      }
     }
    }
-   if($depthActive&&FinMindDatedRecovery::providerStop()){$depthActive=false;$companionMonths=[];}
+   if($depthActive&&FinMindDatedRecovery::providerStop()){$depthActive=false;$companionMonths=[];$reductionMonths=[];}
    $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
-   $jobs->where(function($q)use($depthActive,$companionMonths){
+   $jobs->where(function($q)use($depthActive,$companionMonths,$reductionMonths){
     $q->where('month','>=','2010-01');
     if($depthActive)$q->orWhere(fn($x)=>$x->where('code',FinMindHistoryFallback::DEPTH_CODE)->whereBetween('month',[FinMindHistoryFallback::DEPTH_FROM,FinMindHistoryFallback::DEPTH_TO]));
     if($companionMonths)$q->orWhere(fn($x)=>$x->where('code',TaiwanCompanionBackfill::CODE)->whereIn('month',$companionMonths));
+    if($reductionMonths)$q->orWhere(fn($x)=>$x->where('code',UmcCapitalReductionBackfill::CODE)->whereIn('month',$reductionMonths));
    });
    if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
    if($priority!==null&&$priority['release_months']!==null)$jobs->orderByRaw('CASE WHEN code = ? AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',['2330',...$priority['release_months']]);
-   if($companionMonths)$jobs->orderByRaw("CASE WHEN code = '2303' AND month < '2010-01' THEN 0 ELSE 1 END");
+   if($companionMonths||$reductionMonths)$jobs->orderByRaw("CASE WHEN code = '2303' AND month < '2010-01' THEN 0 ELSE 1 END");
    if($depthActive){
     $jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN 0 ELSE 1 END");
     if($depthPriority){

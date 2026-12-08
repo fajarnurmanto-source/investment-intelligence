@@ -212,6 +212,48 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertFalse($c->dispatchAllowed($owner,'2303','2008-12'));
   Http::assertSentCount(1);$this->travelBack();
  }
+ public function test_accepted_umc_event_months_use_existing_queue_and_stop_after_pair():void{
+  $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$w=app(GlobalResearchWarehouse::class);
+  $event=app(\App\Services\UmcCapitalReductionBackfill::class);
+  $policy=new ZeroCostAcquisitionPolicy();app()->instance(ZeroCostAcquisitionPolicy::class,$policy);
+  $q->enable($owner,true);app(TwseResearchContinuity::class)->enable($owner,'2330@XTAI','0050@XTAI');
+  $this->receipt($owner,'2009-12');
+  $key=['user_id'=>$owner,'code'=>'2303','month'=>'2009-12'];
+  $raw=json_encode(['status'=>200,'data'=>[['date'=>'2009-12-02','stock_id'=>'2303','open'=>10,'max'=>11,'min'=>9,'close'=>10,'Trading_Volume'=>1000]]],JSON_THROW_ON_ERROR);
+  DB::table('ii_finmind_history_receipts')->insert($key+['status'=>'STORED','raw_base64'=>base64_encode($raw),'source_sha256'=>hash('sha256',$raw),
+   'source_url'=>FinMindHistoryFallback::monthlyUrl('2303','2009-12'),'rights_reference'=>FinMindHistoryFallback::RIGHTS,'observations'=>1,'updated_at'=>now('UTC')->subDay()]);
+  self::assertSame('DISABLED',$event->plan($owner)['status']);
+  $w->watch($owner,'2303@XTAI',true);
+  self::assertSame('2007-09',$event->plan($owner)['next_month']);
+  $sep=FinMindHistoryFallback::monthlyUrl('2303','2007-09');$oct=FinMindHistoryFallback::monthlyUrl('2303','2007-10');
+  try{$policy->assertAllowed(new Request('GET',$sep));self::fail('unqueued event');}
+  catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  $q->seed($owner,'2026-08','2026-11',2,['2330','0050']);
+  $q->seed($owner,'2024-12','2026-11',1,['2330']);
+  DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->update(['status'=>'OFFICIAL_STORED']);
+  $row=static fn($date,$close)=>['date'=>$date,'stock_id'=>'2303','open'=>$close,'max'=>$close,'min'=>$close,'close'=>$close,'Trading_Volume'=>1000];
+  Http::preventStrayRequests();Http::fake([$sep=>Http::response(['status'=>200,'data'=>[$row('2007-09-19',19.2)]],200),
+   $oct=>Http::response(['status'=>200,'data'=>[$row('2007-10-09',23.45)]],200)]);
+  $r=$q->tick($owner);self::assertSame('2007-09',$r['month']);self::assertSame('ALTERNATIVE_STORED',$r['status']);
+  self::assertSame(1,$r['requests']);self::assertSame('2007-10',$event->plan($owner)['next_month']);
+  $this->travel(61)->seconds();
+  $r=$q->tick($owner);self::assertSame('2007-10',$r['month']);self::assertSame('ALTERNATIVE_STORED',$r['status']);
+  self::assertSame(1,$r['requests']);
+  $p=$event->plan($owner);self::assertSame('EVENT_ARCHIVES_PRESENT_NOT_RETURN_CERTIFIED',$p['status']);
+  self::assertSame(['2007-09','2007-10'],$p['verified_months']);
+  self::assertCount(2,$p['source_hashes']);self::assertFalse($p['total_return_verified']);
+  self::assertSame(2,DB::table('ii_twse_bulk_jobs')->where(['user_id'=>$owner,'code'=>'2303'])->whereIn('month',['2007-09','2007-10'])->count());
+  $r=app(\App\Services\UmcReviewedCapitalReduction::class)->inspect($owner);
+  self::assertSame('CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_CALCULATED',$r['status']);
+  self::assertEqualsWithDelta(.9212941848958378,$r['result']['hypothetical_gross_entitlement_return_pct'],1e-10);
+  self::assertSame(0,$r['requests']);
+  try{$policy->assertAllowed(new Request('GET',$sep));self::fail('terminal event lease');}
+  catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2303','month'=>'2007-10'])->update(['source_sha256'=>str_repeat('0',64)]);
+  self::assertSame('HOLD_SOURCE_INTEGRITY',$event->plan($owner)['status']);
+  $w->watch($owner,'2303@XTAI',false);self::assertSame('DISABLED',$event->plan($owner)['status']);
+  Http::assertSentCount(2);$this->travelBack();
+ }
  public function test_bounded_missing_interval_seed_and_source_only_dispatch():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$planner=app(HistoricalDepthPlanner::class);
   Http::preventStrayRequests();Http::fake([FinMindHistoryFallback::URL.'*'=>Http::response(['status'=>200,'data'=>[['date'=>'2009-11-02','stock_id'=>'2330','open'=>100,'max'=>110,'min'=>95,'close'=>105,'Trading_Volume'=>1000]]],200)]);
