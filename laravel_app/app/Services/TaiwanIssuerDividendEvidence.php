@@ -71,7 +71,11 @@ final class TaiwanIssuerDividendEvidence
             if($lead['kind']!=='CAPITAL_REDUCTION'||!UnifiedHistoricalMarketData::date($lead['reported_effective_date'])||
                 $lead['new_per_old']!==null||$lead['cash_per_old']!==null)
                 throw new \RuntimeException('II_ISSUER_ACTION_LEAD');
-            $out['other_action_leads']=$lead['reported_effective_date']>=$from&&$lead['reported_effective_date']<=$to?[$lead]:[];
+            // The reviewed legal date is not the trading transition.
+            // Hold any overlap through the announced conversion, without
+            // promoting the lead into a verified action or dividend.
+            $out['other_action_leads']=UmcReviewedCapitalReduction::overlaps($from,$to)?
+                [$lead+['reviewed_conversion_context'=>UmcReviewedCapitalReduction::facts()]]:[];
             $out['distribution_year_basis']='PAYMENT_YEAR_NOT_FISCAL_EARNINGS_YEAR';
             $out['other_action_coverage_verified']=false;
         }

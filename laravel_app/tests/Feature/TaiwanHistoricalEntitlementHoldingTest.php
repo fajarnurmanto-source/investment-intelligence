@@ -59,11 +59,42 @@ final class TaiwanHistoricalEntitlementHoldingTest extends TestCase
         self::assertSame(1,$entry['result']['known_event_count']);
         Http::assertNothingSent();$this->travelBack();
     }
+    public function test_reviewed_capital_reduction_is_gross_only_and_requires_exact_prices():void{
+        $owner=$this->owner();$s=app(\App\Services\UmcReviewedCapitalReduction::class);
+        $r=$s->inspect($owner);self::assertSame('HOLD_EXACT_CONVERSION_PRICE_PAIR',$r['status']);
+        self::assertSame(13212826883,$r['facts']['reported_old_issued_shares']-$r['facts']['reported_cancelled_shares']);
+        self::assertSame('2007-08-07',$r['facts']['reported_effective_date']);
+        self::assertSame('2007-10-09',$r['facts']['announced_conversion_date']);
+        $this->store($owner,'2303','2007-09',[19=>20,20=>20]);
+        $this->store($owner,'2303','2007-10',[9=>24]);
+        $r=$s->inspect($owner);self::assertSame('HOLD_ANNOUNCED_SUSPENSION_CONFLICT',$r['status']);
+        self::assertSame(['2007-09-20'],$r['unexpected_positive_volume_dates']);self::assertNull($r['result']);
+        $this->store($owner,'2303','2007-09',[19=>20]);
+        $r=$s->inspect($owner);
+        self::assertSame('CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_CALCULATED',$r['status']);
+        self::assertEqualsWithDelta(.69716643,$r['result']['conditional_new_units_per_old'],1e-12);
+        self::assertEqualsWithDelta(3.0283357,$r['result']['derived_gross_return_of_capital_per_old'],1e-12);
+        self::assertEqualsWithDelta(100*((24*.69716643+3.0283357)/20-1),$r['result']['hypothetical_gross_entitlement_return_pct'],1e-10);
+        self::assertNull($r['result']['hypothetical_net_return_pct']);self::assertNull($r['result']['tax_assumption']);
+        self::assertFalse($r['price_basis_verified']);self::assertFalse($r['total_return_verified']);
+        self::assertFalse($r['trading_authorized']);self::assertSame($r,$s->inspect($owner));
+        $this->artisan('ii:historical-data umc-capital-reduction --user='.$owner)->assertExitCode(0);
+        DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2303','month'=>'2007-09'])->update(['source_sha256'=>str_repeat('0',64)]);
+        self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner)['status']);
+        Http::assertNothingSent();$this->travelBack();
+    }
     public function test_known_other_action_and_absent_distribution_are_not_zero_return():void{
         $owner=$this->owner();$s=app(TaiwanHistoricalEntitlementHolding::class);$costs=['buy_bps'=>0,'sell_bps'=>0,'dividend_tax_pct'=>0];
         $this->store($owner,'2303','2007-08',[6=>20,7=>19,8=>18]);
         $r=$s->inspect($owner,'2303@XTAI','2007-08-06','2007-08-08',$costs);
         self::assertSame('HOLD_UNRESOLVED_OTHER_ACTION',$r['status']);self::assertNull($r['result']);
+        // Holding begins after the legal effective date but crosses
+        // the announced trading conversion: do not miss the action.
+        $this->store($owner,'2303','2007-09',[19=>20]);
+        $this->store($owner,'2303','2007-10',[9=>24,10=>25]);
+        $r=$s->inspect($owner,'2303@XTAI','2007-09-19','2007-10-09',$costs);
+        self::assertSame('HOLD_UNRESOLVED_OTHER_ACTION',$r['status']);self::assertNull($r['result']);
+        self::assertSame('2007-10-09',$r['other_action_leads'][0]['reviewed_conversion_context']['announced_conversion_date']);
         $this->store($owner,'2303','2009-10',[1=>20,2=>21]);
         $r=$s->inspect($owner,'2303@XTAI','2009-10-01','2009-10-02',$costs);
         self::assertSame('HOLD_NO_REVIEWED_EVENT_IN_HOLDING',$r['status']);self::assertNull($r['result']);
