@@ -28,6 +28,32 @@ final class HistoricalNetHoldingTest extends TestCase
         self::assertSame('HOLD_UNSUPPORTED_ACTION',HistoricalCorporateActionMath::netHolding($rows,$actions,'unadjusted_close','TWD',true,$costs)['status']);
     }
 
+    public function test_capital_reduction_and_dividend_are_separate_cash_classes():void{
+        $rows=[['date'=>'2007-09-19','close'=>20],['date'=>'2007-10-09','close'=>24],['date'=>'2008-08-08','close'=>25]];
+        $actions=[['date'=>'2007-10-09','type'=>'CAPITAL_REDUCTION','new_per_old'=>.7,'cash_per_old'=>3,'currency'=>'TWD'],
+            ['date'=>'2008-08-08','type'=>'COMBINED','new_per_old'=>1.1,'cash_per_old'=>1,'currency'=>'TWD']];
+        $cost=['buy_bps'=>10,'sell_bps'=>30,'dividend_tax_pct'=>20];
+        $r=HistoricalCorporateActionMath::netHolding($rows,$actions,'unadjusted_close','TWD',true,$cost);
+        self::assertSame('CONDITIONAL_GROSS_HOLDING_CAPITAL_TAX_UNKNOWN',$r['status']);
+        self::assertEqualsWithDelta(.77,$r['share_units_at_exit'],1e-12);
+        self::assertEqualsWithDelta(3,$r['gross_return_of_capital_per_initial_share'],1e-12);
+        self::assertEqualsWithDelta(.7,$r['gross_dividend_entitlement_per_initial_share'],1e-12);
+        self::assertEqualsWithDelta(.56,$r['net_dividend_entitlement_per_initial_share'],1e-12);
+        self::assertEqualsWithDelta(100*((.77*25+3.7)/20-1),$r['gross_holding_return_pct'],1e-10);
+        self::assertEqualsWithDelta(100*((.77*25*.997+3.7)/20.02-1),$r['cost_adjusted_before_cash_tax_return_pct'],1e-10);
+        self::assertNull($r['net_holding_return_pct']);self::assertNull($r['net_return_of_capital_per_initial_share']);
+        self::assertTrue($r['capital_return_tax_assumption_missing']);
+        $v=HistoricalCorporateActionMath::netHolding($rows,$actions,'unadjusted_close','TWD',true,$cost+['capital_return_tax_pct'=>5]);
+        self::assertSame('OWNER_ATTESTED_CONDITIONAL_NET_HOLDING',$v['status']);
+        self::assertEqualsWithDelta(2.85,$v['net_return_of_capital_per_initial_share'],1e-12);
+        self::assertEqualsWithDelta(100*((.77*25*.997+2.85+.56)/20.02-1),$v['net_holding_return_pct'],1e-10);
+        self::assertFalse($v['total_return_verified']);self::assertFalse($v['trading_authorized']);
+        $actions[0]['new_per_old']=1.1;
+        self::assertSame('HOLD_ACTION_TERMS',HistoricalCorporateActionMath::netHolding($rows,$actions,'unadjusted_close','TWD',true,$cost)['status']);
+        $this->expectException(\InvalidArgumentException::class);
+        HistoricalCorporateActionMath::costs($cost+['capital_return_tax_pct'=>101]);
+    }
+
     public function test_combined_event_cash_per_old_share_and_entry_exclusion():void{
         $rows=[['date'=>'2009-07-14','close'=>100],['date'=>'2009-07-15','close'=>80]];
         $actions=[['date'=>'2009-07-14','type'=>'CASH_DIVIDEND','new_per_old'=>1,'cash_per_old'=>20,'currency'=>'TWD'],

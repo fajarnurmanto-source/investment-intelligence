@@ -93,8 +93,14 @@ final class TaiwanHistoricalEntitlementHoldingTest extends TestCase
         $this->store($owner,'2303','2007-09',[19=>20]);
         $this->store($owner,'2303','2007-10',[9=>24,10=>25]);
         $r=$s->inspect($owner,'2303@XTAI','2007-09-19','2007-10-09',$costs);
-        self::assertSame('HOLD_UNRESOLVED_OTHER_ACTION',$r['status']);self::assertNull($r['result']);
+        self::assertSame('CONDITIONAL_MIXED_ACTION_GROSS_HOLDING_CAPITAL_TAX_UNKNOWN',$r['status']);
+        self::assertNull($r['result']['hypothetical_net_entitlement_return_pct']);
+        self::assertNull($r['result']['conditional_entitlement_increment_pp']);
+        self::assertEqualsWithDelta(100*((24*.69716643+3.0283357)/20-1),$r['result']['hypothetical_gross_entitlement_return_pct'],1e-10);
         self::assertSame('2007-10-09',$r['other_action_leads'][0]['reviewed_conversion_context']['announced_conversion_date']);
+        self::assertTrue($r['result']['capital_return_tax_assumption_missing']);
+        self::assertFalse($r['total_return_verified']);
+        self::assertSame('HOLD_UNRESOLVED_OTHER_ACTION',$s->inspect($owner,'2303@XTAI','2007-09-19','2007-10-08',$costs)['status']);
         $this->store($owner,'2303','2009-10',[1=>20,2=>21]);
         $r=$s->inspect($owner,'2303@XTAI','2009-10-01','2009-10-02',$costs);
         self::assertSame('HOLD_NO_REVIEWED_EVENT_IN_HOLDING',$r['status']);self::assertNull($r['result']);

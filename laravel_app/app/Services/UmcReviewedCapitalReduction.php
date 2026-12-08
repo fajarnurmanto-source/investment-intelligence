@@ -6,7 +6,7 @@ namespace App\Services;
  * distinct from ordinary dividends; no assumed tax basis or payment. */
 final class UmcReviewedCapitalReduction
 {
-    public const METHOD='II_UMC_REVIEWED_CAPITAL_REDUCTION_V1';
+    public const METHOD='II_UMC_REVIEWED_CAPITAL_REDUCTION_V2';
     public const REVIEWED_ON='2026-12-08'; // UTC date of checkpoint128 review (Dec9 WIB)
     public const EFFECTIVE='2007-08-07';
     public const PRIOR_DATE='2007-09-19';
@@ -92,9 +92,10 @@ final class UmcReviewedCapitalReduction
         $ratio=$f['reported_conversion_pct']/100;
         $cash=$f['reported_reduction_pct']/100*$f['reported_par_value_twd'];
         $h=HistoricalCorporateActionMath::netHolding([$before,$after],[
-            ['date'=>self::CONVERSION,'type'=>'COMBINED','new_per_old'=>$ratio,'cash_per_old'=>$cash,'currency'=>'TWD']
+            ['date'=>self::CONVERSION,'type'=>'CAPITAL_REDUCTION','new_per_old'=>$ratio,'cash_per_old'=>$cash,'currency'=>'TWD']
         ],'unadjusted_close','TWD',true,['buy_bps'=>0,'sell_bps'=>0,'dividend_tax_pct'=>0]);
-        if($h['status']!=='OWNER_ATTESTED_CONDITIONAL_NET_HOLDING')return $report('HOLD_CONDITIONAL_ARITHMETIC',$base);
+        if($h['status']!=='CONDITIONAL_GROSS_HOLDING_CAPITAL_TAX_UNKNOWN'||$h['net_holding_return_pct']!==null)
+            return $report('HOLD_CONDITIONAL_ARITHMETIC',$base);
         $base['result']=['assumptions'=>'ASSUMED_RAW_CLOSES_ANNOUNCED_TERMS_FRACTIONAL_GROSS_MARK_NO_COSTS_OR_TAX',
             'previous_close'=>$before['close'],'conversion_date_close'=>$after['close'],
             'reported_price_only_change_pct'=>100*($after['close']/$before['close']-1),
@@ -102,7 +103,8 @@ final class UmcReviewedCapitalReduction
             'derived_gross_return_of_capital_per_old'=>$cash,
             'derived_cash_scope'=>'REPORTED_REDUCTION_RATIO_TIMES_PAR_NOT_VERIFIED_HOLDER_PAYMENT',
             'hypothetical_gross_entitlement_return_pct'=>$h['gross_holding_return_pct'],
-            'hypothetical_net_return_pct'=>null,'tax_assumption'=>null,
+            'hypothetical_net_return_pct'=>$h['net_holding_return_pct'],'tax_assumption'=>null,
+            'capital_return_tax_assumption_missing'=>$h['capital_return_tax_assumption_missing'],
             'cash_classification'=>'RETURN_OF_CAPITAL_NOT_ORDINARY_DIVIDEND',
             'cash_reinvested'=>false,'fractional_entitlement_mark_only'=>true];
         return $report('CONDITIONAL_CAPITAL_REDUCTION_GROSS_MARK_CALCULATED',$base);
