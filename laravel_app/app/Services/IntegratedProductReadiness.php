@@ -33,7 +33,7 @@ final class IntegratedProductReadiness
         });
         $historicalContext=$probe('taiwan_historical_context',function()use($owner){
             $r=app(TaiwanHistoricalResearchContext::class)->inspect($owner);
-            return array_intersect_key($r,array_flip(['status','aligned_anchor_dates','fundamental','macro','monetary_policy','report_sha256','predictive_admitted']));
+            return array_intersect_key($r,array_flip(['status','aligned_anchor_dates','fundamental','macro','monetary_policy','economic_vintage','feature_eligibility','report_sha256','predictive_admitted']));
         });
         $panelFeedback=$probe('taiwan_panel_feedback',function()use($owner){
             $r=app(TaiwanMatchedPanelFeedback::class)->status($owner);

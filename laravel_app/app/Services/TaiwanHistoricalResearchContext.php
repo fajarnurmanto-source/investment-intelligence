@@ -6,12 +6,12 @@ namespace App\Services;
  * FRED snapshots are restricted research display only, not release vintages. */
 final class TaiwanHistoricalResearchContext
 {
-    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V2';
+    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V3';
     private const MACRO=['DEXTAUS'=>'DAILY','DGS10'=>'DAILY','DCOILWTICO'=>'DAILY','CPIAUCSL'=>'MONTHLY','FEDFUNDS'=>'MONTHLY'];
     private function manifest():array{
-        $raw=file_get_contents(resource_path('data/taiwan-reviewed-fundamental-releases-2009-v1.json'));
+        $raw=file_get_contents(resource_path('data/taiwan-reviewed-fundamental-releases-2009-v2.json'));
         $m=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
-        if($m['contract']!=='II_TAIWAN_REVIEWED_FUNDAMENTAL_RELEASES_2009_V1'||!UnifiedHistoricalMarketData::date($m['reviewed_on'])||count($m['rows'])!==6)
+        if($m['contract']!=='II_TAIWAN_REVIEWED_FUNDAMENTAL_RELEASES_2009_V2'||!UnifiedHistoricalMarketData::date($m['reviewed_on'])||count($m['rows'])!==10)
             throw new \RuntimeException('II_CONTEXT_MANIFEST');
         $seen=[];
         foreach($m['rows'] as $v){
@@ -53,12 +53,55 @@ final class TaiwanHistoricalResearchContext
             'local_observation_before_anchor_verified'=>false,'original_publication_vintage_verified'=>false,
             'cross_issuer_accounting_basis_compatible'=>false,'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
+    /** Count exact aligned original-sequence research windows. Context
+     * coverage is separate from feature eligibility and training admission. */
+    private function windowCoverage(array $p,array $dates,array $context):array{
+        $out=['status'=>'HOLD_FEATURE_ADMISSION','scope'=>'EXACT_ALIGNED_CANDIDATE_WINDOWS_NOT_ADMITTED_MODEL_COHORT',
+            'horizons'=>[],'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,
+            'blockers'=>['HISTORICAL_IDENTITY_UNVERIFIED','PRICE_BASIS_UNVERIFIED','CALENDAR_UNVERIFIED',
+                'CORPORATE_ACTION_COVERAGE_UNVERIFIED','ORIGINAL_PUBLICATION_VINTAGES_UNVERIFIED',
+                'MODEL_DATA_RIGHTS_NOT_ADMITTED','SURVIVORSHIP_UNCONTROLLED','INSUFFICIENT_DISTINCT_PEERS',
+                'TOTAL_RETURN_UNVERIFIED','CONSENSUS_UNVERIFIED']];
+        foreach([5,10,20,60] as $h){
+            $n=0;$both=0;$quarterPair=0;$sameBasis=0;$policies=0;$cpi=0;$all=0;$action=0;
+            foreach($p['runs'] as $run){
+                $ds=array_values(array_filter($dates,fn($d)=>$d>=$run['from']&&$d<=$run['to']));
+                if(count($ds)!==$run['observations'])throw new \RuntimeException('II_CONTEXT_RUN_PARITY');
+                for($i=20;$i+$h<count($ds);$i+=$h){
+                    $n++;$v=$context[$ds[$i]];$ids=[];$quarters=[];
+                    foreach($v['fundamental']['records'] as $r){
+                        $ids[$r['identity']]=true;
+                        if($r['kind']==='QUARTER_RESULT')$quarters[$r['identity']]=$r;
+                    }
+                    $hasBoth=count($ids)===2;$hasPolicy=count($v['policy']['records'])===2;$hasCpi=$v['cpi']['latest']!==null;
+                    $both+=(int)$hasBoth;$policies+=(int)$hasPolicy;$cpi+=(int)$hasCpi;
+                    $all+=(int)($hasBoth&&$hasPolicy&&$hasCpi);
+                    if(count($quarters)===2){
+                        $quarterPair++;$a=$quarters['2330@XTAI'];$b=$quarters['2303@XTAI'];
+                        $sameBasis+=(int)($a['period_end']===$b['period_end']&&$a['basis']===$b['basis']);
+                    }
+                    foreach(array_merge($p['known_anchor_event_dates'],$p['known_companion_event_dates']) as $d)
+                        if($d>=$ds[$i-20]&&$d<=$ds[$i+$h]){$action++;break;}
+                }
+            }
+            $expected=$p['horizons'][$h];
+            if($n!==$expected['aligned_candidate_windows']||$action!==$expected['known_either_action_affected_windows'])
+                throw new \RuntimeException('II_CONTEXT_WINDOW_PARITY');
+            $out['horizons'][$h]=['horizon_observations'=>$h,'candidate_windows'=>$n,'both_issuer_release_context_windows'=>$both,
+                'both_quarter_result_windows'=>$quarterPair,'same_period_reported_accounting_basis_windows'=>$sameBasis,
+                'both_policy_context_windows'=>$policies,'reviewed_cpi_context_windows'=>$cpi,
+                'all_three_context_families_windows'=>$all,'known_action_affected_windows'=>$action,
+                'admitted_feature_windows'=>0,'admitted_total_return_labels'=>0,'eligible_training_windows'=>0];
+        }
+        return $out;
+    }
+
     public function inspect(int $owner):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_CONTEXT_OWNER');
         $p=app(TaiwanMatchedHistoricalPanel::class)->inspect($owner);
         $base=['contract'=>self::METHOD,'panel_status'=>$p['status'],'panel_input_sha256'=>$p['input_sha256'],
             'scope'=>'DESCRIPTIVE_CONTEXT_COVERAGE_NOT_FEATURES_OR_CAUSALITY','aligned_anchor_dates'=>0,
-            'fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
+            'fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'feature_eligibility'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
             'original_publication_vintage_verified'=>false,'historical_identity_verified'=>false,
             'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         if(!in_array($p['status'],['ALIGNED_COVERAGE_DIAGNOSTICS_NOT_MODEL_PANEL','NO_SHARED_OBSERVED_DATES'],true))
@@ -98,6 +141,16 @@ final class TaiwanHistoricalResearchContext
             'october_start_example'=>$policy->at('2009-10-01'),'november_before_us_date_elapsed'=>$policy->at('2009-11-05'),
             'november_after_us_date_elapsed'=>$policy->at('2009-11-06'),
             'scope'=>'DATE_ONLY_RELEASE_CONTEXT_NOT_EFFECTIVE_RATE_OR_COMPLETE_POLICY_SERIES','model_training_admitted'=>false];
+        $cpi=app(ReviewedCpiVintageContext::class);$cpiDates=0;$contextByDate=[];
+        foreach($dates as $date){
+            $cv=$cpi->at($date);$cpiDates+=(int)($cv['latest']!==null);
+            $contextByDate[$date]=['fundamental'=>$this->releaseContext($date),'policy'=>$policy->at($date),'cpi'=>$cv];
+        }
+        $base['economic_vintage']=['anchors_with_reviewed_cpi_release'=>$cpiDates,
+            'october_period_before_revision'=>$cpi->at('2009-11-19','2009-10'),
+            'october_period_after_revision'=>$cpi->at('2010-02-20','2009-10'),
+            'consensus_verified'=>false,'scope'=>'SELECTED_RECONSTRUCTED_RELEASES_AND_REVISIONS_NOT_PIT_FEATURES'];
+        $base['feature_eligibility']=$this->windowCoverage($p,$dates,$contextByDate);
         foreach(self::MACRO as $id=>$frequency){
             $item=['source'=>'FRED','identity'=>$id,'frequency'=>$frequency,'status'=>'NO_LOCAL_SERIES',
                 'source_sha256'=>null,'locally_observed_at'=>null,'observations_in_2009'=>0,'matching_anchor_dates_or_months'=>0,
@@ -113,7 +166,7 @@ final class TaiwanHistoricalResearchContext
             }catch(\Throwable){$item['status']='HOLD_SOURCE_REVIEW';}
             $base['macro'][$id]=$item;
         }
-        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'release_examples'=>[]]);
+        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'feature_eligibility'=>[],'release_examples'=>[]]);
         $report=['status'=>'CONTEXT_COVERAGE_RESEARCH_ONLY']+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }

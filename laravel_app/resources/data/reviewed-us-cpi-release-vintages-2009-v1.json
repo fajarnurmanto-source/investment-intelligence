@@ -1,0 +1,40 @@
+{
+  "contract": "II_REVIEWED_US_CPI_VINTAGES_V1",
+  "reviewed_on": "2026-12-08",
+  "scope": "SELECTED_FACTUAL_EXTRACTS_NOT_RAW_ARCHIVE_OR_COMPLETE_VINTAGE_SERIES",
+  "instrument": "US_CPI_U_ALL_ITEMS",
+  "rows": [
+    {
+      "period": "2009-08",
+      "release_date": "2009-09-16",
+      "kind": "INITIAL_REPORTED",
+      "mom_sa_pct": 0.4,
+      "source_url": "https://www.bls.gov/news.release/archives/cpi_09162009.htm",
+      "later_reissue_reported": null
+    },
+    {
+      "period": "2009-09",
+      "release_date": "2009-10-15",
+      "kind": "INITIAL_REPORTED",
+      "mom_sa_pct": 0.2,
+      "source_url": "https://www.bls.gov/news.release/archives/cpi_10152009.htm",
+      "later_reissue_reported": null
+    },
+    {
+      "period": "2009-10",
+      "release_date": "2009-11-18",
+      "kind": "INITIAL_REPORTED",
+      "mom_sa_pct": 0.3,
+      "source_url": "https://www.bls.gov/news.release/archives/cpi_11182009.htm",
+      "later_reissue_reported": null
+    },
+    {
+      "period": "2009-10",
+      "release_date": "2010-02-19",
+      "kind": "SEASONAL_RECALCULATION_REPORTED",
+      "mom_sa_pct": 0.2,
+      "source_url": "https://www.bls.gov/news.release/archives/cpi_02192010.htm",
+      "later_reissue_reported": "2010-07-16"
+    }
+  ]
+}

@@ -48,12 +48,43 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_reviewed_cpi_revision_and_exact_window_eligibility():void{
+        $owner=$this->owner();Http::preventStrayRequests();Http::fake();
+        $cpi=app(\App\Services\ReviewedCpiVintageContext::class);
+        self::assertNull($cpi->at('2009-11-18','2009-10')['latest']);
+        $a=$cpi->at('2009-11-19','2009-10');
+        self::assertSame(.3,$a['latest']['mom_sa_pct']);self::assertNull($a['mom_revision_pp']);
+        self::assertSame('2009-11-18 13:30:00',$a['latest']['published_at_utc']);
+        self::assertSame(.3,$cpi->at('2010-02-19','2009-10')['latest']['mom_sa_pct']);
+        $b=$cpi->at('2010-02-20','2009-10');
+        self::assertSame(.2,$b['latest']['mom_sa_pct']);self::assertSame(-.1,$b['mom_revision_pp']);
+        self::assertCount(2,$b['versions']);self::assertSame('2010-07-16',$b['latest']['later_reissue_reported']);
+        self::assertNull($b['surprise_pp']);self::assertFalse($b['original_publication_vintage_verified']);
+        $s=app(\App\Services\TaiwanHistoricalResearchContext::class);
+        $monthly=fn($d)=>array_values(array_filter($s->releaseContext($d)['records'],fn($v)=>$v['kind']==='MONTHLY_REVENUE'))[0];
+        self::assertSame('2009-10-31',$monthly('2009-12-10')['period_end']);
+        self::assertSame(30320,$monthly('2009-12-11')['revenue_twd_million']);
+        self::assertSame(31550,$monthly('2010-01-09')['revenue_twd_million']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        $dates=[];
+        for($d=new \DateTimeImmutable('2009-10-01');$d<new \DateTimeImmutable('2009-12-01');$d=$d->modify('+1 day'))
+            if((int)$d->format('N')<=5)$dates[]=$d->format('Y-m-d');
+        $this->store($owner,'2330',$dates);$this->store($owner,'2303',$dates);
+        $r=$s->inspect($owner);$h=$r['feature_eligibility']['horizons'][5];
+        self::assertSame(intdiv(count($dates)-21,5),$h['candidate_windows']);
+        self::assertGreaterThan(0,$h['all_three_context_families_windows']);
+        self::assertSame(0,$h['same_period_reported_accounting_basis_windows']);
+        self::assertSame(0,$h['admitted_feature_windows']);self::assertSame(0,$h['admitted_total_return_labels']);
+        self::assertSame(0,$h['eligible_training_windows']);self::assertSame('HOLD_FEATURE_ADMISSION',$r['feature_eligibility']['status']);
+        self::assertSame($r,$s->inspect($owner));Http::assertNothingSent();$this->travelBack();
+    }
+
     public function test_context_uses_strict_reported_release_date_and_macro_never_admitted():void{
         $owner=$this->owner();Http::preventStrayRequests();Http::fake();
         $s=app(\App\Services\TaiwanHistoricalResearchContext::class);
         self::assertSame('DISABLED',$s->inspect($owner)['status']);
         $before=$s->releaseContext('2009-10-09');
-        self::assertCount(1,$before['records']);self::assertSame('2009-08-31',$before['records'][0]['period_end']);
+        self::assertCount(2,$before['records']);self::assertSame('2009-08-31',$before['records'][0]['period_end']);
         self::assertSame(1,$before['same_day_excluded']);
         $after=$s->releaseContext('2009-10-12');
         self::assertSame('2009-09-30',$after['records'][0]['period_end']);self::assertSame(28940,$after['records'][0]['revenue_twd_million']);

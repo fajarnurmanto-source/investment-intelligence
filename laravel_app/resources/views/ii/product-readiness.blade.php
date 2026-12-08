@@ -33,6 +33,14 @@ Bukan panel pelatihan tervalidasi. Receipt panel: {{ $r['taiwan_panel_feedback']
 <p>Konteks fundamental dan makro historis: {{ $r['taiwan_historical_context']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'])) {{ $r['taiwan_historical_context']['fundamental']['both_issuers_any_reported_release_context'] }} tanggal dengan konteks rilis kedua emiten. @endif
 Retrospektif, bukan fitur model atau bukti vintage publikasi.</p>
+@if(!empty($r['taiwan_historical_context']['feature_eligibility']['horizons']))
+<p>Kelayakan fitur: {{ $r['taiwan_historical_context']['feature_eligibility']['status'] }}.</p>
+<div class="tablewrap"><table><thead><tr><th>Horizon</th><th>Jendela kandidat</th><th>Konteks kedua emiten, moneter &amp; CPI</th><th>Fitur diterima</th><th>Label diterima</th></tr></thead><tbody>
+@foreach($r['taiwan_historical_context']['feature_eligibility']['horizons'] as $h)
+<tr><td>{{ $h['horizon_observations'] }}</td><td>{{ $h['candidate_windows'] }}</td><td>{{ $h['all_three_context_families_windows'] }}</td><td>{{ $h['admitted_feature_windows'] }}</td><td>{{ $h['admitted_total_return_labels'] }}</td></tr>
+@endforeach
+</tbody></table></div>
+@endif
 <p>Evaluasi ulang historis: {{ $r['taiwan_depth_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_depth_feedback']['receipt_id'])) Receipt lokal #{{ $r['taiwan_depth_feedback']['receipt_id'] }}; {{ $r['taiwan_depth_feedback']['receipt']['observations'] }} observasi. @endif Hasil eksploratif, bukan rekomendasi transaksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>
