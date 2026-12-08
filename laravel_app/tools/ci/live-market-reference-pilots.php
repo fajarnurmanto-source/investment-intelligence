@@ -355,4 +355,38 @@ if(getenv('II_PROBE_FINMIND_DEPTH_FEEDBACK')==='true'&&
 }else{
     $receipt('FINMIND_DEPTH_FEEDBACK:2330:2009-11','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 }
+// Exact new overlap month with a reviewed issuer cash event. Two source
+// requests maximum; no retries, prior probe replay or source expansion.
+if(getenv('II_PROBE_TAIWAN_BASIS_OVERLAP')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE']),true)){
+    $id='TAIWAN_BASIS_OVERLAP:2330:2010-07';
+    $known=array_column(app(\App\Services\GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
+    if(!in_array('2330@XTAI',$known,true)||\App\Services\FinMindDatedRecovery::providerStop()){
+        $receipt($id,'NOT_RUN_IDENTITY_OR_PROVIDER_STOP',['requests'=>0]);
+    }else{
+        $tw=app(\App\Services\TwseMonthlyHistorySource::class);$fm=app(\App\Services\FinMindHistoryFallback::class);
+        $a=$tw->run($owner,'2330','2010-07');$requests=$a['requests'];
+        if(!in_array($a['status'],['STORED','ALREADY_STORED'],true)){
+            $receipt($id,'NOT_VERIFIED_TWSE',['requests'=>$requests,'source_status'=>$a['status'],'reason'=>$a['reason']??null]);
+        }else{
+            $b=$fm->run($owner,'2330','2010-07');$requests+=$b['requests'];
+            if(!in_array($b['status'],['STORED','ALREADY_STORED'],true)){
+                $receipt($id,'NOT_VERIFIED_FINMIND',['requests'=>$requests,'source_status'=>$b['status'],'reason'=>$b['reason']??null]);
+            }else{
+                $s=app(\App\Services\TaiwanMonthlyBasisReview::class);
+                $r=$s->inspect($owner,'2330@XTAI','2010-07');
+                if($requests>2||$r['requests']!==0||$r['price_basis_verified']||$r['total_return_verified']||
+                    $r['independent_corroboration_verified']||$r['predictive_admitted']||$r['trading_authorized']||
+                    $r['series']['TWSE_MONTHLY']['observations']!==$a['observations']||
+                    $r['series']['FINMIND']['observations']!==$b['observations']||
+                    $r!==$s->inspect($owner,'2330@XTAI','2010-07')||
+                    $tw->run($owner,'2330','2010-07')['requests']!==0||$fm->run($owner,'2330','2010-07')['requests']!==0)
+                    throw new RuntimeException('II_LIVE_BASIS_OVERLAP_PARITY');
+                $receipt($id,'REAL_SOURCE_COMPARISON_EXECUTED_NOT_BASIS_CERTIFIED',[
+                    'requests'=>$requests,'reuse_requests'=>0,'review'=>$r]);
+            }
+        }
+    }
+}else $receipt('TAIWAN_BASIS_OVERLAP:2330:2010-07','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

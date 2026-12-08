@@ -228,7 +228,7 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
 
-Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|net-holding|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=}',function(){
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|net-holding|taiwan-basis-review|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--month=}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
@@ -239,6 +239,7 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked
    'cross-asset'=>$s->crossAsset($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),(string)$this->option('source')),
    'linked-bulk'=>$s->linkedBulk($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'action-review'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
+   'taiwan-basis-review'=>app(\App\Services\TaiwanMonthlyBasisReview::class)->inspect($owner,(string)$this->option('identity'),(string)$this->option('month')),
    'net-holding'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of'),['buy_bps'=>$this->option('buy-bps'),'sell_bps'=>$this->option('sell-bps'),'dividend_tax_pct'=>$this->option('dividend-tax-pct')]),
    'reference'=>$r->acquire($owner,(string)$this->option('reference'),(bool)$this->option('personal-research')),
    'calendar'=>$r->calendar($owner,(string)$this->option('reference'),(string)$this->option('from'),(string)$this->option('to')),

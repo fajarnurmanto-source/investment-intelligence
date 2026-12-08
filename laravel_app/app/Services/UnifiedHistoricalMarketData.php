@@ -172,25 +172,25 @@ final class UnifiedHistoricalMarketData
             $a=$series[$i];$b=$series[$j];
             $left=array_column($a['rows'],null,'date');$right=array_column($b['rows'],null,'date');
             $dates=array_keys(array_intersect_key($left,$right));sort($dates,SORT_STRING);
-            $pair=['sources'=>[$a['source'],$b['source']],'currencies'=>[$a['currency'],$b['currency']],'price_bases'=>[$a['price_basis'],$b['price_basis']],'shared_dates'=>count($dates),'left_only_dates'=>count($left)-count($dates),'right_only_dates'=>count($right)-count($dates),'reported_difference_dates'=>null,'examples'=>[],'status'=>'NO_OVERLAP'];
+            $pair=['sources'=>[$a['source'],$b['source']],'currencies'=>[$a['currency'],$b['currency']],'price_bases'=>[$a['price_basis'],$b['price_basis']],'shared_dates'=>count($dates),'left_only_dates'=>count($left)-count($dates),'right_only_dates'=>count($right)-count($dates),'reported_difference_dates'=>null,'ohlc_difference_dates'=>null,'field_difference_counts'=>null,'examples'=>[],'status'=>'NO_OVERLAP'];
             if($dates){
                 if($a['currency']!==$b['currency'])$pair['status']='CURRENCY_NOT_COMPARABLE';
                 elseif($a['price_basis']!==$b['price_basis'])$pair['status']='BASIS_NOT_COMPARABLE';
                 else{
-                    $n=0;
+                    $n=0;$priceDifferences=0;$fieldCounts=array_fill_keys(['open','high','low','close','volume'],0);
                     foreach($dates as $date){
                         $x=$left[$date];$y=$right[$date];$fields=[];
                         foreach(['open','high','low','close','volume'] as $field){
                             $u=(float)$x[$field];$w=(float)$y[$field];
                             // Floating representation tolerance only, never a
                             // market tick size or economic equivalence claim.
-                            if(abs($u-$w)>max(abs($u),abs($w),1.0)*1e-12)$fields[]=$field;
+                            if(abs($u-$w)>max(abs($u),abs($w),1.0)*1e-12){$fields[]=$field;$fieldCounts[$field]++;}
                         }
                         if(!$fields)continue;
-                        $n++;
+                        $n++;if(array_diff($fields,['volume']))$priceDifferences++;
                         if(count($pair['examples'])<5)$pair['examples'][]=['date'=>$date,'fields'=>$fields,'source_sha256'=>[$x['source_sha256']??null,$y['source_sha256']??null]];
                     }
-                    $pair['reported_difference_dates']=$n;
+                    $pair['reported_difference_dates']=$n;$pair['ohlc_difference_dates']=$priceDifferences;$pair['field_difference_counts']=$fieldCounts;
                     $pair['status']=$n?'REPORTED_VALUE_DIFFERENCE':'REPORTED_VALUES_AGREE';
                     if($n){$reviewSources[]=$a['source'];$reviewSources[]=$b['source'];}
                 }
