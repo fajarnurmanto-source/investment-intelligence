@@ -461,16 +461,18 @@ final class UnifiedFactorResearch
         $this->owner($owner);
         $costs=$this->pinnedReplayScope($from,$to,$costs);
         if(!UnifiedHistoricalMarketData::date($asOf)||$to>=$asOf||$asOf>now('UTC')->toDateString())throw new \InvalidArgumentException('II_PINNED_REPLAY_CUTOFF');
-        $reports=[];
+        $reports=[];$archives=[];
         foreach(PinnedGlobalHistorySource::manifest()['series'] as $spec){
             $id=$spec['id'];
             try{$archive=app(GlobalStoredHistoryReader::class)->read($owner,$id,true,$asOf);}
             catch(\RuntimeException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
             catch(\InvalidArgumentException $e){$reports[$id]=['status'=>'SOURCE_REVIEW_REQUIRED'];continue;}
+            if($archive)$archives[$id]=$archive;
             $reports[$id]=$archive?$this->pinnedInstrumentReplay($archive,$from,$to,$costs,$asOf)+['locally_observed_at'=>$archive['locally_observed_at']]:['status'=>'MISSING_LOCAL_ARCHIVE_AT_CUTOFF'];
         }
         $report=['contract'=>'II_PINNED_MARKET_COMPARISON_V1','from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'cost_assumptions'=>$costs,
-            'instruments'=>$reports,'scope'=>'INDEPENDENT_LOCAL_CURRENCY_PRICE_PROXY_REPLAYS_NO_CROSS_MARKET_PORTFOLIO',
+            'instruments'=>$reports,'cross_sectional_research'=>$this->pinnedCrossSectionalResearch($archives,$from,$to,$costs,$asOf),
+            'scope'=>'INDEPENDENT_LOCAL_CURRENCY_PRICE_PROXY_REPLAYS_NO_CROSS_MARKET_PORTFOLIO',
             'information_mode'=>'LATER_ARCHIVE_RECONSTRUCTION_NOT_PIT','historical_identity_verified'=>false,'calendar_verified'=>false,
             'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
@@ -482,6 +484,108 @@ final class UnifiedFactorResearch
         $costs=$this->pinnedReplayScope($from,$to,$costs);
         $a=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true,true);
         return $this->pinnedInstrumentReplay($a,$from,$to,$costs)+['archive_mode'=>'PINNED_RAW_DIAGNOSTIC_NOT_LOCALLY_STORED'];
+    }
+
+    /** Exact pinned bytes only, no external request or archive write. */
+    public function reviewPinnedPanel(array $rawByIdentity,string $from,string $to,array $costs):array{
+        $costs=$this->pinnedReplayScope($from,$to,$costs);
+        $allowed=array_column(PinnedGlobalHistorySource::manifest()['series'],'id');
+        if(count($rawByIdentity)>count($allowed))throw new \InvalidArgumentException('II_PINNED_PANEL_SCOPE');
+        $archives=[];
+        foreach($rawByIdentity as $identity=>$raw){
+            if(!in_array($identity,$allowed,true)||!is_string($raw))throw new \InvalidArgumentException('II_PINNED_PANEL_SCOPE');
+            $archives[$identity]=app(GlobalEquityHistoryReview::class)->review($identity,$raw,true,true);
+        }
+        return $this->pinnedCrossSectionalResearch($archives,$from,$to,$costs,null)+['archive_mode'=>'PINNED_RAW_DIAGNOSTIC_NOT_LOCALLY_STORED'];
+    }
+
+    /** Leave-one-issuer-out experimental transfer. Separate raw and adjusted
+     * bases; train only on peer outcomes ending before the target anchor.
+     * Forty rows is a numerical fit floor, NOT forty independent outcomes.
+     * The calendar interval packing count is a conservative overlap proxy,
+     * not effective sample size or a statistical independence certificate. */
+    private function pinnedCrossSectionalResearch(array $archives,string $from,string $to,array $costs,?string $asOf):array{
+        $studies=[];$coverage=[];
+        ksort($archives,SORT_STRING);
+        foreach([20,60] as $horizon){
+            $panels=[];
+            foreach($archives as $id=>$a){
+                $rows=[];
+                foreach($a['rows'] as $v)if($v['date']>=$from&&$v['date']<=$to)$rows[]=$v+['source_sha256'=>$a['source_sha256']];
+                $nonTrading=$this->pinnedNonTradingRows($id,$rows,$asOf);
+                $rows=$nonTrading['rows'];
+                $closures=$this->pinnedClosureEvidence($id,$rows,$asOf);
+                foreach($nonTrading['excluded'] as $v)$closures['days'][$v['date']]=true;
+                $panel=$this->historicalSecRows($rows,[],$closures['days'],$horizon);
+                $panels[$id]=['basis'=>$a['source_price_basis'],'rows'=>$panel['rows'],'source_sha256'=>$a['source_sha256'],
+                    'candidate_windows'=>$panel['candidate_windows']];
+            }
+            $studies[]=$this->pinnedPeerPanel($panels,$horizon,$costs);
+        }
+        return ['contract'=>'II_PINNED_CROSS_SECTIONAL_V1','scope'=>'POST_HOC_LEAVE_ONE_ISSUER_OUT_CHRONOLOGICAL_PEER_RESEARCH',
+            'from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'studies'=>$studies,
+            'source_count'=>count($archives),'missing_pinned_identities'=>array_values(array_diff(array_column(PinnedGlobalHistorySource::manifest()['series'],'id'),array_keys($archives))),
+            'calendar_verified'=>false,'historical_identity_verified'=>false,'original_vintage_verified'=>false,
+            'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    private function pinnedPeerPanel(array $panels,int $horizon,array $costs):array{
+        $reports=[];$pool=[];
+        $fields=self::HISTORICAL_TECH;
+        foreach($panels as $id=>$p)foreach($p['rows'] as $v)$pool[]=$v+['identity'=>$id,'basis'=>$p['basis']];
+        // Interval scheduling by earliest finish maximizes the number of
+        // globally disjoint closed anchor-to-outcome intervals.
+        $blocks=static function(array $sample):int{
+            usort($sample,fn($a,$b)=>strcmp($a['end'],$b['end'])?:strcmp($a['date'],$b['date'])?:strcmp($a['identity'],$b['identity']));
+            $end='';$n=0;
+            foreach($sample as $v)if($v['date']>$end){$n++;$end=$v['end'];}
+            return $n;
+        };
+        foreach($panels as $id=>$p){
+            $peers=array_values(array_filter(array_keys($panels),fn($other)=>$other!==$id&&$panels[$other]['basis']===$p['basis']));
+            $by=array_column($p['rows'],null,'issue_sha256');
+            $records=[];$audit=[];$skipped=0;$minBlocks=null;$maxBlocks=0;
+            foreach($p['rows'] as $v){
+                $train=array_values(array_filter($pool,fn($t)=>in_array($t['identity'],$peers,true)&&
+                    $this->finite($t['y'])!==null&&$t['date']<$v['date']&&$t['end']<$v['date']&&
+                    is_string($t['mature_at'])&&$t['mature_at']<$v['date'].' 00:00:00'&&
+                    !array_filter($fields,fn($f)=>$this->finite($t['x'][$f]??null)===null)));
+                $contributors=array_values(array_unique(array_column($train,'identity')));sort($contributors,SORT_STRING);
+                $b=$blocks($train);
+                // Exploratory alternative only; no reduction in the existing
+                // per-issuer 40-window rule, no independent sample claim.
+                if(count($train)<self::MIN_TRAIN||count($contributors)<3||$b<12){$skipped++;continue;}
+                $ridge=$this->regression($train,$fields,$v['x'],.25);
+                if($ridge===null){$skipped++;continue;}
+                $mean=array_sum(array_column($train,'y'))/count($train);
+                $minBlocks=min($minBlocks??$b,$b);$maxBlocks=max($maxBlocks,$b);
+                $records[]=['date'=>$v['date'],'issue_sha256'=>$v['issue_sha256'],'actual'=>$v['y'],
+                    'predictions'=>['ZERO'=>0.0,'MEAN'=>$mean,'TECH_RIDGE'=>$ridge]];
+                $audit[]=['date'=>$v['date'],'issue_sha256'=>$v['issue_sha256'],'training_rows'=>count($train),
+                    'training_issuers'=>$contributors,'disjoint_calendar_intervals'=>$b,
+                    'last_mature_at'=>max(array_column($train,'mature_at')),
+                    'training_sha256'=>hash('sha256',json_encode(array_map(fn($t)=>[$t['identity'],$t['issue_sha256'],$t['y'],$t['mature_at']],$train),JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
+                    'predictions'=>['MEAN'=>$mean,'TECH_RIDGE'=>$ridge]];
+            }
+            $resolved=array_values(array_filter($records,fn($v)=>$v['actual']!==null));
+            $metrics=[];
+            foreach(['ZERO','MEAN','TECH_RIDGE'] as $name)$metrics[$name]=['n'=>count($resolved),
+                'mae_pp'=>$resolved?array_sum(array_map(fn($v)=>abs($v['actual']-$v['predictions'][$name]),$resolved))/count($resolved):null];
+            $reports[$id]=['price_basis'=>$p['basis'],'source_sha256'=>$p['source_sha256'],'same_basis_peer_ids'=>$peers,
+                'candidate_windows'=>$p['candidate_windows'],'valid_feature_windows'=>count($p['rows']),
+                'status'=>count($peers)<3?'INSUFFICIENT_SAME_BASIS_PEERS':(count($resolved)<self::MIN_TRAIN?'INSUFFICIENT_MATCHED_EVALUATION_SAMPLE':'EXPLORATORY_MATCHED_REPLAY'),
+                'skipped_training_or_fit_windows'=>$skipped,'forecast_windows'=>count($records),'matured_windows'=>count($resolved),
+                'unresolved_outcomes'=>count($records)-count($resolved),'min_training_disjoint_calendar_intervals'=>$minBlocks,
+                'max_training_disjoint_calendar_intervals'=>$maxBlocks,
+                'forecast_metrics'=>$metrics,'strict_methods'=>$this->pinnedPolicyMetrics($records,$by,$costs),
+                'resolved_only_methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs),
+                'audit_sha256'=>hash('sha256',json_encode($audit,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
+                'audit_examples'=>array_slice($audit,-3),'predictive_admitted'=>false];
+        }
+        return ['horizon_observations'=>$horizon,'training_min_rows'=>self::MIN_TRAIN,'training_min_distinct_peers'=>3,
+            'exploratory_min_disjoint_calendar_intervals'=>12,'minimum_matched_evaluation'=>self::MIN_TRAIN,
+            'independence_verified'=>false,'effective_sample_size'=>null,'target_issuer_excluded_from_training'=>true,
+            'instruments'=>$reports,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 
     private function pinnedReplayScope(string $from,string $to,array $costs):array{

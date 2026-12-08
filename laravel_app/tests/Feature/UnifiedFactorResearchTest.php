@@ -277,4 +277,35 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertFalse($r['predictive_admitted']);
   self::assertTrue($study->invoke($s,$v,$rows,60,['buy_bps'=>990,'sell_bps'=>30])['stress_omitted_at_cost_limit']);
  }
+
+ public function test_peer_panel_excludes_target_and_future_outcomes_and_separates_price_basis():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedPeerPanel');
+  $panels=[];$d=new \DateTimeImmutable('2020-01-01');
+  foreach(['A','B','C','D','RAW'] as $id){
+   $rows=[];
+   for($i=0;$i<24;$i++){
+    $day=$d->modify('+'.($i*70).' days')->format('Y-m-d');
+    $end=$d->modify('+'.($i*70+60).' days')->format('Y-m-d');
+    $rows[]=['date'=>$day,'entry'=>$day,'end'=>$end,'mature_at'=>$end.' 23:59:59',
+        'issue_sha256'=>$id.':'.$i,'x'=>['momentum_5'=>sin($i),'momentum_20'=>cos($i),'volatility_20'=>1.0+$i/100],
+        'y'=>1.0+sin($i)];
+   }
+   $panels[$id]=['basis'=>$id==='RAW'?'raw':'adjusted','rows'=>$rows,'source_sha256'=>str_repeat('a',64),'candidate_windows'=>24];
+  }
+  $cost=['buy_bps'=>10,'sell_bps'=>30];
+  $r=$m->invoke($s,$panels,60,$cost);
+  self::assertSame('INSUFFICIENT_SAME_BASIS_PEERS',$r['instruments']['RAW']['status']);
+  $a=$r['instruments']['A'];self::assertGreaterThan(0,$a['matured_windows']);
+  self::assertSame('INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',$a['status']);
+  foreach($a['audit_examples'] as $v){
+   self::assertSame(['B','C','D'],$v['training_issuers']);
+   self::assertLessThan($v['date'].' 00:00:00',$v['last_mature_at']);
+   self::assertGreaterThanOrEqual(12,$v['disjoint_calendar_intervals']);
+  }
+  $changed=$panels;$changed['A']['rows'][23]['y']=99.0;
+  self::assertSame($a['audit_sha256'],$m->invoke($s,$changed,60,$cost)['instruments']['A']['audit_sha256']);
+  $changed=$panels;$changed['B']['rows'][23]['y']=99.0;
+  self::assertSame($a['audit_sha256'],$m->invoke($s,$changed,60,$cost)['instruments']['A']['audit_sha256']);
+  self::assertFalse($r['independence_verified']);self::assertNull($r['effective_sample_size']);self::assertFalse($r['predictive_admitted']);
+ }
 }
