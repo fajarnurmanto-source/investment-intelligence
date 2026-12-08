@@ -489,8 +489,9 @@ final class UnifiedFactorResearch
         $horizons=$this->pinnedHorizonDiagnostics($rows,[],$costs);
         $depth=app(HistoricalDepthPlanner::class)->plan($identity,$base['price_basis'],$base['first_date'],$base['last_date'],
             array_merge([$fixed],array_column($horizons['horizons'],'fixed_rule_research')));
+        $issuerEvents=app(TaiwanIssuerDividendEvidence::class)->inspect($identity,$from,$to,$rows);
         $report=['status'=>'EXPLORATORY_ARCHIVE_REPLAY','fixed_rule_research'=>$fixed,'horizon_diagnostics'=>$horizons,
-            'historical_depth_plan'=>$depth]+$base;
+            'historical_depth_plan'=>$depth,'issuer_dividend_evidence'=>$issuerEvents]+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }
 

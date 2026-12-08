@@ -16,7 +16,7 @@ final class UnifiedHistoricalMarketData
     {
         if (!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)) throw new \InvalidArgumentException('II_HISTORY_OWNER');
     }
-    public function read(int $owner,string $identity,string $from,string $to,?string $asOf=null,bool $includeActionReview=false): array
+    public function read(int $owner,string $identity,string $from,string $to,?string $asOf=null,bool $includeActionReview=false,?array $holdingCosts=null): array
     {
         $this->owner($owner);
         if (!preg_match('/^[A-Z0-9.\-]{1,16}@[A-Z0-9]{4}$/D',$identity)
@@ -159,7 +159,7 @@ final class UnifiedHistoricalMarketData
         $issuerProfile=$attempt('ISSUER_PROFILE',fn()=>app(IssuerReferenceProfiles::class)->inspect($owner,$identity,$asOf));
         $overlap=$this->overlapReview($series);
         $history=['identity'=>$identity,'overlap_review'=>$overlap,'country_context'=>$country,'issuer_profile_evidence'=>$issuerProfile,'official_issuer_candidates'=>$official,'from'=>$from,'to'=>$to,'as_of'=>$asOf,'information_mode'=>$asOf===null?'RETROSPECTIVE_RESEARCH':'LOCAL_OBSERVATION_CUTOFF_ONLY','excluded_sources'=>$excluded,'security_context'=>$security,'isin_issuer_evidence'=>$gleif,'figi_pair_evidence'=>$figi,'figi_composite_evidence'=>$figiComposite,'series'=>$series,'issues'=>$issues,'status'=>$series?'RESEARCH_ONLY':($sourceErrors?'SOURCE_REVIEW_REQUIRED':'NO_LOCAL_SERIES'),'source_errors'=>$sourceErrors,'partial'=>!empty($sourceErrors)||!empty($excluded),'reference_calendar_available'=>$calendar!==null,'requests'=>0,'predictive_admitted'=>false,'trading_authorized'=>false];
-        if($includeActionReview)$history['action_review']=$attempt('ACTION_REVIEW',fn()=>$this->reviewActions($owner,$history));
+        if($includeActionReview)$history['action_review']=$attempt('ACTION_REVIEW',fn()=>$this->reviewActions($owner,$history,$holdingCosts));
         return $history;
     }
     /** Diagnostic only. Compare reported values on shared dates, without
@@ -251,20 +251,22 @@ final class UnifiedHistoricalMarketData
     /** Apply the existing cash-aware math ONLY to an original, unadjusted source
      * with complete owner-attested identity, lifecycle, session and action inputs.
      * This is descriptive research, not certified total return or training data. */
-    public function actionReview(int $owner,string $identity,string $from,string $to,?string $asOf=null):array
+    public function actionReview(int $owner,string $identity,string $from,string $to,?string $asOf=null,?array $holdingCosts=null):array
     {
-        $history=$this->read($owner,$identity,$from,$to,$asOf,true);
+        $holdingCosts=$holdingCosts===null?null:HistoricalCorporateActionMath::costs($holdingCosts);
+        $history=$this->read($owner,$identity,$from,$to,$asOf,true,$holdingCosts);
         return $history['action_review']??['identity'=>$identity,'as_of'=>$asOf,'status'=>'REVIEW_REQUIRED','series'=>[],'historical_identity_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
     /** Private by construction: only this reader can provide price rows,
      * integrity, currency, basis and overlap claims to the calculator. */
-    private function reviewActions(int $owner,array $history):array
+    private function reviewActions(int $owner,array $history,?array $holdingCosts=null):array
     {
         $this->owner($owner);
         $identity=$history['identity'];$asOf=$history['as_of'];
         $out=[];$ref=app(HistoricalMarketReferenceEvidence::class);
         foreach($history['series'] as $series){
             $rows=$series['rows'];$item=['source'=>$series['source'],'currency'=>$series['currency'],'status'=>'HOLD_PRICE_BASIS','from'=>$series['first_date'],'to'=>$series['last_date'],'observations'=>count($rows),'calculated_transitions'=>0,'owner_attested_compounded_return'=>null,'price_sources'=>array_values(array_unique(array_column($rows,'source_sha256'))),'action_sources'=>[],'calendar_sources'=>[],'security_sources'=>[],'lifecycle_sources'=>[],'isin_issuer_evidence'=>null,'figi_pair_evidence'=>null];
+            if($holdingCosts!==null)$item['net_holding']=null;
             if(count($rows)<2){$item['status']='INSUFFICIENT';$out[]=$item;continue;}
             if($series['integrity']!=='RAW_HASH_VERIFIED'||$series['price_basis']!=='unadjusted_close'){$out[]=$item;continue;}
             if($history['source_errors']){$item['status']='HOLD_SOURCE_REVIEW';$out[]=$item;continue;}
@@ -309,8 +311,11 @@ final class UnifiedHistoricalMarketData
                         $gross*=1+$transition['total_return'];
                         if(!is_finite($gross)||$gross<=0)$complete=false;
                     }
-                    if($complete&&$item['calculated_transitions']===count($rows)-1)$item['owner_attested_compounded_return']=$gross-1;
-                    else $item['status']='HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION';
+                    if($complete&&$item['calculated_transitions']===count($rows)-1){
+                        $item['owner_attested_compounded_return']=$gross-1;
+                        if($holdingCosts!==null)$item['net_holding']=HistoricalCorporateActionMath::netHolding(
+                            $rows,$actions['rows'],$series['price_basis'],$series['currency'],true,$holdingCosts);
+                    }else $item['status']='HOLD_UNSUPPORTED_OR_INCOMPLETE_TRANSITION';
                 }
             }catch(\Throwable){$item['status']='REVIEW_REQUIRED';}
             $out[]=$item;
