@@ -82,6 +82,7 @@ final class TwseBulkBackfill
    // priorities. Only plan older history once those due jobs are served.
    $depthActive=$priority!==null&&$priority['codes'][0]===FinMindHistoryFallback::DEPTH_CODE&&
     FinMindHistoryFallback::depthEnabled($owner)&&FinMindHistoryFallback::depthScope('2330','2009-12');
+   $depthPriority=[];
    if($depthActive){
     $recent=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])
       ->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))
@@ -91,6 +92,7 @@ final class TwseBulkBackfill
       })->exists();
     if(!$recent){
      $plan=app(HistoricalDepthPlanner::class)->taiwanArchivePlan($owner);
+     $depthPriority=$plan['priority_months']??[];
      if($plan['status']==='MISSING_INTERVALS'&&!FinMindDatedRecovery::providerStop()){
       foreach($plan['next_months'] as $month)DB::table('ii_twse_bulk_jobs')->insertOrIgnore([
        'user_id'=>$owner,'code'=>FinMindHistoryFallback::DEPTH_CODE,'month'=>$month,'status'=>'QUEUED','updated_at'=>now('UTC')]);
@@ -107,7 +109,13 @@ final class TwseBulkBackfill
    });
    if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
    if($priority!==null&&$priority['release_months']!==null)$jobs->orderByRaw('CASE WHEN code = ? AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',['2330',...$priority['release_months']]);
-   if($depthActive)$jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN 0 ELSE 1 END");
+   if($depthActive){
+    $jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN 0 ELSE 1 END");
+    if($depthPriority){
+     $cases=[];foreach($depthPriority as $i=>$month)$cases[]='WHEN ? THEN '.(int)$i;
+     $jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN CASE month ".implode(' ',$cases)." ELSE 6 END ELSE 6 END",$depthPriority);
+    }
+   }
    $j=$jobs->orderByDesc('month')->orderBy('id')->first();
    if(!$j)return ['status'=>'IDLE','requests'=>0];
    $t=DB::table('ii_twse_bulk_jobs')->where('id',$j->id);

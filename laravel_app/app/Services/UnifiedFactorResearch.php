@@ -477,6 +477,11 @@ final class UnifiedFactorResearch
             'observations'=>count($rows),'first_date'=>$rows[0]['date']??null,'last_date'=>$rows?$rows[array_key_last($rows)]['date']:null,
             'source_hashes'=>array_values(array_unique(array_column($rows,'source_sha256')))];
         if(!$rows)return ['status'=>'MISSING_LOCAL_ARCHIVE','historical_depth_plan'=>null]+$base;
+        // Stable data/method/cost identity, independent of evaluation time.
+        // Not a persisted cache or automatic retraining receipt. The exact
+        // archive is still verified on every current read.
+        $base['research_input_sha256']=hash('sha256',json_encode(['II_FINMIND_DEPTH_REPLAY_INPUT_V1',
+            $identity,$from,$to,$costs,$rows],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         // No relaxation for unknown exchange closures; gaps and nonpositive
         // volume remain explicit holds. No inferred corporate actions.
         $panel=$this->historicalSecRows($rows,[]);

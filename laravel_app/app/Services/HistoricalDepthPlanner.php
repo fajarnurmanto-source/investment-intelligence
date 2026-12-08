@@ -21,10 +21,11 @@ final class HistoricalDepthPlanner
         $from=FinMindHistoryFallback::DEPTH_FROM;$to=FinMindHistoryFallback::DEPTH_TO;
         $scope=['user_id'=>$owner,'code'=>$code];
         $jobs=\Illuminate\Support\Facades\DB::table('ii_twse_bulk_jobs')->where($scope)->whereBetween('month',[$from,$to])->pluck('status','month')->all();
-        $covered=[];$bad=[];$observations=0;
+        $covered=[];$bad=[];$observations=0;$manifest=[];
         $source=app(FinMindHistoryFallback::class);
         foreach(\Illuminate\Support\Facades\DB::table('ii_finmind_history_receipts')->where($scope+['status'=>'STORED'])->whereBetween('month',[$from,$to])->orderBy('month')->cursor() as $r){
-            try{$rows=$source->verifiedReceipt($r,$code,$r->month);$covered[$r->month]=count($rows);$observations+=count($rows);}
+            try{$rows=$source->verifiedReceipt($r,$code,$r->month);$covered[$r->month]=count($rows);$observations+=count($rows);
+                $manifest[]=['month'=>$r->month,'sha256'=>$r->source_sha256,'observations'=>count($rows)];}
             catch(\Throwable){$bad[]=$r->month;}
         }
         $missing=[];$intervals=[];$open=null;$held=[];$pending=[];
@@ -40,17 +41,64 @@ final class HistoricalDepthPlanner
             else $missing[]=$month;
         }
         if($open!==null)$intervals[]=$open;
-        // Newest missing intervals first, bounded six queued at a time.
-        // Never reset a terminal job or redownload a verified receipt.
-        rsort($missing,SORT_STRING);
-        $next=(!$held&&!$bad&&!$pending)?array_slice($missing,0,6):[];
+        // Rank missing receipt months by the amount of existing coverage
+        // that could become adjacent. Never infer the missing month's rows.
+        // The priority is evidence-local, not expected model profitability.
+        $coverage=$this->receiptContinuity($covered,$pending?:$missing,$from,$to);
+        $ranked=array_column($coverage['ranked_candidates'],'month');
+        $next=(!$held&&!$bad&&!$pending)?array_slice($ranked,0,6):[];
+        $priority=(!$held&&!$bad)?array_slice($ranked,0,6):[];
         $status=$held||$bad?'HOLD_ARCHIVE_REVIEW':($pending?'JOBS_PENDING':($next?'MISSING_INTERVALS':'SOURCE_RECEIPTS_COMPLETE_NOT_CALENDAR_VERIFIED'));
         return ['status'=>$status,'identity'=>$identity,'source'=>'FINMIND','scope_from'=>$from,'scope_to'=>$to,
             'issuer_listing_reference'=>'https://investor.cld.tsmc.com/english/faq','issuer_reported_listing_date'=>'1994-09-05',
             'source_receipts_verified'=>count($covered),'source_observations_verified'=>$observations,
             'missing_intervals'=>$intervals,'held_months'=>$held,'corrupt_months'=>$bad,'pending_months'=>$pending,
-            'unqueued_months'=>count($missing),'next_months'=>$next,
+            'unqueued_months'=>count($missing),'next_months'=>$next,'priority_months'=>$priority,
+            'archive_manifest_sha256'=>$bad?null:hash('sha256',json_encode($manifest,JSON_THROW_ON_ERROR)),
+            'receipt_continuity'=>$coverage,
             'scope'=>'SINGLE_SOURCE_RETROSPECTIVE_ARCHIVE_NO_PRICE_SPLICING_OR_SAMPLE_ADMISSION']+$flags;
+    }
+
+    /** Adjacent verified receipt runs; not session continuity. A bridge
+     * joins two observed runs only if the missing receipt is later valid.
+     * The score uses known observations, never guesses a future row count.
+     * Capacity is an optimistic necessary bound for one uninterrupted
+     * monthly run under the existing 40/40 and adaptive study design. */
+    private function receiptContinuity(array $covered,array $candidates,string $from,string $to):array
+    {
+        $segments=[];$open=null;$left=[];$right=[];
+        for($d=new \DateTimeImmutable($from.'-01');$d->format('Y-m')<=$to;$d=$d->modify('+1 month')){
+            $month=$d->format('Y-m');
+            if(isset($covered[$month])){
+                if($open===null)$open=['from'=>$month,'to'=>$month,'receipt_months'=>0,'observations'=>0];
+                $open['to']=$month;$open['receipt_months']++;$open['observations']+=$covered[$month];
+            }elseif($open!==null){$segments[]=$open;$open=null;}
+        }
+        if($open!==null)$segments[]=$open;
+        $best=0;
+        foreach($segments as $s){
+            $best=max($best,$s['observations']);
+            $left[(new \DateTimeImmutable($s['to'].'-01'))->modify('+1 month')->format('Y-m')]=$s['observations'];
+            $right[(new \DateTimeImmutable($s['from'].'-01'))->modify('-1 month')->format('Y-m')]=$s['observations'];
+        }
+        $ranked=[];
+        foreach($candidates as $month){
+            $a=$left[$month]??0;$b=$right[$month]??0;
+            $ranked[]=['month'=>$month,'bridge_existing_runs'=>$a>0&&$b>0,
+                'potential_joined_known_observations'=>$a+$b,'potential_bridge_gain_known_observations'=>min($a,$b)];
+        }
+        usort($ranked,fn($a,$b)=>
+            (int)$b['bridge_existing_runs']<=>(int)$a['bridge_existing_runs']
+            ?: $b['potential_bridge_gain_known_observations']<=>$a['potential_bridge_gain_known_observations']
+            ?: $b['potential_joined_known_observations']<=>$a['potential_joined_known_observations']
+            ?: strcmp($b['month'],$a['month']));
+        $capacity=[];
+        foreach([5,10,20,60] as $h)$capacity[]=['horizon_observations'=>$h,
+            'optimistic_additional_observations_fitted'=>max(0,21+81*$h-$best),
+            'optimistic_additional_observations_adaptive'=>max(0,21+122*$h-$best)];
+        return ['segments'=>$segments,'largest_run_observations'=>$best,'ranked_candidates'=>$ranked,
+            'optimistic_largest_run_capacity'=>$capacity,
+            'scope'=>'RECEIPT_MONTH_ADJACENCY_ONLY_NO_CALENDAR_OR_MODEL_VALIDATION'];
     }
 
     public function plan(string $identity,string $basis,?string $first,?string $last,array $studies):array

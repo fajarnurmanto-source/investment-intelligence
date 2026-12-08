@@ -21,6 +21,7 @@
 <p>Kandidat berita: {{ $r['news']['candidate_count'] ?? 'Belum terverifikasi' }}. Kandidat bukan sumber yang telah disetujui.</p>
 <p>Perluasan historis FinMind TSMC (1999–2009): {{ $r['taiwan_historical_depth']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_historical_depth']['source_receipts_verified'])) {{ $r['taiwan_historical_depth']['source_receipts_verified'] }}/132 arsip bulanan terverifikasi; {{ $r['taiwan_historical_depth']['source_observations_verified'] }} observasi sumber. @endif
+@if(isset($r['taiwan_historical_depth']['receipt_continuity'])) Rangkaian arsip bulanan terbesar: {{ $r['taiwan_historical_depth']['receipt_continuity']['largest_run_observations'] }} observasi sumber. @endif
 Bukan bukti kelengkapan kalender atau kelayakan prediksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>
