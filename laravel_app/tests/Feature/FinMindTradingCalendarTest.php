@@ -53,6 +53,26 @@ final class FinMindTradingCalendarTest extends TestCase
         Http::assertSentCount(1);$this->travelBack();
     }
 
+    public function test_research_windows_detect_short_gaps_and_weekend_sessions_without_admission():void{
+        $days=['2007-09-26','2007-09-27','2007-09-28','2007-09-29','2007-10-01','2007-10-02'];
+        $ref=['status'=>'SOURCE_REPORTED_CALENDAR','source_sha256'=>str_repeat('a',64),
+            'first_date'=>$days[0],'last_date'=>$days[5],'rows'=>array_map(fn($d)=>['date'=>$d],$days)];
+        $prices=array_map(fn($d)=>['date'=>$d,'volume'=>100,'close'=>20],$days);
+        $w=[['feature_start'=>$days[0],'end'=>$days[5],'y'=>1.0]];
+        $r=FinMindTradingCalendar::researchWindows($ref,$prices,[],$w);
+        self::assertSame(1,$r['calendar_and_known_action_screened_matured_windows']);
+        self::assertFalse($r['predictive_admitted']);
+        $r=FinMindTradingCalendar::researchWindows($ref,$prices,[$days[3]],$w);
+        self::assertSame(1,$r['known_action_windows']);self::assertSame(0,$r['calendar_and_known_action_screened_matured_windows']);
+        unset($prices[3]);$prices=array_values($prices);
+        $r=FinMindTradingCalendar::researchWindows($ref,$prices,[],$w);
+        self::assertSame(1,$r['missing_reported_session_windows']);self::assertSame(0,$r['date_matched_windows']);
+        $prices[2]['volume']=0;$prices[2]['date']='2007-09-30';
+        $r=FinMindTradingCalendar::researchWindows($ref,$prices,[],$w);
+        self::assertSame(1,$r['unexpected_price_date_windows']);self::assertSame(1,$r['nonpositive_volume_windows']);
+        $w[0]['feature_start']='2007-09-25';
+        self::assertSame(1,FinMindTradingCalendar::researchWindows($ref,$prices,[],$w)['outside_observed_calendar_span']);
+    }
     public function test_calendar_rows_and_comparison_never_infer_closures():void{
         $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
         $days=['2007-09-19','2007-09-20','2007-10-09'];$calendar=array_map(fn($d)=>['date'=>$d],$days);

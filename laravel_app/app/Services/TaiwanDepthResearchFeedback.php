@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Schema;
 final class TaiwanDepthResearchFeedback
 {
     public const TABLE='ii_taiwan_depth_research_receipts';
-    public const METHOD='II_TAIWAN_DEPTH_FEEDBACK_V2';
+    public const METHOD='II_TAIWAN_DEPTH_FEEDBACK_V3';
     private const COSTS=['buy_bps'=>10.0,'sell_bps'=>30.0];
 
     private function flags():array{
@@ -21,13 +21,14 @@ final class TaiwanDepthResearchFeedback
     private function owner(int $owner):void{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner))throw new \InvalidArgumentException('II_DEPTH_FEEDBACK_OWNER');
     }
-    private function scope():array{
+    private function scope(int $owner):array{
         $identity=FinMindHistoryFallback::DEPTH_CODE.'@XTAI';
         $from=FinMindHistoryFallback::DEPTH_FROM.'-01';$to=FinMindHistoryFallback::DEPTH_TO.'-31';
         $reference=app(TaiwanIssuerDividendEvidence::class)->inspect($identity,$from,$to,[]);
         return ['method'=>self::METHOD,'identity'=>$identity,'from'=>$from,'to'=>$to,
             'issuer_dividend_manifest_sha256'=>$reference['manifest_sha256'],
             'issuer_dividend_review_status'=>$reference['status'],
+            'research_calendar_reference'=>array_diff_key(app(FinMindTradingCalendar::class)->researchReference($owner),['rows'=>true]),
             'cost_assumptions'=>self::COSTS,'source'=>'FINMIND','scope'=>'EXPLORATORY_FIXED_SCOPE_NOT_MATCHED_PERFORMANCE_COMPARISON'];
     }
     private function sha(array $value):string{
@@ -45,13 +46,13 @@ final class TaiwanDepthResearchFeedback
         return null;
     }
     private function query(int $owner){
-        return DB::table(self::TABLE)->where(['user_id'=>$owner,'scope_sha256'=>$this->sha($this->scope())]);
+        return DB::table(self::TABLE)->where(['user_id'=>$owner,'scope_sha256'=>$this->sha($this->scope($owner))]);
     }
-    private function verify(object $row):array{
+    private function verify(int $owner,object $row):array{
         if(!is_string($row->payload)||strlen($row->payload)>65536||
             !hash_equals($row->payload_sha256,hash('sha256',$row->payload)))throw new \RuntimeException('II_DEPTH_FEEDBACK_INTEGRITY');
         $r=json_decode($row->payload,true,32,JSON_THROW_ON_ERROR);
-        if(($r['scope']??null)!==$this->scope()||$row->scope_sha256!==$this->sha($this->scope())||
+        if(($r['scope']??null)!==$this->scope($owner)||$row->scope_sha256!==$this->sha($this->scope($owner))||
             ($r['archive_manifest_sha256']??null)!==$row->manifest_sha256||($r['research_input_sha256']??null)!==$row->input_sha256||
             ($r['created_at']??null)!==$row->created_at||($r['flags']??null)!==$this->flags())
             throw new \RuntimeException('II_DEPTH_FEEDBACK_INTEGRITY');
@@ -66,9 +67,10 @@ final class TaiwanDepthResearchFeedback
         if(!Schema::hasTable(self::TABLE))return $this->response('SCHEMA_REQUIRED');
         $p=$this->plan($owner);
         if($gate=$this->gate($p))return $this->response($gate);
+        if(str_starts_with($this->scope($owner)['research_calendar_reference']['status'],'HOLD_'))return $this->response('HOLD_CALENDAR_REVIEW');
         $row=$this->query($owner)->where('manifest_sha256',$p['archive_manifest_sha256'])->first();
         if(!$row)return $this->response('RESEARCH_RECALCULATION_REQUIRED');
-        try{return $this->response('CURRENT_RESEARCH_RECEIPT',$row,$this->verify($row));}
+        try{return $this->response('CURRENT_RESEARCH_RECEIPT',$row,$this->verify($owner,$row));}
         catch(\RuntimeException|\JsonException){return $this->response('HOLD_RECEIPT_INTEGRITY');}
     }
 
@@ -80,24 +82,26 @@ final class TaiwanDepthResearchFeedback
         return Cache::lock('ii-twse-bulk-'.$owner,180)->block(2,function()use($owner){
             $p=$this->plan($owner);
             if($gate=$this->gate($p))return $this->response($gate);
+        if(str_starts_with($this->scope($owner)['research_calendar_reference']['status'],'HOLD_'))return $this->response('HOLD_CALENDAR_REVIEW');
             $manifest=$p['archive_manifest_sha256'];
             $old=$this->query($owner)->where('manifest_sha256',$manifest)->first();
             if($old){
-                try{return $this->response('UNCHANGED_RESEARCH_INPUT',$old,$this->verify($old));}
+                try{return $this->response('UNCHANGED_RESEARCH_INPUT',$old,$this->verify($owner,$old));}
                 catch(\RuntimeException|\JsonException){return $this->response('HOLD_RECEIPT_INTEGRITY');}
             }
             $prior=$this->query($owner)->orderByDesc('id')->first();
-            try{$previous=$prior?$this->verify($prior):null;}
+            try{$previous=$prior?$this->verify($owner,$prior):null;}
             catch(\RuntimeException|\JsonException){return $this->response('HOLD_RECEIPT_INTEGRITY');}
-            $scope=$this->scope();
+            $scope=$this->scope($owner);
             $r=app(UnifiedFactorResearch::class)->taiwanFinMindReplay($owner,$scope['from'],$scope['to'],self::COSTS);
             if($r['status']!=='EXPLORATORY_ARCHIVE_REPLAY'||$r['requests']!==0||$r['predictive_admitted']||
                 $r['trading_authorized']||$r['observations']!==$p['source_observations_verified']||
                 $r['issuer_dividend_evidence']['manifest_sha256']!==$scope['issuer_dividend_manifest_sha256']||
-                $r['issuer_dividend_evidence']['status']!==$scope['issuer_dividend_review_status'])
+                $r['issuer_dividend_evidence']['status']!==$scope['issuer_dividend_review_status']||
+                $r['research_calendar_reference']!==$scope['research_calendar_reference'])
                 return $this->response('HOLD_REPLAY_EVIDENCE');
             $after=$this->plan($owner);
-            if($this->gate($after)!==null||($after['archive_manifest_sha256']??null)!==$manifest)
+            if($this->gate($after)!==null||($after['archive_manifest_sha256']??null)!==$manifest||$this->scope($owner)!==$scope)
                 return $this->response('RESEARCH_INPUT_CHANGED_RETRY_LATER');
             $depth=$r['historical_depth_plan'];
             $horizons=[];
@@ -131,14 +135,15 @@ final class TaiwanDepthResearchFeedback
                 'largest_run_observations'=>$p['receipt_continuity']['largest_run_observations'],
                 'first_date'=>$r['first_date'],'last_date'=>$r['last_date'],'horizons'=>$horizons,
                 'issuer_dividend_evidence'=>array_intersect_key($r['issuer_dividend_evidence'],array_flip(['status','manifest_sha256','reviewed_on','known_event_dates','full_action_coverage_verified'])),
-                'known_action_window_diagnostics'=>$r['known_action_window_diagnostics'],'coverage_delta'=>$delta,'flags'=>$this->flags()];
+                'known_action_window_diagnostics'=>$r['known_action_window_diagnostics'],
+                'calendar_window_diagnostics'=>$r['calendar_window_diagnostics'],'coverage_delta'=>$delta,'flags'=>$this->flags()];
             $json=json_encode($payload,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
             if(strlen($json)>65536)throw new \RuntimeException('II_DEPTH_FEEDBACK_SIZE');
             DB::table(self::TABLE)->insertOrIgnore(['user_id'=>$owner,'scope_sha256'=>$this->sha($scope),'manifest_sha256'=>$manifest,
                 'input_sha256'=>$r['research_input_sha256'],'payload'=>$json,'payload_sha256'=>hash('sha256',$json),'created_at'=>$payload['created_at']]);
             $row=$this->query($owner)->where('manifest_sha256',$manifest)->first();
             if(!$row)throw new \RuntimeException('II_DEPTH_FEEDBACK_PERSIST');
-            return $this->response('RESEARCH_RECEIPT_STORED',$row,$this->verify($row));
+            return $this->response('RESEARCH_RECEIPT_STORED',$row,$this->verify($owner,$row));
         });
     }
 }

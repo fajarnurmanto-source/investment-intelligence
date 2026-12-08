@@ -80,6 +80,62 @@ final class FinMindTradingCalendar
             'calendar_observed_span_contains_requested_range'=>$first!==null&&$first<=$from&&$last>=$to,
             'calendar_complete_verified'=>false,'security_suspension_verified'=>false];
     }
+    /** Stable reference identity for research receipts; no acquisition. */
+    public function researchReference(int $owner):array{
+        $b=['status'=>'MISSING_LOCAL_CALENDAR','source_sha256'=>null,'observed_at'=>null,'first_date'=>null,'last_date'=>null,'rows'=>[]];
+        try{
+            $a=app(ExtendedMarketHistory::class)->read($owner,self::SOURCE,self::ID);
+            if(!$a)return $b;
+            if(!$a['temporal_observation_recorded'])return array_replace($b,['status'=>'HOLD_CALENDAR_LINEAGE']);
+            return ['status'=>'SOURCE_REPORTED_CALENDAR','source_sha256'=>$a['source_sha256'],'observed_at'=>$a['acquired_at'],
+                'first_date'=>$a['first_date'],'last_date'=>$a['last_date'],'rows'=>$a['rows']];
+        }catch(\RuntimeException|\JsonException){return array_replace($b,['status'=>'HOLD_SOURCE_INTEGRITY']);}
+    }
+    /** Audit original candidate windows without replacing existing price
+     * proxy results or treating a matching provider calendar as certification.
+     * Full feature-to-outcome interval must have exact reported session parity.
+     * Known actions are a separate veto; other windows are not certified clean. */
+    public static function researchWindows(array $reference,array $prices,array $knownActions,array $windows):array{
+        $b=['status'=>$reference['status'],'source_sha256'=>$reference['source_sha256'],'candidate_windows'=>count($windows),
+            'date_matched_windows'=>0,'unresolved_outcome_windows'=>0,'known_action_windows'=>0,
+            'outside_observed_calendar_span'=>0,'missing_reported_session_windows'=>0,
+            'unexpected_price_date_windows'=>0,'nonpositive_volume_windows'=>0,
+            'calendar_and_known_action_screened_matured_windows'=>0,
+            'calendar_complete_verified'=>false,'full_action_coverage_verified'=>false,
+            'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false];
+        if($reference['status']!=='SOURCE_REPORTED_CALENDAR')return $b;
+        $calendar=array_fill_keys(array_column($reference['rows'],'date'),true);
+        $byDate=array_column($prices,null,'date');
+        $days=array_keys($calendar);
+        $first=$reference['first_date'];$last=$reference['last_date'];
+        foreach($windows as $w){
+            $lo=$w['feature_start'];$hi=$w['end'];
+            $action=false;foreach($knownActions as $day)if($day>=$lo&&$day<=$hi){$action=true;break;}
+            $b['known_action_windows']+=(int)$action;
+            $matured=$w['y']!==null;
+            $b['unresolved_outcome_windows']+=(int)!$matured;
+            if($lo<$first||$hi>$last){$b['outside_observed_calendar_span']++;continue;}
+            $missing=false;$unexpected=false;$nonpositive=false;
+            foreach($days as $day){
+                if($day<$lo)continue;if($day>$hi)break;
+                if(!isset($byDate[$day]))$missing=true;
+            }
+            foreach($byDate as $day=>$p){
+                if($day<$lo)continue;if($day>$hi)break;
+                if(!isset($calendar[$day]))$unexpected=true;
+                if($p['volume']<=0||$p['close']<=0)$nonpositive=true;
+            }
+            $b['missing_reported_session_windows']+=(int)$missing;
+            $b['unexpected_price_date_windows']+=(int)$unexpected;
+            $b['nonpositive_volume_windows']+=(int)$nonpositive;
+            if(!$missing&&!$unexpected&&!$nonpositive){
+                $b['date_matched_windows']++;
+                if(!$action&&$matured)$b['calendar_and_known_action_screened_matured_windows']++;
+            }
+        }
+        $b['status']='RETROSPECTIVE_SESSION_SCREEN_NOT_MODEL_ADMISSION';
+        return $b;
+    }
     public function inspect(int $owner,string $identity,string $from,string $to):array{
         if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!in_array($identity,['2330@XTAI','2303@XTAI'],true)||
             !UnifiedHistoricalMarketData::date($from)||!UnifiedHistoricalMarketData::date($to)||

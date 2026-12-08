@@ -170,15 +170,34 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   self::assertSame($a['receipt_id'],$c['receipt']['coverage_delta']['prior_receipt_id']);
   self::assertFalse($c['predictive_admitted']);self::assertFalse($c['trading_authorized']);
   $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',2);
+  self::assertSame('MISSING_LOCAL_CALENDAR',$c['receipt']['scope']['research_calendar_reference']['status']);
+  $calendar=\App\Services\FinMindTradingCalendar::class;
+  $url=$calendar::spec($calendar::ID)['url'];
+  Http::fake([$url=>Http::response(['status'=>200,'data'=>[['date'=>'2009-11-02'],['date'=>'2009-12-02']]],200)]);
+  $aCal=app(\App\Services\ExtendedMarketHistory::class)->acquire($owner,$calendar::SOURCE,$calendar::ID);
+  self::assertSame('STORED',$aCal['status']);
+  self::assertSame('RESEARCH_RECALCULATION_REQUIRED',$f->status($owner)['status']);
+  $new=$f->refresh($owner);
+  self::assertSame('RESEARCH_RECEIPT_STORED',$new['status']);
+  self::assertSame($aCal['source_sha256'],$new['receipt']['scope']['research_calendar_reference']['source_sha256']);
+  self::assertNotSame($c['receipt']['research_input_sha256'],$new['receipt']['research_input_sha256']);
+  self::assertSame('RETROSPECTIVE_SESSION_SCREEN_NOT_MODEL_ADMISSION',$new['receipt']['calendar_window_diagnostics'][5]['status']);
+  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',3);
+  self::assertSame('UNCHANGED_RESEARCH_INPUT',$f->refresh($owner)['status']);
+  DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$calendar::SOURCE,'identity'=>$calendar::ID])->update(['source_url'=>$url.'&bad=1']);
+  self::assertSame('HOLD_CALENDAR_REVIEW',$f->status($owner)['status']);
+  self::assertSame('HOLD_CALENDAR_REVIEW',$f->refresh($owner)['status']);
+  DB::table('ii_market_history_evidence')->where(['user_id'=>$owner,'source'=>$calendar::SOURCE,'identity'=>$calendar::ID])->update(['source_url'=>$url]);
+  $c=$new;
   DB::table('ii_taiwan_depth_research_receipts')->where('id',$c['receipt_id'])->update(['payload'=>'{}']);
   self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->status($owner)['status']);
   self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->refresh($owner)['status']);
-  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',2);
+  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',3);
   DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'month'=>'2009-11'])->update(['source_sha256'=>str_repeat('0',64)]);
   self::assertSame('HOLD_ARCHIVE_REVIEW',$f->refresh($owner)['status']);
   app(TwseResearchContinuity::class)->disable($owner);
   self::assertSame('DISABLED',$f->refresh($owner)['status']);
-  Http::assertNothingSent();$this->travelBack();
+  Http::assertSentCount(1);$this->travelBack();
  }
  public function test_bounded_companion_matches_verified_anchor_and_respects_watchlist_removal():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$w=app(GlobalResearchWarehouse::class);

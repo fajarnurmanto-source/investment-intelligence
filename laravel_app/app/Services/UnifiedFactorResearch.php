@@ -482,8 +482,11 @@ final class UnifiedFactorResearch
         // archive is still verified on every current read.
         $issuer=app(TaiwanIssuerDividendEvidence::class);
         $issuerEvents=$issuer->inspect($identity,$from,$to,$rows);
-        $base['research_input_sha256']=hash('sha256',json_encode(['II_FINMIND_DEPTH_REPLAY_INPUT_V2',
-            $identity,$from,$to,$costs,$rows,$issuerEvents],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
+        $calendar=app(FinMindTradingCalendar::class)->researchReference($owner);
+        $calendarIdentity=array_diff_key($calendar,['rows'=>true]);
+        $base['research_calendar_reference']=$calendarIdentity;
+        $base['research_input_sha256']=hash('sha256',json_encode(['II_FINMIND_DEPTH_REPLAY_INPUT_V3',
+            $identity,$from,$to,$costs,$rows,$issuerEvents,$calendarIdentity],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
         // No relaxation for unknown exchange closures; gaps and nonpositive
         // volume remain explicit holds. No inferred corporate actions.
         $panel=$this->historicalSecRows($rows,[]);
@@ -491,14 +494,15 @@ final class UnifiedFactorResearch
         $horizons=$this->pinnedHorizonDiagnostics($rows,[],$costs);
         $depth=app(HistoricalDepthPlanner::class)->plan($identity,$base['price_basis'],$base['first_date'],$base['last_date'],
             array_merge([$fixed],array_column($horizons['horizons'],'fixed_rule_research')));
-        $actionWindows=[];
+        $actionWindows=[];$calendarWindows=[];
         foreach([5,10,20,60] as $h){
             $windows=$h===5?$panel:$this->historicalSecRows($rows,[],[],$h);
             $actionWindows[$h]=$issuer->windowDiagnostics($windows['rows'],$issuerEvents['known_event_dates']);
+            $calendarWindows[$h]=FinMindTradingCalendar::researchWindows($calendar,$rows,$issuerEvents['known_event_dates'],$windows['rows']);
         }
         $report=['status'=>'EXPLORATORY_ARCHIVE_REPLAY','fixed_rule_research'=>$fixed,'horizon_diagnostics'=>$horizons,
             'historical_depth_plan'=>$depth,'issuer_dividend_evidence'=>$issuerEvents,
-            'known_action_window_diagnostics'=>$actionWindows]+$base;
+            'known_action_window_diagnostics'=>$actionWindows,'calendar_window_diagnostics'=>$calendarWindows]+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }
 
