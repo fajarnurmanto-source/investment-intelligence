@@ -539,10 +539,12 @@ if(getenv('II_PROBE_FINMIND_DISTRIBUTION_REFERENCE')==='true'&&
     else{
         $s=app(\App\Services\FinMindDistributionReference::class);
         $source=\App\Services\FinMindDistributionReference::SOURCE;$key=\App\Services\FinMindDistributionReference::ID;
-        $a=$archive->acquire($owner,$source,$key);
+        // ExtendedMarketHistory is the immutable source archive for this
+        // adapter, not OfficialMarketReferenceArchive used by TWSE sources.
+        $a=$history->acquire($owner,$source,$key);
         if($a['status']!=='STORED')$receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason','failure_stage','http_status'])));
         else{
-            $r=$s->inspect($owner);$reuse=$archive->acquire($owner,$source,$key);
+            $r=$s->inspect($owner);$reuse=$history->acquire($owner,$source,$key);
             if($a['requests']!==1||$reuse['status']!=='ALREADY_STORED'||$reuse['requests']!==0||
                 $r['source_sha256']!==$a['source_sha256']||$r['requests']!==0||$r!==$s->inspect($owner)||
                 $r['price_basis_verified']||$r['total_return_verified']||$r['trading_authorized'])
