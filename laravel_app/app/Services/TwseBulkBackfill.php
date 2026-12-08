@@ -82,7 +82,7 @@ final class TwseBulkBackfill
    // priorities. Only plan older history once those due jobs are served.
    $depthActive=$priority!==null&&$priority['codes'][0]===FinMindHistoryFallback::DEPTH_CODE&&
     FinMindHistoryFallback::depthEnabled($owner)&&FinMindHistoryFallback::depthScope('2330','2009-12');
-   $depthPriority=[];
+   $depthPriority=[];$companionMonths=[];
    if($depthActive){
     $recent=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])
       ->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))
@@ -99,16 +99,26 @@ final class TwseBulkBackfill
      }
      // On integrity/terminal hold, pause the entire earlier-history slice.
      if(in_array($plan['status'],['HOLD_ARCHIVE_REVIEW','HOLD_CURRENT_IDENTITY','DISABLED'],true))$depthActive=false;
+     if($depthActive&&!FinMindDatedRecovery::providerStop()){
+      $companion=app(TaiwanCompanionBackfill::class)->plan($owner);
+      if($companion['status']==='COMPANION_MONTH_MISSING'){
+       DB::table('ii_twse_bulk_jobs')->insertOrIgnore(['user_id'=>$owner,'code'=>TaiwanCompanionBackfill::CODE,'month'=>$companion['next_month'],'status'=>'QUEUED','updated_at'=>now('UTC')]);
+       $companion=app(TaiwanCompanionBackfill::class)->plan($owner);
+      }
+      $companionMonths=$companion['eligible_pending_months'];
+     }
     }
    }
-   if($depthActive&&FinMindDatedRecovery::providerStop())$depthActive=false;
+   if($depthActive&&FinMindDatedRecovery::providerStop()){$depthActive=false;$companionMonths=[];}
    $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
-   $jobs->where(function($q)use($depthActive){
+   $jobs->where(function($q)use($depthActive,$companionMonths){
     $q->where('month','>=','2010-01');
     if($depthActive)$q->orWhere(fn($x)=>$x->where('code',FinMindHistoryFallback::DEPTH_CODE)->whereBetween('month',[FinMindHistoryFallback::DEPTH_FROM,FinMindHistoryFallback::DEPTH_TO]));
+    if($companionMonths)$q->orWhere(fn($x)=>$x->where('code',TaiwanCompanionBackfill::CODE)->whereIn('month',$companionMonths));
    });
    if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
    if($priority!==null&&$priority['release_months']!==null)$jobs->orderByRaw('CASE WHEN code = ? AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',['2330',...$priority['release_months']]);
+   if($companionMonths)$jobs->orderByRaw("CASE WHEN code = '2303' AND month < '2010-01' THEN 0 ELSE 1 END");
    if($depthActive){
     $jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN 0 ELSE 1 END");
     if($depthPriority){

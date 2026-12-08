@@ -14,7 +14,7 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
   $u=User::factory()->create(['ii_research_role'=>'analyst']);
   DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
-  $rows=[];foreach(['2330','0050'] as $code)$rows[]=['Date'=>'20261208','Code'=>$code,'Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000'];
+  $rows=[];foreach(['2330','0050','2303'] as $code)$rows[]=['Date'=>'20261208','Code'=>$code,'Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000'];
   app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
   return $u->id;
  }
@@ -64,6 +64,38 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
   app(TwseResearchContinuity::class)->disable($owner);
   self::assertSame('DISABLED',$f->refresh($owner)['status']);
   Http::assertNothingSent();$this->travelBack();
+ }
+ public function test_bounded_companion_matches_verified_anchor_and_respects_watchlist_removal():void{
+  $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$w=app(GlobalResearchWarehouse::class);
+  $c=app(\App\Services\TaiwanCompanionBackfill::class);$policy=new ZeroCostAcquisitionPolicy();
+  $q->enable($owner,true);app(TwseResearchContinuity::class)->enable($owner,'2330@XTAI','0050@XTAI');
+  $this->receipt($owner,'2009-12');$this->receipt($owner,'2008-12');
+  self::assertSame('DISABLED',$c->plan($owner)['status']);
+  $w->watch($owner,'2303@XTAI',true);
+  self::assertSame('2009-12',$c->plan($owner)['next_month']);
+  $url=FinMindHistoryFallback::monthlyUrl('2303','2009-12');
+  try{$policy->assertAllowed(new Request('GET',$url));self::fail('unqueued companion');}
+  catch(\RuntimeException $e){self::assertSame('II_ZERO_COST_PROVIDER_UNVERIFIED',$e->getMessage());}
+  $q->seed($owner,'2026-08','2026-11',2,['2330','0050']);
+  $q->seed($owner,'2024-12','2026-11',1,['2330']);
+  DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->update(['status'=>'OFFICIAL_STORED']);
+  Http::preventStrayRequests();Http::fake([$url=>Http::response(['status'=>200,'data'=>[
+   ['date'=>'2009-12-02','stock_id'=>'2303','open'=>10,'max'=>11,'min'=>9,'close'=>10,'Trading_Volume'=>1000]
+  ]],200)]);
+  $r=$q->tick($owner);self::assertSame('2303',$r['code']);self::assertSame('2009-12',$r['month']);
+  self::assertSame('ALTERNATIVE_STORED',$r['status']);self::assertSame(1,$r['requests']);
+  $p=$c->plan($owner);self::assertSame(1,$p['paired_receipt_months']);self::assertSame(1,$p['shared_observed_dates']);
+  self::assertSame('AVAILABLE_ANCHOR_MONTHS_PAIRED_NOT_CALENDAR_VERIFIED',$p['status']);
+  self::assertFalse($p['price_basis_verified']);self::assertFalse($p['predictive_admitted']);
+  $this->receipt($owner,'2009-11');
+  self::assertSame('2009-11',$c->plan($owner)['next_month']);
+  DB::table('ii_twse_bulk_jobs')->insert(['user_id'=>$owner,'code'=>'2303','month'=>'2009-11','status'=>'RUNNING','updated_at'=>now()]);
+  self::assertTrue($c->dispatchAllowed($owner,'2303','2009-11'));
+  $w->watch($owner,'2303@XTAI',false);
+  self::assertFalse($c->dispatchAllowed($owner,'2303','2009-11'));
+  self::assertSame('DISABLED',$c->plan($owner)['status']);
+  self::assertFalse($c->dispatchAllowed($owner,'2303','2008-12'));
+  Http::assertSentCount(1);$this->travelBack();
  }
  public function test_bounded_missing_interval_seed_and_source_only_dispatch():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$planner=app(HistoricalDepthPlanner::class);

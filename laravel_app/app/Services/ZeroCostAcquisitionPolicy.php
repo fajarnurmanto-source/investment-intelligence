@@ -61,6 +61,13 @@ class ZeroCostAcquisitionPolicy
             throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
         }
         if ((string)$uri===FinMindHistoryFallback::monthlyUrl('2303','2009-12')&&FinMindHistoryFallback::universePilot('2303','2009-12')) return;
+        if($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&
+            preg_match('/^dataset=TaiwanStockPrice&data_id=(2303)&start_date=(2009-[0-9]{2})-01&end_date=\2-([0-9]{2})$/D',$query,$companion)&&
+            TaiwanCompanionBackfill::scope($companion[1],$companion[2])&&
+            (string)$uri===FinMindHistoryFallback::monthlyUrl($companion[1],$companion[2])){
+            $owner=(int)\Illuminate\Support\Facades\DB::table('ii_market_feed_settings')->value('user_id');
+            if($owner>0&&app(TaiwanCompanionBackfill::class)->dispatchAllowed($owner,$companion[1],$companion[2]))return;
+        }
         if ((string)$uri===FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id=2330&start_date=2009-12-01&end_date=2009-12-31'
             &&FinMindHistoryFallback::pre2010Pilot('2330','2009-12')) return;
         if ($host==='api.finmindtrade.com'&&$path==='/api/v4/data'&&

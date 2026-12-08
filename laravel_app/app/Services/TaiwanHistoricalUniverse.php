@@ -28,7 +28,8 @@ final class TaiwanHistoricalUniverse
             'scope'=>'CURRENT_SURVIVOR_CANDIDATES_SINGLE_SOURCE_REPORTED_PRICES_NOT_TRAINING_PANEL',
             'reviewed_on'=>self::REVIEWED_ON,'source'=>'FINMIND','candidates'=>[],'pairs'=>[],
             'all_candidate_shared_dates'=>null,'candidate_count'=>count(self::CANDIDATES),
-            'source_archive_candidates'=>0,'new_production_dispatch_allowed'=>false]+$flags;
+            'source_archive_candidates'=>0,'new_production_dispatch_allowed'=>false,
+            'bounded_companion_plan'=>app(TaiwanCompanionBackfill::class)->plan($owner)]+$flags;
         if(now('UTC')->toDateString()<self::REVIEWED_ON)return ['status'=>'NOT_YET_REVIEWED']+$base;
         $known=array_column(app(GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity');
         $reader=app(TaiwanLocalHistory::class);$dates=[];$available=0;$hold=false;
@@ -37,7 +38,8 @@ final class TaiwanHistoricalUniverse
             $item=['identity'=>$id,'current_snapshot_member'=>in_array($id,$known,true),
                 'listing_evidence_status'=>'ISSUER_REPORTED_LISTING_DATE_NOT_CONTINUITY',
                 'source_observations'=>0,'observed_receipt_months'=>0,'first_date'=>null,'last_date'=>null,
-                'source_hashes'=>[],'locally_observed_at'=>null,'production_depth_scope'=>$code===FinMindHistoryFallback::DEPTH_CODE]+$meta;
+                'source_hashes'=>[],'locally_observed_at'=>null,'production_depth_scope'=>$code===FinMindHistoryFallback::DEPTH_CODE,
+                'bounded_companion_scope'=>$code===TaiwanCompanionBackfill::CODE]+$meta;
             if(!$item['current_snapshot_member']){
                 $base['candidates'][$id]=['status'=>'HOLD_CURRENT_IDENTITY']+$item;$hold=true;continue;
             }
