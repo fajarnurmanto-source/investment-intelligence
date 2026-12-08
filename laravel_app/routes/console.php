@@ -228,7 +228,7 @@ Artisan::command('ii:mh-raw {action : acquire|read} {--user=}',function(){
  }catch(\Throwable){$this->error('II_MH_RAW_FAILED');return 1;}
 })->purpose('Free keyless raw US equity price pilot, local research only');
 
-Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|net-holding|taiwan-basis-review|taiwan-depth-universe|taiwan-lifecycle-universe|taiwan-matched-panel|monthly-rejections|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--month=}',function(){
+Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked-bulk|action-review|net-holding|taiwan-basis-review|taiwan-depth-universe|taiwan-lifecycle-universe|taiwan-matched-panel|taiwan-historical-context|monthly-rejections|reference|calendar|universe} {--user=} {--identity=} {--from=} {--to=} {--reference=} {--as-of=} {--source=FRED} {--personal-research} {--buy-bps=} {--sell-bps=} {--dividend-tax-pct=} {--month=}',function(){
  try {
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_HISTORY_OWNER');
@@ -241,6 +241,7 @@ Artisan::command('ii:historical-data {action : inventory|read|cross-asset|linked
    'action-review'=>$s->actionReview($owner,(string)$this->option('identity'),(string)$this->option('from'),(string)$this->option('to'),$this->option('as-of')),
    'monthly-rejections'=>app(\App\Services\MonthlySourceRejectionEvidence::class)->inspect($owner,(string)$this->option('source'),(string)$this->option('identity'),(string)$this->option('month')),
    'taiwan-lifecycle-universe'=>app(\App\Services\TaiwanHistoricalLifecycleUniverse::class)->inspect($owner,$this->option('from')??'1999-01-01',$this->option('to')??'2009-12-31',$this->option('as-of')),
+   'taiwan-historical-context'=>app(\App\Services\TaiwanHistoricalResearchContext::class)->inspect($owner),
    'taiwan-matched-panel'=>app(\App\Services\TaiwanMatchedHistoricalPanel::class)->inspect($owner),
    'taiwan-depth-universe'=>app(\App\Services\TaiwanHistoricalUniverse::class)->inspect($owner,$this->option('from')??'1999-01-01',$this->option('to')??'2009-12-31'),
    'taiwan-basis-review'=>app(\App\Services\TaiwanMonthlyBasisReview::class)->inspect($owner,(string)$this->option('identity'),(string)$this->option('month')),

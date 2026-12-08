@@ -30,6 +30,39 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
                 'observations'=>count($rows),'updated_at'=>now('UTC')->toDateTimeString()]);
         }
     }
+    public function test_context_uses_strict_reported_release_date_and_macro_never_admitted():void{
+        $owner=$this->owner();Http::preventStrayRequests();Http::fake();
+        $s=app(\App\Services\TaiwanHistoricalResearchContext::class);
+        self::assertSame('DISABLED',$s->inspect($owner)['status']);
+        $before=$s->releaseContext('2009-10-09');
+        self::assertCount(1,$before['records']);self::assertSame('2009-08-31',$before['records'][0]['period_end']);
+        self::assertSame(1,$before['same_day_excluded']);
+        $after=$s->releaseContext('2009-10-12');
+        self::assertSame('2009-09-30',$after['records'][0]['period_end']);self::assertSame(28940,$after['records'][0]['revenue_twd_million']);
+        $q=$s->releaseContext('2009-10-30');
+        self::assertCount(3,$q['records']);
+        $quarters=array_values(array_filter($q['records'],fn($r)=>$r['kind']==='QUARTER_RESULT'));
+        self::assertSame(['UNCONSOLIDATED','CONSOLIDATED'],array_column($quarters,'basis'));
+        self::assertFalse($q['cross_issuer_accounting_basis_compatible']);
+        self::assertFalse($q['original_publication_vintage_verified']);
+        self::assertSame('2009-09-30',array_values(array_filter($s->releaseContext('2009-11-10')['records'],fn($r)=>$r['kind']==='MONTHLY_REVENUE'))[0]['period_end']);
+        self::assertSame('2009-10-31',array_values(array_filter($s->releaseContext('2009-11-11')['records'],fn($r)=>$r['kind']==='MONTHLY_REVENUE'))[0]['period_end']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        $dates=['2009-10-09','2009-10-12','2009-10-28','2009-10-29','2009-10-30'];
+        $this->store($owner,'2330',$dates);$this->store($owner,'2303',$dates);
+        DB::transaction(fn()=>app(\App\Services\ExtendedMarketHistory::class)->storeMacroObservation($owner,'FEDFUNDS',
+            "observation_date,FEDFUNDS\n2009-10-01,0.12\n2009-11-01,0.12\n"));
+        $r=$s->inspect($owner);
+        self::assertSame('CONTEXT_COVERAGE_RESEARCH_ONLY',$r['status']);self::assertSame(5,$r['aligned_anchor_dates']);
+        self::assertSame(2,$r['fundamental']['both_issuers_any_reported_release_context']);
+        self::assertSame(0,$r['fundamental']['locally_observed_before_historical_anchor']);
+        self::assertSame(1,$r['macro']['FEDFUNDS']['matching_anchor_dates_or_months']);
+        self::assertSame(0,$r['macro']['FEDFUNDS']['eligible_historical_feature_dates']);
+        self::assertSame('NO_LOCAL_SERIES',$r['macro']['DEXTAUS']['status']);
+        self::assertFalse($r['model_training_admitted']);self::assertSame($r,$s->inspect($owner));
+        $this->artisan('ii:historical-data taiwan-historical-context --user='.$owner)->assertExitCode(0);
+        Http::assertNothingSent();$this->travelBack();
+    }
     public function test_independent_panel_receipt_reuse_and_companion_only_change():void{
         $owner=$this->owner();Http::fake();app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
         $f=app(\App\Services\TaiwanMatchedPanelFeedback::class);$depth=app(\App\Services\TaiwanDepthResearchFeedback::class);
