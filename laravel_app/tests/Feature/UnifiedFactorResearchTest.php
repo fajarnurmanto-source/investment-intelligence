@@ -214,4 +214,35 @@ final class UnifiedFactorResearchTest extends TestCase {
   self::assertFalse($v['total_return_verified']);$rows[2]['volume']=0;
   self::assertNull($m->invoke($s,$rows,$common,$by,['buy_bps'=>10,'sell_bps'=>30])['net_price_proxy_pct']);
  }
+
+ public function test_fixed_horizons_preserve_default_panel_and_do_not_overlap_or_reduce_minimum():void{
+  $s=app(UnifiedFactorResearch::class);$panel=new \ReflectionMethod($s,'historicalSecRows');
+  $study=new \ReflectionMethod($s,'pinnedHorizonDiagnostics');
+  $rows=[];$d=new \DateTimeImmutable('2020-01-01');
+  while(count($rows)<1000){
+   if((int)$d->format('N')<=5){$i=count($rows);$price=100+$i*.02+sin($i/7)*2;
+    $rows[]=['date'=>$d->format('Y-m-d'),'close'=>$price,'volume'=>100,'source_sha256'=>str_repeat('a',64)];}
+   $d=$d->modify('+1 day');
+  }
+  self::assertSame($panel->invoke($s,$rows,[]),$panel->invoke($s,$rows,[],[],5));
+  foreach([10,20,60] as $h){
+   $v=$panel->invoke($s,$rows,[],[],$h);
+   self::assertSame(intdiv(979,$h),$v['candidate_windows']);
+   self::assertSame($rows[21]['date'],$v['rows'][0]['entry']);self::assertSame($rows[20+$h]['date'],$v['rows'][0]['end']);
+   self::assertSame($rows[21+$h]['date'],$v['rows'][1]['entry']);
+   self::assertEqualsWithDelta(100*($rows[20+$h]['close']/$rows[21]['close']-1),$v['rows'][0]['y'],1e-10);
+  }
+  $v=$study->invoke($s,$rows,[],['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertSame([10,20,60],array_column($v['horizons'],'horizon_observations'));
+  self::assertSame('EXPLORATORY_MATCHED_REPLAY',$v['horizons'][0]['status']);
+  self::assertSame('INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',$v['horizons'][1]['status']);
+  self::assertSame(0,$v['horizons'][2]['forecast_windows']);
+  self::assertNull($v['horizons'][2]['strict_methods']['ALWAYS']['compounded_price_proxy_net_pct']);
+  self::assertSame('INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',$v['horizons'][2]['status']);
+  foreach($v['horizons'] as $h){
+   self::assertSame(40,$h['minimum_training']);self::assertFalse($h['predictive_admitted']);
+   self::assertSame($h['adaptive_diagnostics']['ready_windows'],$h['adaptive_diagnostics']['risk_adjusted_challenger']['selection_ready_windows']);
+  }
+  self::assertSame(0,$v['requests']);
+ }
 }

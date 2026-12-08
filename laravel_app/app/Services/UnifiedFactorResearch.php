@@ -339,7 +339,8 @@ final class UnifiedFactorResearch
     }
     /** Reconstructed panel on a single source's observed dates. A later
      * archive is not original vintage. Next close is a price proxy, not a fill. */
-    private function historicalSecRows(array $prices,array $filings,array $closedDays=[]):array{
+    private function historicalSecRows(array $prices,array $filings,array $closedDays=[],int $horizon=5):array{
+        if(!in_array($horizon,[5,10,20,60],true))throw new \InvalidArgumentException('II_HISTORICAL_REPLAY_HORIZON');
         $rows=[];$n=count($prices);$skipped=0;$unresolved=0;
         $valid=function(int $lo,int $hi)use($prices,$closedDays):bool{
             for($j=$lo;$j<=$hi;$j++){
@@ -348,9 +349,9 @@ final class UnifiedFactorResearch
             }
             return true;
         };
-        for($i=20;$i+5<$n;$i+=5){
+        for($i=20;$i+$horizon<$n;$i+=$horizon){
             if(!$valid($i-20,$i)){$skipped++;continue;}
-            $date=$prices[$i]['date'];$end=$prices[$i+5]['date'];$entry=$prices[$i+1]['date'];
+            $date=$prices[$i]['date'];$end=$prices[$i+$horizon]['date'];$entry=$prices[$i+1]['date'];
             $changes=[];for($j=$i-19;$j<=$i;$j++)$changes[]=100*($prices[$j]['close']/$prices[$j-1]['close']-1);
             $mu=array_sum($changes)/20;
             $q=$this->historicalFilingAt($filings,$date,'QUARTER_DURATION',180);
@@ -362,19 +363,19 @@ final class UnifiedFactorResearch
                 'quarter_income_assets'=>$this->finite($q['factors']['income_assets_pct']??null),
                 'annual_margin'=>$this->finite($a['factors']['net_margin_pct']??null),
                 'annual_cashflow_margin'=>$this->finite($a['factors']['ocf_margin_pct']??null)];
-            $known=$valid($i,$i+5);if(!$known)$unresolved++;
-            $lineage=['anchor'=>$prices[$i]['source_sha256'],'entry'=>$prices[$i+1]['source_sha256'],'exit'=>$prices[$i+5]['source_sha256'],
+            $known=$valid($i,$i+$horizon);if(!$known)$unresolved++;
+            $lineage=['anchor'=>$prices[$i]['source_sha256'],'entry'=>$prices[$i+1]['source_sha256'],'exit'=>$prices[$i+$horizon]['source_sha256'],
                 'quarter'=>$q?array_intersect_key($q,array_flip(['accession','filed','period_end','period_version_number'])):null,
                 'annual'=>$a?array_intersect_key($a,array_flip(['accession','filed','period_end','period_version_number'])):null];
             // Only synthetic chronology for reconstructed outcomes. Do not
             // write these into the prospective ledger or PIT feature store.
             $rows[]=['date'=>$date,'entry'=>$entry,'end'=>$end,'x'=>$x,'lineage'=>$lineage,
                 'issue_sha256'=>hash('sha256',json_encode([$date,$entry,$end,$x,$lineage],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
-                'y'=>$known?100*($prices[$i+5]['close']/$prices[$i+1]['close']-1):null,
+                'y'=>$known?100*($prices[$i+$horizon]['close']/$prices[$i+1]['close']-1):null,
                 'mature_at'=>$known?$end.' 23:59:59':null];
         }
         return ['rows'=>$rows,'skipped_feature_windows'=>$skipped,'unresolved_outcome_windows'=>$unresolved,
-            'candidate_windows'=>max(0,intdiv(max(0,$n-21),5))];
+            'candidate_windows'=>max(0,intdiv(max(0,$n-21),$horizon))];
     }
     private function historicalProfitMetrics(array $family,array $costs):array{
         $records=$family['records'];$methods=['CASH','ALWAYS','MEAN','TECH_OLS','TECH_RIDGE','EXTENDED_OLS','EXTENDED_RIDGE'];
@@ -640,6 +641,7 @@ final class UnifiedFactorResearch
             'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
             'adaptive_diagnostics'=>$adaptive,
             'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($rows,$common,$by,$costs),
+            'horizon_diagnostics'=>$reconcileNonTrading?$this->pinnedHorizonDiagnostics($rows,$closures['days'],$costs):null,
             'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
                 'excluded_unknown_outcomes'=>count($common)-count($resolved),
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
@@ -653,6 +655,42 @@ final class UnifiedFactorResearch
             'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
             'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
             'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Fixed alternative horizons, independent panels and training.
+     * Do not rank horizons by terminal wealth: their eligible dates, cash
+     * exposure, effective costs and training sample sizes differ. */
+    private function pinnedHorizonDiagnostics(array $rows,array $closedDays,array $costs):array{
+        $out=[];
+        foreach([10,20,60] as $horizon){
+            $panel=$this->historicalSecRows($rows,[],$closedDays,$horizon);
+            $family=$this->replayFamily($panel['rows'],[],self::HISTORICAL_TECH);
+            $by=array_column($panel['rows'],null,'issue_sha256');
+            $common=array_values(array_filter($family['records'],fn($r)=>$this->finite($r['predictions']['MEAN'])!==null&&$this->finite($r['predictions']['TECH_RIDGE'])!==null));
+            $resolved=array_values(array_filter($common,fn($r)=>$r['actual']!==null));
+            $status=count($resolved)>=self::MIN_TRAIN?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_EVALUATION_SAMPLE';
+            $a=$this->pinnedAdaptiveReplay($common,$by,$costs);
+            $out[]=['horizon_observations'=>$horizon,'status'=>$status,
+                'target'=>'NEXT_OBSERVED_CLOSE_TO_HORIZON_OBSERVED_CLOSE_PRICE_PROXY',
+                'candidate_windows'=>$panel['candidate_windows'],'skipped_feature_windows'=>$panel['skipped_feature_windows'],
+                'unresolved_outcome_windows'=>$panel['unresolved_outcome_windows'],
+                'minimum_training'=>self::MIN_TRAIN,'minimum_matched_evaluation'=>self::MIN_TRAIN,
+                'forecast_windows'=>count($common),'matured_windows'=>count($resolved),
+                'first_anchor'=>$common[0]['date']??null,'last_anchor'=>$common?$common[array_key_last($common)]['date']:null,
+                'forecast_metrics'=>$family['metrics'],
+                'strict_methods'=>$this->pinnedPolicyMetrics($common,$by,$costs),
+                'resolved_only_methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs),
+                'adaptive_diagnostics'=>['ready_windows'=>$a['selection_ready_windows'],'warmup_windows'=>$a['warmup_windows'],
+                    'held_training_unknown_windows'=>$a['held_training_unknown_windows'],
+                    'status'=>$a['strict']['adaptive']['resolved_windows']>=self::MIN_TRAIN?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',
+                    'selection_sha256'=>$a['selection_sha256'],'strict'=>$a['strict'],'resolved_only'=>$a['resolved_only'],
+                    'risk_adjusted_challenger'=>$a['risk_adjusted_challenger']],
+                'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($rows,$common,$by,$costs),
+                'predictive_admitted'=>false,'trading_authorized'=>false];
+        }
+        return ['contract'=>'II_PINNED_FIXED_HORIZONS_V1','scope'=>'SEPARATE_NONOVERLAPPING_PANELS_POST_HOC_EXPLORATION_NO_HORIZON_SELECTION',
+            'baseline_horizon_observations'=>5,'cost_assumptions'=>$costs,'horizons'=>$out,'calendar_verified'=>false,
+            'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
     /** Separate continuous holding proxy, not a matched repeated-trade
