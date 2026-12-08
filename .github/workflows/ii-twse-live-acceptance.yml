@@ -56,9 +56,9 @@ jobs:
       QUEUE_CONNECTION: sync
       II_PROBE_BLS_ARCHIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_bls_archive }}
       II_PROBE_ECB_CNY: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_ecb_cny }}
-      # One initial PR checkpoint only (93 existing commits + this commit).
-      # Further revisions and reruns do not repeat; explicit dispatch is separate.
-      II_PROBE_FINMIND_PRE2010: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 94 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_pre2010) }}
+      # Initial checkpoint 94 stopped at TWSE DNS before the FinMind pilot.
+      # Permit one successor checkpoint only; no automatic repeat thereafter.
+      II_PROBE_FINMIND_PRE2010: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 95 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_pre2010) }}
       II_PROBE_FINMIND_REVENUE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_revenue }}
       II_PROBE_FINMIND_DATED: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_finmind_dated }}
       II_PROBE_REVENUE_CALENDAR: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_revenue_calendar }}
