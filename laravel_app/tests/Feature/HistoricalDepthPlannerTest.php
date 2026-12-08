@@ -11,6 +11,7 @@ use Tests\TestCase;
 
 final class HistoricalDepthPlannerTest extends TestCase
 {
+    use \Illuminate\Foundation\Testing\RefreshDatabase;
     private function study(int $h,int $n):array {
         return ['horizon_observations'=>$h,'matured_windows'=>16,'unknown_outcome_windows'=>1,
             'sample_capacity'=>['available_observations'=>$n,'optimistic_min_observations_fitted'=>21+81*$h,

@@ -5,6 +5,54 @@ namespace App\Services;
  * no HTTP, no queue writes, no change to training or admission thresholds. */
 final class HistoricalDepthPlanner
 {
+    /** SQLMesh-inspired interval subtraction, implemented natively for the
+     * existing durable monthly jobs. Coverage means a verified source
+     * receipt, not a complete exchange month or an independent sample. */
+    public function taiwanArchivePlan(int $owner):array
+    {
+        $flags=['requests'=>0,'queue_writes'=>0,'calendar_verified'=>false,'historical_identity_verified'=>false,
+            'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
+        if(!FinMindHistoryFallback::depthEnabled($owner)||!FinMindHistoryFallback::depthScope('2330','2009-12'))
+            return ['status'=>'DISABLED','next_months'=>[]]+$flags;
+        $code=FinMindHistoryFallback::DEPTH_CODE;
+        $identity=$code.'@XTAI';
+        if(!in_array($identity,array_column(app(GlobalResearchWarehouse::class)->latestTaiwan($owner)['rows'],'identity'),true))
+            return ['status'=>'HOLD_CURRENT_IDENTITY','next_months'=>[]]+$flags;
+        $from=FinMindHistoryFallback::DEPTH_FROM;$to=FinMindHistoryFallback::DEPTH_TO;
+        $scope=['user_id'=>$owner,'code'=>$code];
+        $jobs=\Illuminate\Support\Facades\DB::table('ii_twse_bulk_jobs')->where($scope)->whereBetween('month',[$from,$to])->pluck('status','month')->all();
+        $covered=[];$bad=[];$observations=0;
+        $source=app(FinMindHistoryFallback::class);
+        foreach(\Illuminate\Support\Facades\DB::table('ii_finmind_history_receipts')->where($scope+['status'=>'STORED'])->whereBetween('month',[$from,$to])->orderBy('month')->cursor() as $r){
+            try{$rows=$source->verifiedReceipt($r,$code,$r->month);$covered[$r->month]=count($rows);$observations+=count($rows);}
+            catch(\Throwable){$bad[]=$r->month;}
+        }
+        $missing=[];$intervals=[];$open=null;$held=[];$pending=[];
+        for($m=new \DateTimeImmutable($from.'-01');$m->format('Y-m')<=$to;$m=$m->modify('+1 month')){
+            $month=$m->format('Y-m');
+            if(isset($covered[$month])){
+                if($open!==null){$intervals[]=$open;$open=null;}
+                continue;
+            }
+            if($open===null)$open=['from'=>$month,'to'=>$month];else $open['to']=$month;
+            if(in_array($month,$bad,true)||in_array($jobs[$month]??null,['NEEDS_REVIEW','ALTERNATIVE_STORED','OFFICIAL_STORED'],true))$held[]=$month;
+            elseif(isset($jobs[$month]))$pending[]=$month;
+            else $missing[]=$month;
+        }
+        if($open!==null)$intervals[]=$open;
+        // Newest missing intervals first, bounded six queued at a time.
+        // Never reset a terminal job or redownload a verified receipt.
+        rsort($missing,SORT_STRING);
+        $next=(!$held&&!$bad&&!$pending)?array_slice($missing,0,6):[];
+        $status=$held||$bad?'HOLD_ARCHIVE_REVIEW':($pending?'JOBS_PENDING':($next?'MISSING_INTERVALS':'SOURCE_RECEIPTS_COMPLETE_NOT_CALENDAR_VERIFIED'));
+        return ['status'=>$status,'identity'=>$identity,'source'=>'FINMIND','scope_from'=>$from,'scope_to'=>$to,
+            'issuer_listing_reference'=>'https://investor.cld.tsmc.com/english/faq','issuer_reported_listing_date'=>'1994-09-05',
+            'source_receipts_verified'=>count($covered),'source_observations_verified'=>$observations,
+            'missing_intervals'=>$intervals,'held_months'=>$held,'corrupt_months'=>$bad,'pending_months'=>$pending,
+            'unqueued_months'=>count($missing),'next_months'=>$next,
+            'scope'=>'SINGLE_SOURCE_RETROSPECTIVE_ARCHIVE_NO_PRICE_SPLICING_OR_SAMPLE_ADMISSION']+$flags;
+    }
+
     public function plan(string $identity,string $basis,?string $first,?string $last,array $studies):array
     {
         if(!preg_match('/^[A-Z0-9.]{1,16}@[A-Z0-9]{4}$/D',$identity)||

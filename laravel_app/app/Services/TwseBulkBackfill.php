@@ -78,16 +78,53 @@ final class TwseBulkBackfill
   return Cache::lock('ii-twse-bulk-'.$owner,180)->block(2,function()use($owner){
    if(!DB::table('ii_twse_bulk_settings')->where('user_id',$owner)->value('enabled'))return ['status'=>'DISABLED','requests'=>0];
    $priority=$this->researchScope($owner);
+   // Preserve the existing recent research pair and release-calendar
+   // priorities. Only plan older history once those due jobs are served.
+   $depthActive=$priority!==null&&$priority['codes'][0]===FinMindHistoryFallback::DEPTH_CODE&&
+    FinMindHistoryFallback::depthEnabled($owner)&&FinMindHistoryFallback::depthScope('2330','2009-12');
+   if($depthActive){
+    $recent=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])
+      ->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')))
+      ->where(function($q)use($priority){
+       $q->where(fn($x)=>$x->whereIn('code',$priority['codes'])->whereBetween('month',[$priority['from'],$priority['to']]));
+       if($priority['release_months']!==null)$q->orWhere(fn($x)=>$x->where('code','2330')->whereBetween('month',$priority['release_months']));
+      })->exists();
+    if(!$recent){
+     $plan=app(HistoricalDepthPlanner::class)->taiwanArchivePlan($owner);
+     if($plan['status']==='MISSING_INTERVALS'&&!FinMindDatedRecovery::providerStop()){
+      foreach($plan['next_months'] as $month)DB::table('ii_twse_bulk_jobs')->insertOrIgnore([
+       'user_id'=>$owner,'code'=>FinMindHistoryFallback::DEPTH_CODE,'month'=>$month,'status'=>'QUEUED','updated_at'=>now('UTC')]);
+     }
+     // On integrity/terminal hold, pause the entire earlier-history slice.
+     if(in_array($plan['status'],['HOLD_ARCHIVE_REVIEW','HOLD_CURRENT_IDENTITY','DISABLED'],true))$depthActive=false;
+    }
+   }
    $jobs=DB::table('ii_twse_bulk_jobs')->where('user_id',$owner)->whereIn('status',['QUEUED','RETRY','RUNNING','WAIT'])->where(fn($q)=>$q->whereNull('next_attempt_at')->orWhere('next_attempt_at','<=',now('UTC')));
+   $jobs->where(function($q)use($depthActive){
+    $q->where('month','>=','2010-01');
+    if($depthActive)$q->orWhere(fn($x)=>$x->where('code',FinMindHistoryFallback::DEPTH_CODE)->whereBetween('month',[FinMindHistoryFallback::DEPTH_FROM,FinMindHistoryFallback::DEPTH_TO]));
+   });
    if($priority!==null)$jobs->orderByRaw('CASE WHEN code IN (?, ?) AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',[$priority['codes'][0],$priority['codes'][1],$priority['from'],$priority['to']]);
    if($priority!==null&&$priority['release_months']!==null)$jobs->orderByRaw('CASE WHEN code = ? AND month BETWEEN ? AND ? THEN 0 ELSE 1 END',['2330',...$priority['release_months']]);
+   if($depthActive)$jobs->orderByRaw("CASE WHEN code = '2330' AND month < '2010-01' THEN 0 ELSE 1 END");
    $j=$jobs->orderByDesc('month')->orderBy('id')->first();
    if(!$j)return ['status'=>'IDLE','requests'=>0];
    $t=DB::table('ii_twse_bulk_jobs')->where('id',$j->id);
    $t->update(['status'=>'RUNNING','attempts'=>$j->attempts+1,'next_attempt_at'=>now('UTC')->addMinutes(5),'updated_at'=>now('UTC')]);
-   $r=app(TwseMonthlyHistorySource::class)->run($owner,$j->code,$j->month);
+   $early=$j->month<'2010-01';
+   if($early){
+    // Do not route pre-2010 jobs through the official post-2010 adapter.
+    try{$r=app(FinMindHistoryFallback::class)->run($owner,$j->code,$j->month);}
+    catch(\InvalidArgumentException|\RuntimeException $e){$r=['status'=>'REVIEW_REQUIRED','requests'=>0,'reason'=>'II_FINMIND_DEPTH_SCOPE_OR_INTEGRITY'];}
+   }else $r=app(TwseMonthlyHistorySource::class)->run($owner,$j->code,$j->month);
    $requests=$r['requests'];$status=$r['status'];$reason=$r['reason']??$status;
-   if(in_array($status,['STORED','ALREADY_STORED'],true))$status='OFFICIAL_STORED';
+   if($early){
+    $status=match($status){
+      'STORED','ALREADY_STORED'=>'ALTERNATIVE_STORED',
+      'WAIT','WAIT_QUOTA','ACCESS_DENIED','BLOCKED_COST'=>'WAIT',
+      'REVIEW_REQUIRED','UNVERIFIED_IDENTITY'=>'NEEDS_REVIEW',
+      default=>'RETRY'};
+   }elseif(in_array($status,['STORED','ALREADY_STORED'],true))$status='OFFICIAL_STORED';
    elseif(in_array($status,['BLOCKED_COST','WAIT_QUOTA','WAIT_ACCESS'],true)||($status==='RETRY'&&in_array($reason,['II_CONNECTION_FAILED','II_TWSE_MONTH_HTTP'],true))){
     $f=app(FinMindHistoryFallback::class)->run($owner,$j->code,$j->month);
     $requests+=$f['requests'];
@@ -102,6 +139,7 @@ final class TwseBulkBackfill
    $attempts=$j->attempts+(int)($requests>0);
    if($status==='RETRY'&&$attempts>=8)$status='NEEDS_REVIEW';
    $next=in_array($status,['OFFICIAL_STORED','ALTERNATIVE_STORED','NEEDS_REVIEW'],true)?null:now('UTC')->addMinutes($status==='WAIT'?2:1440)->toDateTimeString();
+   if($early&&$status==='WAIT'&&in_array($reason,['BLOCKED_COST','ACCESS_DENIED','WAIT_QUOTA'],true))$next=now('UTC')->addDay()->toDateTimeString();
    if($status==='WAIT'&&isset($r['next_attempt_at']))$next=max($next,(string)$r['next_attempt_at']);
    $t->update(['status'=>$status,'attempts'=>$attempts,'last_reason'=>$reason,'next_attempt_at'=>$next,'updated_at'=>now('UTC')]);
    return ['status'=>$status,'code'=>$j->code,'month'=>$j->month,'requests'=>$requests,'trading_authorized'=>false];
