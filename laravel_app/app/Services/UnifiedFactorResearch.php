@@ -369,7 +369,7 @@ final class UnifiedFactorResearch
                 'annual'=>$a?array_intersect_key($a,array_flip(['accession','filed','period_end','period_version_number'])):null];
             // Only synthetic chronology for reconstructed outcomes. Do not
             // write these into the prospective ledger or PIT feature store.
-            $rows[]=['date'=>$date,'entry'=>$entry,'end'=>$end,'x'=>$x,'lineage'=>$lineage,
+            $rows[]=['date'=>$date,'feature_start'=>$prices[$i-20]['date'],'entry'=>$entry,'end'=>$end,'x'=>$x,'lineage'=>$lineage,
                 'issue_sha256'=>hash('sha256',json_encode([$date,$entry,$end,$x,$lineage],JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
                 'y'=>$known?100*($prices[$i+$horizon]['close']/$prices[$i+1]['close']-1):null,
                 'mature_at'=>$known?$end.' 23:59:59':null];
@@ -552,7 +552,9 @@ final class UnifiedFactorResearch
                 $panels[$id]=['basis'=>$a['source_price_basis'],'rows'=>$panel['rows'],'source_sha256'=>$a['source_sha256'],
                     'candidate_windows'=>$panel['candidate_windows']];
             }
-            $studies[]=$this->pinnedPeerPanel($panels,$horizon,$costs);
+            $baseline=$this->pinnedPeerPanel($panels,$horizon,$costs);
+            $purged=$this->pinnedPeerPanel($panels,$horizon,$costs,true);
+            $studies[]=$baseline+['purged_feature_window_challenger'=>$purged];
         }
         return ['contract'=>'II_PINNED_CROSS_SECTIONAL_V1','scope'=>'POST_HOC_LEAVE_ONE_ISSUER_OUT_CHRONOLOGICAL_PEER_RESEARCH',
             'from'=>$from,'to'=>$to,'archive_as_of'=>$asOf,'studies'=>$studies,
@@ -561,8 +563,8 @@ final class UnifiedFactorResearch
             'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
-    private function pinnedPeerPanel(array $panels,int $horizon,array $costs):array{
-        $reports=[];$pool=[];
+    private function pinnedPeerPanel(array $panels,int $horizon,array $costs,bool $purgeFeatureWindow=false):array{
+        $reports=[];$pool=[];$paired=[];
         $fields=self::HISTORICAL_TECH;
         foreach($panels as $id=>$p)foreach($p['rows'] as $v)$pool[]=$v+['identity'=>$id,'basis'=>$p['basis']];
         // Interval scheduling by earliest finish maximizes the number of
@@ -578,9 +580,13 @@ final class UnifiedFactorResearch
             $by=array_column($p['rows'],null,'issue_sha256');
             $records=[];$audit=[];$skipped=0;$minBlocks=null;$maxBlocks=0;
             foreach($p['rows'] as $v){
+                $cutoff=$purgeFeatureWindow?($v['feature_start']??null):$v['date'];
+                if(!is_string($cutoff)||!UnifiedHistoricalMarketData::date($cutoff)||$cutoff>$v['date']){
+                    $skipped++;continue;
+                }
                 $train=array_values(array_filter($pool,fn($t)=>in_array($t['identity'],$peers,true)&&
-                    $this->finite($t['y'])!==null&&$t['date']<$v['date']&&$t['end']<$v['date']&&
-                    is_string($t['mature_at'])&&$t['mature_at']<$v['date'].' 00:00:00'&&
+                    $this->finite($t['y'])!==null&&$t['date']<$cutoff&&$t['end']<$cutoff&&
+                    is_string($t['mature_at'])&&$t['mature_at']<$cutoff.' 00:00:00'&&
                     !array_filter($fields,fn($f)=>$this->finite($t['x'][$f]??null)===null)));
                 $contributors=array_values(array_unique(array_column($train,'identity')));sort($contributors,SORT_STRING);
                 $b=$blocks($train);
@@ -593,13 +599,18 @@ final class UnifiedFactorResearch
                 $minBlocks=min($minBlocks??$b,$b);$maxBlocks=max($maxBlocks,$b);
                 $records[]=['date'=>$v['date'],'issue_sha256'=>$v['issue_sha256'],'actual'=>$v['y'],
                     'predictions'=>['ZERO'=>0.0,'MEAN'=>$mean,'TECH_RIDGE'=>$ridge]];
-                $audit[]=['date'=>$v['date'],'issue_sha256'=>$v['issue_sha256'],'training_rows'=>count($train),
+                $audit[]=['date'=>$v['date'],'training_cutoff_exclusive'=>$cutoff,'issue_sha256'=>$v['issue_sha256'],'training_rows'=>count($train),
                     'training_issuers'=>$contributors,'disjoint_calendar_intervals'=>$b,
                     'last_mature_at'=>max(array_column($train,'mature_at')),
                     'training_sha256'=>hash('sha256',json_encode(array_map(fn($t)=>[$t['identity'],$t['issue_sha256'],$t['y'],$t['mature_at']],$train),JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
                     'predictions'=>['MEAN'=>$mean,'TECH_RIDGE'=>$ridge]];
             }
             $resolved=array_values(array_filter($records,fn($v)=>$v['actual']!==null));
+            foreach($resolved as $v){
+                $x=$by[$v['issue_sha256']];
+                $paired[]=['identity'=>$id,'basis'=>$p['basis'],'date'=>$v['date'],'end'=>$x['end'],
+                    'actual'=>$v['actual'],'predictions'=>$v['predictions']];
+            }
             $metrics=[];
             foreach(['ZERO','MEAN','TECH_RIDGE'] as $name)$metrics[$name]=['n'=>count($resolved),
                 'mae_pp'=>$resolved?array_sum(array_map(fn($v)=>abs($v['actual']-$v['predictions'][$name]),$resolved))/count($resolved):null];
@@ -617,6 +628,8 @@ final class UnifiedFactorResearch
         return ['horizon_observations'=>$horizon,'training_min_rows'=>self::MIN_TRAIN,'training_min_distinct_peers'=>3,
             'exploratory_min_disjoint_calendar_intervals'=>12,'minimum_matched_evaluation'=>self::MIN_TRAIN,
             'independence_verified'=>false,'effective_sample_size'=>null,'target_issuer_excluded_from_training'=>true,
+            'training_boundary'=>$purgeFeatureWindow?'OUTCOME_MATURITY_STRICTLY_BEFORE_TARGET_FEATURE_START':'OUTCOME_MATURITY_STRICTLY_BEFORE_TARGET_ANCHOR',
+            'calendar_cluster_diagnostics'=>app(PairedCalendarResearchDiagnostics::class)->summarize($paired),
             'instruments'=>$reports,'predictive_admitted'=>false,'trading_authorized'=>false];
     }
 

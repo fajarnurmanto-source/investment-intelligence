@@ -287,6 +287,7 @@ final class UnifiedFactorResearchTest extends TestCase {
     $day=$d->modify('+'.($i*70).' days')->format('Y-m-d');
     $end=$d->modify('+'.($i*70+60).' days')->format('Y-m-d');
     $rows[]=['date'=>$day,'entry'=>$day,'end'=>$end,'mature_at'=>$end.' 23:59:59',
+        'feature_start'=>$d->modify('+'.($i*70-20).' days')->format('Y-m-d'),
         'issue_sha256'=>$id.':'.$i,'x'=>['momentum_5'=>sin($i),'momentum_20'=>cos($i),'volatility_20'=>1.0+$i/100],
         'y'=>1.0+sin($i)];
    }
@@ -307,5 +308,23 @@ final class UnifiedFactorResearchTest extends TestCase {
   $changed=$panels;$changed['B']['rows'][23]['y']=99.0;
   self::assertSame($a['audit_sha256'],$m->invoke($s,$changed,60,$cost)['instruments']['A']['audit_sha256']);
   self::assertFalse($r['independence_verified']);self::assertNull($r['effective_sample_size']);self::assertFalse($r['predictive_admitted']);
+  $purged=$m->invoke($s,$panels,60,$cost,true);
+  $pa=$purged['instruments']['A'];
+  self::assertGreaterThan(0,$pa['matured_windows']);
+  self::assertLessThanOrEqual($a['forecast_windows'],$pa['forecast_windows']);
+  foreach($pa['audit_examples'] as $v){
+   self::assertLessThan($v['training_cutoff_exclusive'].' 00:00:00',$v['last_mature_at']);
+   self::assertLessThan($v['date'],$v['training_cutoff_exclusive']);
+  }
+  // The immediately preceding peer outcome is before the target anchor
+  // but inside its 20-observation feature window. Changing it cannot
+  // change the final purged forecast, while the baseline is affected.
+  $changed=$panels;$changed['B']['rows'][22]['y']=99.0;
+  $rp=$m->invoke($s,$changed,60,$cost,true)['instruments']['A'];
+  self::assertSame($pa['audit_examples'][2]['predictions'],$rp['audit_examples'][2]['predictions']);
+  self::assertNotSame($a['audit_examples'][2]['predictions'],$m->invoke($s,$changed,60,$cost)['instruments']['A']['audit_examples'][2]['predictions']);
+  self::assertSame('INSUFFICIENT_SAME_BASIS_PEERS',$purged['instruments']['RAW']['status']);
+  self::assertNull($purged['calendar_cluster_diagnostics']['effective_sample_size']);
+  self::assertSame(['adjusted'],array_keys($purged['calendar_cluster_diagnostics']['basis_groups']));
  }
 }
