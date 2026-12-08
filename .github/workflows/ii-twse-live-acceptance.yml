@@ -14,6 +14,10 @@ on:
         description: 'Explicit exact historical FinMind recheck after reviewing prior receipt and provider gates'
         type: boolean
         default: false
+      probe_finmind_matched_panel:
+        description: 'Explicit recheck of bounded October 2009 paired source acceptance after review'
+        type: boolean
+        default: false
       probe_finmind_universe:
         description: 'Explicit repeat of one UMC December 2009 candidate pilot after review'
         type: boolean
@@ -76,6 +80,7 @@ jobs:
       # Permit one successor checkpoint only; no automatic repeat thereafter.
       # One initial boundary probe; no repeat on future commits or reruns.
       # One new exact month through the durable feedback path; no repeat on later commits/reruns.
+      II_PROBE_FINMIND_MATCHED_PANEL: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 112 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_matched_panel) }}
       II_PROBE_FINMIND_UNIVERSE: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 107 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_universe) }}
       II_PROBE_TAIWAN_BASIS_OVERLAP: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 105 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_taiwan_basis_overlap) }}
       II_PROBE_FINMIND_DEPTH_FEEDBACK: ${{ (github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.commits == 102 && github.run_attempt == 1) || (github.event_name == 'workflow_dispatch' && inputs.probe_finmind_depth_feedback) }}

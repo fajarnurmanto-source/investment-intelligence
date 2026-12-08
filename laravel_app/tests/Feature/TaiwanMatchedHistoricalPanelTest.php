@@ -30,6 +30,33 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
                 'observations'=>count($rows),'updated_at'=>now('UTC')->toDateTimeString()]);
         }
     }
+    public function test_independent_panel_receipt_reuse_and_companion_only_change():void{
+        $owner=$this->owner();Http::fake();app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        $f=app(\App\Services\TaiwanMatchedPanelFeedback::class);$depth=app(\App\Services\TaiwanDepthResearchFeedback::class);
+        self::assertSame('MISSING_LOCAL_PAIR',$f->refresh($owner)['status']);
+        $this->store($owner,'2330',['2009-10-01','2009-10-02']);
+        $this->store($owner,'2303',['2009-10-01']);
+        $this->artisan('ii:twse-research scheduled')->assertExitCode(0);
+        $a=$f->status($owner);$d=$depth->status($owner);
+        self::assertSame('CURRENT_PANEL_RECEIPT',$a['status']);self::assertSame('CURRENT_RESEARCH_RECEIPT',$d['status']);
+        self::assertNotSame($a['receipt_id'],$d['receipt_id']);self::assertSame(1,$a['receipt']['panel']['shared_dates']);
+        self::assertSame('UNCHANGED_PANEL_INPUT',$f->refresh($owner)['status']);
+        $this->assertDatabaseCount(\App\Services\TaiwanDepthResearchFeedback::TABLE,2);
+        $this->store($owner,'2303',['2009-10-01','2009-10-02']);
+        self::assertSame('PANEL_RECEIPT_REQUIRED',$f->status($owner)['status']);
+        $b=$f->refresh($owner);self::assertSame('PANEL_RECEIPT_STORED',$b['status']);
+        self::assertSame(1,$b['receipt']['coverage_delta']['shared_dates_delta']);
+        self::assertSame($a['receipt_id'],$b['receipt']['coverage_delta']['prior_receipt_id']);
+        self::assertSame($d['receipt_id'],$depth->status($owner)['receipt_id']);
+        self::assertFalse($b['predictive_admitted']);self::assertFalse($b['trading_authorized']);
+        $this->assertDatabaseCount(\App\Services\TaiwanDepthResearchFeedback::TABLE,3);
+        DB::table(\App\Services\TaiwanDepthResearchFeedback::TABLE)->where('id',$b['receipt_id'])->update(['payload'=>'{}']);
+        self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->status($owner)['status']);
+        self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->refresh($owner)['status']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',false);
+        self::assertSame('DISABLED',$f->refresh($owner)['status']);
+        Http::assertNothingSent();$this->travelBack();
+    }
     public function test_missing_issuer_row_splits_original_sequence_and_never_compresses_it():void{
         $owner=$this->owner();Http::fake();$s=app(TaiwanMatchedHistoricalPanel::class);
         self::assertSame('DISABLED',$s->inspect($owner)['status']);

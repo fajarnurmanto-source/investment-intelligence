@@ -28,7 +28,7 @@ Bukan bukti kelengkapan kalender atau kelayakan prediksi.</p>
 Bukan universe bebas survivorship bias atau bukti kompatibilitas harga.</p>
 <p>Panel TSMC–UMC: {{ $r['taiwan_matched_panel']['status'] ?? 'Belum diperiksa' }}.
 @if(isset($r['taiwan_matched_panel']['shared_dates'])) {{ $r['taiwan_matched_panel']['shared_dates'] }} tanggal bersama; rangkaian selaras terbesar {{ $r['taiwan_matched_panel']['largest_aligned_run'] }} observasi. @endif
-Bukan panel pelatihan tervalidasi.</p>
+Bukan panel pelatihan tervalidasi. Receipt panel: {{ $r['taiwan_panel_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_panel_feedback']['receipt_id'])) #{{ $r['taiwan_panel_feedback']['receipt_id'] }}. @endif</p>
 <p>Evaluasi ulang historis: {{ $r['taiwan_depth_feedback']['status'] ?? 'Belum diperiksa' }}. @if(!empty($r['taiwan_depth_feedback']['receipt_id'])) Receipt lokal #{{ $r['taiwan_depth_feedback']['receipt_id'] }}; {{ $r['taiwan_depth_feedback']['receipt']['observations'] }} observasi. @endif Hasil eksploratif, bukan rekomendasi transaksi.</p>
 <p>Profil TWSE: {{ $r['twse_profile']['observations'] ?? 'Belum terverifikasi' }} observasi referensi.</p>
 <p>Laporan laba rugi TWSE: {{ $r['twse_income']['observations'] ?? 'Belum terverifikasi' }} observasi dalam arsip terbaru. @if(($r['twse_income']['status'] ?? null)==='SOURCE_HASH_CHECKED') Hash sumber terverifikasi. @else Belum ada bukti terverifikasi. @endif Bukan bukti cakupan historis, TTM atau kelayakan prediksi.</p>

@@ -654,7 +654,7 @@ Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
 })->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');
 
 
-Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth-feedback|depth-status|scheduled} {--user=} {--target=} {--proxy=}',function(){
+Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth-feedback|depth-status|panel-feedback|panel-status|scheduled} {--user=} {--target=} {--proxy=}',function(){
  try{
   $s=app(\App\Services\TwseResearchContinuity::class);$a=$this->argument('action');
   if($a==='scheduled'){
@@ -669,6 +669,11 @@ Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth
      $this->line(json_encode(array_intersect_key($r,array_flip(['status','receipt_id','replayed','requests','predictive_admitted','trading_authorized'])),JSON_THROW_ON_ERROR));
     }catch(\Illuminate\Contracts\Cache\LockTimeoutException){$this->line('II_DEPTH_FEEDBACK_BUSY');}
     catch(\Throwable){$failed=true;$this->error('II_DEPTH_FEEDBACK_FAILED');}
+    try{
+     $r=app(\App\Services\TaiwanMatchedPanelFeedback::class)->refresh((int)$owner);
+     $this->line(json_encode(array_intersect_key($r,array_flip(['status','receipt_id','receipt_created','requests','predictive_admitted','trading_authorized'])),JSON_THROW_ON_ERROR));
+    }catch(\Illuminate\Contracts\Cache\LockTimeoutException){$this->line('II_MATCHED_PANEL_BUSY');}
+    catch(\Throwable){$failed=true;$this->error('II_MATCHED_PANEL_FEEDBACK_FAILED');}
    }
    return $failed?1:0;
   }
@@ -681,6 +686,8 @@ Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth
    'collect'=>$s->collect($owner),
    'depth-feedback'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->refresh($owner),
    'depth-status'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->status($owner),
+   'panel-feedback'=>app(\App\Services\TaiwanMatchedPanelFeedback::class)->refresh($owner),
+   'panel-status'=>app(\App\Services\TaiwanMatchedPanelFeedback::class)->status($owner),
    default=>throw new \InvalidArgumentException('II_TWSE_RESEARCH_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;

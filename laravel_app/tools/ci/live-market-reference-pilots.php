@@ -420,4 +420,58 @@ if(getenv('II_PROBE_FINMIND_UNIVERSE')==='true'&&
         }else $receipt($id,'NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
     }
 }else $receipt('FINMIND_UNIVERSE:2303:2009-12','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+// Two distinct new Oct2009 monthly archives in one isolated owner DB.
+// Do not reset the provider cooldown, replay accepted months or expand
+// production scope. Wait only for the existing successful-request cooldown.
+if(getenv('II_PROBE_FINMIND_MATCHED_PANEL')==='true'&&
+   !in_array('true',array_map('getenv',['II_PROBE_FINMIND_1999','II_PROBE_FINMIND_PRE2010','II_PROBE_FINMIND_REVENUE',
+       'II_PROBE_FINMIND_DATED','II_PROBE_FINMIND_DEPTH_FEEDBACK','II_PROBE_REVENUE_CALENDAR','II_PROBE_REVENUE_CLOSURE',
+       'II_PROBE_TAIWAN_BASIS_OVERLAP','II_PROBE_FINMIND_UNIVERSE']),true)){
+    $id='FINMIND_MATCHED_PANEL:2330+2303:2009-10';$month='2009-10';
+    $w=app(\App\Services\GlobalResearchWarehouse::class);
+    $known=array_column($w->latestTaiwan($owner)['rows'],'identity');
+    if(array_diff(['2330@XTAI','2303@XTAI','0050@XTAI'],$known)||\App\Services\FinMindDatedRecovery::providerStop()){
+        $receipt($id,'NOT_RUN_IDENTITY_OR_PROVIDER_STOP',['requests'=>0]);
+    }else{
+        $bulk=app(\App\Services\TwseBulkBackfill::class);$research=app(\App\Services\TwseResearchContinuity::class);
+        $fm=app(\App\Services\FinMindHistoryFallback::class);$companion=app(\App\Services\TaiwanCompanionBackfill::class);
+        $bulk->enable($owner,true);$research->enable($owner,'2330@XTAI','0050@XTAI');$w->watch($owner,'2303@XTAI',true);
+        $key=['user_id'=>$owner,'code'=>'2330','month'=>$month];
+        DB::table('ii_twse_bulk_jobs')->insert($key+['status'=>'RUNNING','updated_at'=>now('UTC')]);
+        $a=$fm->run($owner,'2330',$month);
+        if($a['status']!=='STORED')$receipt($id,'NOT_VERIFIED_ANCHOR',['requests'=>$a['requests'],'status'=>$a['status']]);
+        else{
+            DB::table('ii_twse_bulk_jobs')->where($key)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+            $plan=$companion->plan($owner);
+            if($plan['next_month']!==$month)throw new RuntimeException('II_LIVE_MATCHED_COMPANION_PLAN');
+            $due=DB::table('ii_finmind_history_receipts')->where($key)->value('next_attempt_at');
+            $wait=$due?max(0,strtotime($due.' UTC')-time()+1):0;
+            if($wait>65)throw new RuntimeException('II_LIVE_MATCHED_COOLDOWN_BOUND');
+            if($wait>0)sleep($wait);
+            if(\App\Services\FinMindDatedRecovery::providerStop()){
+                $receipt($id,'NOT_RUN_COMPANION_PROVIDER_STOP',['requests'=>$a['requests']]);
+            }else{
+                $key2=['user_id'=>$owner,'code'=>'2303','month'=>$month];
+                DB::table('ii_twse_bulk_jobs')->insert($key2+['status'=>'RUNNING','updated_at'=>now('UTC')]);
+                $b=$fm->run($owner,'2303',$month);
+                if($b['status']!=='STORED')$receipt($id,'NOT_VERIFIED_COMPANION',['requests'=>$a['requests']+$b['requests'],'status'=>$b['status']]);
+                else{
+                    DB::table('ii_twse_bulk_jobs')->where($key2)->update(['status'=>'ALTERNATIVE_STORED','updated_at'=>now('UTC')]);
+                    $s=app(\App\Services\TaiwanMatchedHistoricalPanel::class);$f=app(\App\Services\TaiwanMatchedPanelFeedback::class);
+                    $r=$s->inspect($owner);$plan=$companion->plan($owner);$stored=$f->refresh($owner);$reuse=$f->refresh($owner);
+                    if($a['requests']!==1||$b['requests']!==1||$r['shared_dates']<1||$r['shared_dates']!==$plan['shared_observed_dates']||
+                        $r['series']['2330@XTAI']['observations']!==$a['observations']||$r['series']['2303@XTAI']['observations']!==$b['observations']||
+                        $stored['status']!=='PANEL_RECEIPT_STORED'||$reuse['status']!=='UNCHANGED_PANEL_INPUT'||
+                        $stored['receipt_id']!==$reuse['receipt_id']||$stored['receipt']['panel']!==$r||
+                        $r['calendar_verified']||$r['price_basis_verified']||$r['predictive_admitted']||$r['trading_authorized']||
+                        $stored['requests']!==0||$reuse['requests']!==0||$r['requests']!==0)
+                        throw new RuntimeException('II_LIVE_MATCHED_PANEL_PARITY');
+                    $receipt($id,'REAL_PAIRED_ARCHIVE_AND_COVERAGE_RECEIPT_VERIFIED_NOT_MODEL_PANEL',[
+                        'requests'=>2,'local_feedback_requests'=>0,'reuse_requests'=>0,'receipt_id'=>$stored['receipt_id'],'panel'=>$r]);
+                }
+            }
+        }
+        $w->watch($owner,'2303@XTAI',false);$research->disable($owner);$bulk->enable($owner,false);
+    }
+}else $receipt('FINMIND_MATCHED_PANEL:2330+2303:2009-10','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;
