@@ -9,6 +9,12 @@ final class FinMindHistoryFallback
 {
  public const URL='https://api.finmindtrade.com/api/v4/data';
  public const RIGHTS='FinMind free non-commercial individual research; processed from TWSE/TPEx; https://finmind.github.io/en/Disclaimer/ ; no redistribution';
+ // Exact, isolated pilot only. Never expand the production range from a
+ // provider's advertised start date or the current issuer snapshot alone.
+ public static function pre2010Pilot(string $code,string $month):bool {
+  return $code==='2330'&&$month==='2009-12'&&app()->environment('testing')&&
+   getenv('GITHUB_ACTIONS')==='true'&&getenv('II_PROBE_FINMIND_PRE2010')==='true';
+ }
  public function normalize(string $raw,string $code,string $month): array {
   if(strlen($raw)>1048576) throw new \RuntimeException('II_FINMIND_SIZE');
   $j=json_decode($raw,true,24,JSON_THROW_ON_ERROR);
@@ -30,7 +36,7 @@ final class FinMindHistoryFallback
   return $out;
  }
  public function run(int $owner,string $code,string $month): array {
-  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||$month<'2010-01'||$month>=now('Asia/Taipei')->format('Y-m')) throw new \InvalidArgumentException('II_FINMIND_SCOPE');
+  if(!app(IdxDailyEvidenceWarehouse::class)->isOwner($owner)||!preg_match('/^[0-9]{4}$/D',$code)||!preg_match('/^20[0-9]{2}-(0[1-9]|1[0-2])$/D',$month)||($month<'2010-01'&&!self::pre2010Pilot($code,$month))||$month>=now('Asia/Taipei')->format('Y-m')) throw new \InvalidArgumentException('II_FINMIND_SCOPE');
   // Require TWSE membership evidenced by the official local snapshot. Never infer exchange from code alone.
   $snapshot=app(GlobalResearchWarehouse::class)->latestTaiwan($owner);
   if(!in_array($code.'@XTAI',array_column($snapshot['rows'],'identity'),true)) return ['status'=>'UNVERIFIED_IDENTITY','requests'=>0];

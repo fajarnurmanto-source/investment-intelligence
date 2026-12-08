@@ -60,6 +60,8 @@ class ZeroCostAcquisitionPolicy
             if (EcbReferenceRates::allowed((string)$uri)) return;
             throw new \RuntimeException('II_ZERO_COST_PROVIDER_UNVERIFIED');
         }
+        if ((string)$uri===FinMindHistoryFallback::URL.'?dataset=TaiwanStockPrice&data_id=2330&start_date=2009-12-01&end_date=2009-12-31'
+            &&FinMindHistoryFallback::pre2010Pilot('2330','2009-12')) return;
         if ($host==='api.finmindtrade.com' && $path==='/api/v4/data' && preg_match('/^dataset=TaiwanStockPrice&data_id=[0-9]{4}&start_date=([0-9]{4}-[0-9]{2})-01&end_date=([0-9]{4}-[0-9]{2})-([0-9]{2})$/D',$query,$m) && $m[1]===$m[2]) { $d=\DateTimeImmutable::createFromFormat('!Y-m-d',$m[1].'-01'); if ($d && $d->format('Y-m')===$m[1] && $d->format('t')===$m[3] && $m[1]>='2010-01' && $m[1]<now('Asia/Taipei')->format('Y-m')) return; }
         if ($host==='www.twse.com.tw' && $path==='/rwd/zh/afterTrading/STOCK_DAY' && preg_match('/^date=[0-9]{6}01&stockNo=[0-9]{4}&response=json$/D',$query)) return;
         if ((string)$uri===NewsSourceDiscovery::DIRECTORY) return;

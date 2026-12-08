@@ -238,4 +238,27 @@ $receipt('REVENUE_CALENDAR_CLOSURE:2330',$verified?'TARGETED_CLOSURE_REPLAY_VERI
 }else{
     $receipt('REVENUE_CALENDAR_CLOSURE:2330','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
 }
+// Exact pre-2010 candidate; reuse existing monthly receipt, shared lock,
+// quota/stop and normalization. No current-to-historical identity inference.
+if(getenv('II_PROBE_FINMIND_PRE2010')==='true'){
+    $source=app(\App\Services\FinMindHistoryFallback::class);
+    $a=$source->run($owner,'2330','2009-12');
+    if($a['status']!=='STORED'){
+        $receipt('FINMIND_PRE2010:2330:2009-12','NOT_VERIFIED',array_intersect_key($a,array_flip(['status','requests','reason'])));
+    }else{
+        $r=DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2330','month'=>'2009-12'])->first();
+        $raw=base64_decode($r->raw_base64,true);
+        if($raw===false||!hash_equals($r->source_sha256,hash('sha256',$raw))||$r->rights_reference!==\App\Services\FinMindHistoryFallback::RIGHTS||
+            $a['requests']!==1||$a['trading_authorized']!==false||$source->run($owner,'2330','2009-12')['requests']!==0)throw new RuntimeException('II_FINMIND_PRE2010_PARITY');
+        $rows=$source->normalize($raw,'2330','2009-12');
+        if(count($rows)!==(int)$r->observations||count($rows)<1)throw new RuntimeException('II_FINMIND_PRE2010_COUNT');
+        $dates=array_column($rows,'date');sort($dates,SORT_STRING);
+        $receipt('FINMIND_PRE2010:2330:2009-12','SOURCE_ARCHIVE_VERIFIED',[
+            'observations'=>count($rows),'first_date'=>$dates[0],'last_date'=>end($dates),'source_sha256'=>$r->source_sha256,
+            'observed_at'=>$r->updated_at,'requests'=>1,'reuse_requests'=>0,'historical_identity_verified'=>false,
+            'calendar_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false]);
+    }
+}else{
+    $receipt('FINMIND_PRE2010:2330:2009-12','NOT_RUN_EXPLICIT_RECHECK_ONLY',['requests'=>0]);
+}
 echo "II_GAP01_LIVE_PILOT_BOUNDARY=PASS".PHP_EOL;

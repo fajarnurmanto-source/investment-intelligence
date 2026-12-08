@@ -733,6 +733,11 @@ final class UnifiedFactorResearch
             $unknownWindows[]=['anchor'=>$w['date'],'entry'=>$w['entry'],'end'=>$w['end'],
                 'issue_sha256'=>$r['issue_sha256'],'status'=>'UNRESOLVED_OUTCOME_WINDOW'];
         }
+        $horizons=$reconcileNonTrading?$this->pinnedHorizonDiagnostics($rows,$closures['days'],$costs):null;
+        $fixed=$this->pinnedUntrainedRules($panel,$rows,5,$costs);
+        $depth=$reconcileNonTrading?app(HistoricalDepthPlanner::class)->plan($archive['identity'],$archive['source_price_basis'],
+            $rows[0]['date']??null,$rows?$rows[array_key_last($rows)]['date']:null,
+            array_merge([$fixed],array_column($horizons['horizons'],'fixed_rule_research'))):null;
         return ['status'=>$common?'EXPLORATORY_MATCHED_REPLAY':'INSUFFICIENT_MATCHED_SAMPLE','identity'=>$archive['identity'],
             'currency'=>$archive['currency'],'price_basis'=>$archive['source_price_basis'],'source_sha256'=>$archive['source_sha256'],
             'source_blob'=>$archive['source_blob'],'source_commit'=>$archive['source_commit'],'observations'=>count($rows),
@@ -745,8 +750,8 @@ final class UnifiedFactorResearch
             'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
             'adaptive_diagnostics'=>$adaptive,
             'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($rows,$common,$by,$costs),
-            'horizon_diagnostics'=>$reconcileNonTrading?$this->pinnedHorizonDiagnostics($rows,$closures['days'],$costs):null,
-            'fixed_rule_research'=>$this->pinnedUntrainedRules($panel,$rows,5,$costs),
+            'horizon_diagnostics'=>$horizons,
+            'fixed_rule_research'=>$fixed,'historical_depth_plan'=>$depth,
             'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
                 'excluded_unknown_outcomes'=>count($common)-count($resolved),
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
