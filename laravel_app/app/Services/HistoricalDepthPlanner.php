@@ -25,7 +25,7 @@ final class HistoricalDepthPlanner
         $source=app(FinMindHistoryFallback::class);
         foreach(\Illuminate\Support\Facades\DB::table('ii_finmind_history_receipts')->where($scope+['status'=>'STORED'])->whereBetween('month',[$from,$to])->orderBy('month')->cursor() as $r){
             try{$rows=$source->verifiedReceipt($r,$code,$r->month);$covered[$r->month]=count($rows);$observations+=count($rows);
-                $manifest[]=['month'=>$r->month,'sha256'=>$r->source_sha256,'observations'=>count($rows)];}
+                $manifest[]=['month'=>$r->month,'sha256'=>$r->source_sha256,'observations'=>count($rows),'observed_at'=>$r->updated_at];}
             catch(\Throwable){$bad[]=$r->month;}
         }
         $missing=[];$intervals=[];$open=null;$held=[];$pending=[];

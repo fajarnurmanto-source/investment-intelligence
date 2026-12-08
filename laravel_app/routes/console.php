@@ -649,13 +649,23 @@ Artisan::command('ii:portfolio-diagnostics {--scenario=stable}',function(){
 })->purpose('Fictional two-instrument portfolio scenario diagnostic; no real recommendations');
 
 
-Artisan::command('ii:twse-research {action : enable|disable|status|collect|scheduled} {--user=} {--target=} {--proxy=}',function(){
+Artisan::command('ii:twse-research {action : enable|disable|status|collect|depth-feedback|depth-status|scheduled} {--user=} {--target=} {--proxy=}',function(){
  try{
   $s=app(\App\Services\TwseResearchContinuity::class);$a=$this->argument('action');
   if($a==='scheduled'){
-   foreach(\Illuminate\Support\Facades\DB::table('ii_twse_research_plans')->where('enabled',true)->pluck('user_id') as $owner)
-    if(app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))$this->line(json_encode($s->collect((int)$owner),JSON_THROW_ON_ERROR));
-   return 0;
+   $failed=false;
+   foreach(\Illuminate\Support\Facades\DB::table('ii_twse_research_plans')->where('enabled',true)->pluck('user_id') as $owner){
+    if(!app(\App\Services\IdxDailyEvidenceWarehouse::class)->isOwner((int)$owner))continue;
+    // Independent local feedback; a prospective HOLD does not suppress it.
+    try{$this->line(json_encode($s->collect((int)$owner),JSON_THROW_ON_ERROR));}
+    catch(\Throwable){$failed=true;$this->error('II_TWSE_RESEARCH_COLLECTION_FAILED');}
+    try{
+     $r=app(\App\Services\TaiwanDepthResearchFeedback::class)->refresh((int)$owner);
+     $this->line(json_encode(array_intersect_key($r,array_flip(['status','receipt_id','replayed','requests','predictive_admitted','trading_authorized'])),JSON_THROW_ON_ERROR));
+    }catch(\Illuminate\Contracts\Cache\LockTimeoutException){$this->line('II_DEPTH_FEEDBACK_BUSY');}
+    catch(\Throwable){$failed=true;$this->error('II_DEPTH_FEEDBACK_FAILED');}
+   }
+   return $failed?1:0;
   }
   $owner=filter_var($this->option('user'),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
   if(!$owner)throw new \InvalidArgumentException('II_TWSE_RESEARCH_OWNER');
@@ -664,6 +674,8 @@ Artisan::command('ii:twse-research {action : enable|disable|status|collect|sched
    'disable'=>$s->disable($owner),
    'status'=>$s->status($owner),
    'collect'=>$s->collect($owner),
+   'depth-feedback'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->refresh($owner),
+   'depth-status'=>app(\App\Services\TaiwanDepthResearchFeedback::class)->status($owner),
    default=>throw new \InvalidArgumentException('II_TWSE_RESEARCH_ACTION')
   };
   $this->line(json_encode($r,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR));return 0;

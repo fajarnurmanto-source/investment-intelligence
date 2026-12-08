@@ -24,6 +24,43 @@ final class TaiwanHistoricalDepthBackfillTest extends TestCase
    'raw_base64'=>base64_encode($raw),'source_sha256'=>$corrupt?str_repeat('0',64):hash('sha256',$raw),
    'source_url'=>FinMindHistoryFallback::monthlyUrl('2330',$month),'rights_reference'=>FinMindHistoryFallback::RIGHTS,'observations'=>1,'updated_at'=>now('UTC')->subDay()]);
  }
+ public function test_scheduled_feedback_reuses_exact_manifest_and_records_coverage_change():void{
+  $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);
+  $f=app(\App\Services\TaiwanDepthResearchFeedback::class);
+  Http::preventStrayRequests();Http::fake();
+  self::assertSame('DISABLED',$f->refresh($owner)['status']);
+  $q->enable($owner,true);app(TwseResearchContinuity::class)->enable($owner,'2330@XTAI','0050@XTAI');
+  self::assertSame('MISSING_LOCAL_ARCHIVE',$f->refresh($owner)['status']);
+  $this->receipt($owner,'2009-12');
+  self::assertSame('RESEARCH_RECALCULATION_REQUIRED',$f->status($owner)['status']);
+  $this->artisan('ii:twse-research scheduled')->assertExitCode(0);
+  $a=$f->status($owner);
+  self::assertSame('CURRENT_RESEARCH_RECEIPT',$a['status']);self::assertSame(1,$a['receipt']['observations']);
+  self::assertNull($a['receipt']['coverage_delta']);
+  $this->travel(1)->minutes();
+  $b=$f->refresh($owner);self::assertSame('UNCHANGED_RESEARCH_INPUT',$b['status']);
+  self::assertSame($a['receipt_id'],$b['receipt_id']);self::assertFalse($b['replayed']);
+  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',1);
+  $this->receipt($owner,'2009-11');
+  self::assertSame('RESEARCH_RECALCULATION_REQUIRED',$f->status($owner)['status']);
+  $c=$f->refresh($owner);self::assertSame('RESEARCH_RECEIPT_STORED',$c['status']);self::assertTrue($c['replayed']);
+  self::assertSame(2,$c['receipt']['observations']);
+  self::assertSame(1,$c['receipt']['coverage_delta']['observations_delta']);
+  self::assertSame(1,$c['receipt']['coverage_delta']['largest_run_observations_delta']);
+  self::assertSame(-1,$c['receipt']['coverage_delta']['horizons'][60]['additional_observations_adaptive_delta']);
+  self::assertSame($a['receipt_id'],$c['receipt']['coverage_delta']['prior_receipt_id']);
+  self::assertFalse($c['predictive_admitted']);self::assertFalse($c['trading_authorized']);
+  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',2);
+  DB::table('ii_taiwan_depth_research_receipts')->where('id',$c['receipt_id'])->update(['payload'=>'{}']);
+  self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->status($owner)['status']);
+  self::assertSame('HOLD_RECEIPT_INTEGRITY',$f->refresh($owner)['status']);
+  $this->assertDatabaseCount('ii_taiwan_depth_research_receipts',2);
+  DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'month'=>'2009-11'])->update(['source_sha256'=>str_repeat('0',64)]);
+  self::assertSame('HOLD_ARCHIVE_REVIEW',$f->refresh($owner)['status']);
+  app(TwseResearchContinuity::class)->disable($owner);
+  self::assertSame('DISABLED',$f->refresh($owner)['status']);
+  Http::assertNothingSent();$this->travelBack();
+ }
  public function test_bounded_missing_interval_seed_and_source_only_dispatch():void{
   $owner=$this->setupOwner();$q=app(TwseBulkBackfill::class);$planner=app(HistoricalDepthPlanner::class);
   Http::preventStrayRequests();Http::fake([FinMindHistoryFallback::URL.'*'=>Http::response(['status'=>200,'data'=>[['date'=>'2009-11-02','stock_id'=>'2330','open'=>100,'max'=>110,'min'=>95,'close'=>105,'Trading_Volume'=>1000]]],200)]);
