@@ -51,16 +51,20 @@ final class MonthlySourceRejectionEvidenceTest extends TestCase
     }
     public function test_finmind_invalid_json_digest_only_and_denial_not_retained():void{
         $owner=$this->owner();$s=app(MonthlySourceRejectionEvidence::class);
-        Http::preventStrayRequests();Http::fake([FinMindHistoryFallback::URL.'*'=>Http::response('<html>invalid response</html>',200)]);
+        Http::preventStrayRequests();Http::fake([
+            FinMindHistoryFallback::monthlyUrl('2330','2010-07')=>Http::response('<html>invalid response</html>',200),
+            FinMindHistoryFallback::monthlyUrl('2330','2010-08')=>Http::response(['status'=>403],403),
+        ]);
         self::assertSame('RETRY',app(FinMindHistoryFallback::class)->run($owner,'2330','2010-07')['status']);
         $r=$s->inspect($owner,'FINMIND','2330','2010-07');
         self::assertFalse($r['receipts'][0]['raw_retained']);self::assertSame('DIGEST_ONLY',$r['receipts'][0]['reparse_status']);
         self::assertNull(DB::table(MonthlySourceRejectionEvidence::TABLE)->value('raw_base64'));
         $this->travel(1)->days();
-        Http::fake([FinMindHistoryFallback::URL.'*'=>Http::response(['status'=>403],403)]);
         self::assertSame('ACCESS_DENIED',app(FinMindHistoryFallback::class)->run($owner,'2330','2010-08')['status']);
         $this->assertDatabaseCount(MonthlySourceRejectionEvidence::TABLE,1);
         self::assertSame('NO_LOCAL_REJECTIONS',$s->inspect($owner,'FINMIND','2330','2010-08')['status']);
+        Http::assertSentCount(2);
+        Http::assertSent(fn($request)=>$request->url()===FinMindHistoryFallback::monthlyUrl('2330','2010-08'));
         $this->travelBack();
     }
 }
