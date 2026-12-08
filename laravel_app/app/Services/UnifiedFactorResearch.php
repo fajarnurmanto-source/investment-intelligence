@@ -642,6 +642,7 @@ final class UnifiedFactorResearch
             'adaptive_diagnostics'=>$adaptive,
             'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($rows,$common,$by,$costs),
             'horizon_diagnostics'=>$reconcileNonTrading?$this->pinnedHorizonDiagnostics($rows,$closures['days'],$costs):null,
+            'fixed_rule_research'=>$this->pinnedUntrainedRules($panel,$rows,5,$costs),
             'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
                 'excluded_unknown_outcomes'=>count($common)-count($resolved),
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
@@ -678,6 +679,7 @@ final class UnifiedFactorResearch
                 'forecast_windows'=>count($common),'matured_windows'=>count($resolved),
                 'first_anchor'=>$common[0]['date']??null,'last_anchor'=>$common?$common[array_key_last($common)]['date']:null,
                 'forecast_metrics'=>$family['metrics'],
+                'fixed_rule_research'=>$this->pinnedUntrainedRules($panel,$rows,$horizon,$costs),
                 'strict_methods'=>$this->pinnedPolicyMetrics($common,$by,$costs),
                 'resolved_only_methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs),
                 'adaptive_diagnostics'=>['ready_windows'=>$a['selection_ready_windows'],'warmup_windows'=>$a['warmup_windows'],
@@ -691,6 +693,49 @@ final class UnifiedFactorResearch
         return ['contract'=>'II_PINNED_FIXED_HORIZONS_V1','scope'=>'SEPARATE_NONOVERLAPPING_PANELS_POST_HOC_EXPLORATION_NO_HORIZON_SELECTION',
             'baseline_horizon_observations'=>5,'cost_assumptions'=>$costs,'horizons'=>$out,'calendar_verified'=>false,
             'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Independent deterministic rules need no fitted forecast. Evaluate
+     * every valid feature window, not just the post-training model sample.
+     * Do not reinterpret these records as model forecasts or evidence of
+     * predictive admission. Preserve strict nulls and common observed sample. */
+    private function pinnedUntrainedRules(array $panel,array $prices,int $horizon,array $costs):array{
+        $by=array_column($panel['rows'],null,'issue_sha256');
+        $records=array_map(fn($r)=>['date'=>$r['date'],'issue_sha256'=>$r['issue_sha256'],'actual'=>$r['y'],'predictions'=>[]],$panel['rows']);
+        $resolved=array_values(array_filter($records,fn($r)=>$r['actual']!==null));
+        $names=['CASH','ALWAYS','MOMENTUM','CONTRARIAN'];
+        $scenarios=['ZERO_COST_DIAGNOSTIC'=>['buy_bps'=>0.0,'sell_bps'=>0.0],'CONFIGURED'=>$costs];
+        if($costs['buy_bps']<=975&&$costs['sell_bps']<=975)
+            $scenarios['STRESS_PLUS_25_BPS_EACH']=['buy_bps'=>$costs['buy_bps']+25.0,'sell_bps'=>$costs['sell_bps']+25.0];
+        $out=[];
+        foreach($scenarios as $name=>$scenario)$out[$name]=['cost_assumptions'=>$scenario,
+            'strict_methods'=>$this->pinnedPolicyMetrics($records,$by,$scenario,$names),
+            'resolved_only_methods'=>$this->pinnedPolicyMetrics($resolved,$by,$scenario,$names),
+            'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($prices,$records,$by,$scenario)];
+        // Adjacent nonoverlapping anchors share the previous end date;
+        // strict prior maturity means one extra candidate before prediction.
+        // These are optimistic observation lower bounds, not acquisition
+        // promises. Invalid features/outcomes increase the requirement.
+        $min=self::MIN_TRAIN;
+        $forecastWindows=2*$min+1;
+        $adaptiveWindows=3*$min+2;
+        $n=count($prices);
+        return ['contract'=>'II_PINNED_UNTRAINED_RULES_V1',
+            'scope'=>'DETERMINISTIC_RULES_NO_MODEL_TRAINING_DIFFERENT_SAMPLE_FROM_FORECASTS',
+            'status'=>count($resolved)>=$min?'EXPLORATORY_MATCHED_RULE_SAMPLE':'INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',
+            'horizon_observations'=>$horizon,'eligible_windows'=>count($records),'matured_windows'=>count($resolved),
+            'unknown_outcome_windows'=>count($records)-count($resolved),'minimum_matched_evaluation'=>$min,
+            'first_anchor'=>$records[0]['date']??null,'last_anchor'=>$records?$records[array_key_last($records)]['date']:null,
+            'cost_scenarios'=>$out,'stress_omitted_at_cost_limit'=>!isset($scenarios['STRESS_PLUS_25_BPS_EACH']),
+            'sample_capacity'=>['available_observations'=>$n,'candidate_windows'=>$panel['candidate_windows'],
+                'minimum_candidate_windows_for_fitted_evaluation'=>$forecastWindows,
+                'minimum_candidate_windows_for_adaptive_evaluation'=>$adaptiveWindows,
+                'optimistic_min_observations_fitted'=>21+$horizon*$forecastWindows,
+                'optimistic_min_observations_adaptive'=>21+$horizon*$adaptiveWindows,
+                'optimistic_additional_observations_fitted'=>max(0,21+$horizon*$forecastWindows-$n),
+                'optimistic_additional_observations_adaptive'=>max(0,21+$horizon*$adaptiveWindows-$n),
+                'assumption'=>'ALL_FEATURES_AND_OUTCOMES_VALID_STRICT_PRIOR_MATURITY_NO_OVERLAP'],
+            'calendar_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
     /** Separate continuous holding proxy, not a matched repeated-trade
@@ -817,10 +862,10 @@ final class UnifiedFactorResearch
     }
 
     /** Shared policy evaluation, retaining strict unknown-outcome guards. */
-    private function pinnedPolicyMetrics(array $common,array $by,array $costs):array{
+    private function pinnedPolicyMetrics(array $common,array $by,array $costs,array $names=['CASH','ALWAYS','MOMENTUM','CONTRARIAN','MEAN','TECH_RIDGE']):array{
         $threshold=100*((1+$costs['buy_bps']/10000)/(1-$costs['sell_bps']/10000)-1);
         $methods=[];
-        foreach(['CASH','ALWAYS','MOMENTUM','CONTRARIAN','MEAN','TECH_RIDGE'] as $name){
+        foreach($names as $name){
             $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$missing=0;$resolved=0;
             foreach($common as $r){
                 $trend=$by[$r['issue_sha256']]['x']['momentum_20'];

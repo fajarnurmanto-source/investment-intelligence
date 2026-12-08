@@ -245,4 +245,36 @@ final class UnifiedFactorResearchTest extends TestCase {
   }
   self::assertSame(0,$v['requests']);
  }
+
+ public function test_untrained_horizon_diagnostics_do_not_relax_model_sample_and_preserve_cost_parity():void{
+  $s=app(UnifiedFactorResearch::class);$panel=new \ReflectionMethod($s,'historicalSecRows');
+  $study=new \ReflectionMethod($s,'pinnedUntrainedRules');
+  $rows=[];$d=new \DateTimeImmutable('2020-01-01');
+  while(count($rows)<1000){
+   if((int)$d->format('N')<=5){$i=count($rows);$price=100+$i*.02+sin($i/7)*2;
+    $rows[]=['date'=>$d->format('Y-m-d'),'close'=>$price,'volume'=>100,'source_sha256'=>str_repeat('a',64)];}
+   $d=$d->modify('+1 day');
+  }
+  $v=$panel->invoke($s,$rows,[],[],60);
+  $r=$study->invoke($s,$v,$rows,60,['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertSame('INSUFFICIENT_MATCHED_EVALUATION_SAMPLE',$r['status']);
+  self::assertSame(16,$r['matured_windows']);
+  self::assertSame(4881,$r['sample_capacity']['optimistic_min_observations_fitted']);
+  self::assertSame(7341,$r['sample_capacity']['optimistic_min_observations_adaptive']);
+  self::assertSame(3881,$r['sample_capacity']['optimistic_additional_observations_fitted']);
+  foreach($r['cost_scenarios'] as $scenario){
+   self::assertSame(['CASH','ALWAYS','MOMENTUM','CONTRARIAN'],array_keys($scenario['strict_methods']));
+   self::assertSame(16,$scenario['strict_methods']['ALWAYS']['trades']);
+   self::assertSame(0.0,$scenario['strict_methods']['CASH']['compounded_price_proxy_net_pct']);
+  }
+  self::assertGreaterThan($r['cost_scenarios']['STRESS_PLUS_25_BPS_EACH']['strict_methods']['ALWAYS']['compounded_price_proxy_net_pct'],
+    $r['cost_scenarios']['CONFIGURED']['strict_methods']['ALWAYS']['compounded_price_proxy_net_pct']);
+  $v['rows'][0]['y']=null;
+  $r=$study->invoke($s,$v,$rows,60,['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertSame(1,$r['unknown_outcome_windows']);
+  self::assertNull($r['cost_scenarios']['CONFIGURED']['strict_methods']['ALWAYS']['compounded_price_proxy_net_pct']);
+  self::assertSame(15,$r['cost_scenarios']['CONFIGURED']['resolved_only_methods']['ALWAYS']['trades']);
+  self::assertFalse($r['predictive_admitted']);
+  self::assertTrue($study->invoke($s,$v,$rows,60,['buy_bps'=>990,'sell_bps'=>30])['stress_omitted_at_cost_limit']);
+ }
 }
