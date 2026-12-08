@@ -1,0 +1,64 @@
+<?php
+namespace Tests\Feature;
+use App\Models\User;
+use App\Services\{FinMindHistoryFallback,GlobalResearchWarehouse,TaiwanMatchedHistoricalPanel,TwseBulkBackfill,TwseResearchContinuity};
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{DB,Http};
+use Tests\TestCase;
+
+final class TaiwanMatchedHistoricalPanelTest extends TestCase
+{
+    use RefreshDatabase;
+    private function owner():int{
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-12-09 12:00:00','UTC'));
+        $u=User::factory()->create(['ii_research_role'=>'analyst']);
+        DB::table('ii_market_feed_settings')->insert(['id'=>1,'user_id'=>$u->id,'configuration'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+        $rows=[];foreach(['2330','2303','0050'] as $code)$rows[]=['Date'=>'20261208','Code'=>$code,'Name'=>'Fixture','OpeningPrice'=>'100','HighestPrice'=>'110','LowestPrice'=>'95','ClosingPrice'=>'105','TradeVolume'=>'1000'];
+        app(GlobalResearchWarehouse::class)->storeTwse($u->id,json_encode($rows,JSON_THROW_ON_ERROR));
+        app(TwseBulkBackfill::class)->enable($u->id,true);
+        app(TwseResearchContinuity::class)->enable($u->id,'2330@XTAI','0050@XTAI');
+        return $u->id;
+    }
+    private function store(int $owner,string $code,array $dates,?string $zero=null):void{
+        $groups=[];
+        foreach($dates as $day)$groups[substr($day,0,7)][]=['date'=>$day,'stock_id'=>$code,'open'=>100,'max'=>110,'min'=>95,'close'=>105,'Trading_Volume'=>$day===$zero?0:1000];
+        foreach($groups as $month=>$rows){
+            $raw=json_encode(['status'=>200,'data'=>$rows],JSON_THROW_ON_ERROR);
+            DB::table('ii_finmind_history_receipts')->updateOrInsert(['user_id'=>$owner,'code'=>$code,'month'=>$month],[
+                'status'=>'STORED','raw_base64'=>base64_encode($raw),'source_sha256'=>hash('sha256',$raw),
+                'source_url'=>FinMindHistoryFallback::monthlyUrl($code,$month),'rights_reference'=>FinMindHistoryFallback::RIGHTS,
+                'observations'=>count($rows),'updated_at'=>now('UTC')->toDateTimeString()]);
+        }
+    }
+    public function test_missing_issuer_row_splits_original_sequence_and_never_compresses_it():void{
+        $owner=$this->owner();Http::fake();$s=app(TaiwanMatchedHistoricalPanel::class);
+        self::assertSame('DISABLED',$s->inspect($owner)['status']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        self::assertSame('MISSING_LOCAL_PAIR',$s->inspect($owner)['status']);
+        $dates=[];
+        for($d=new \DateTimeImmutable('2009-07-01');$d<new \DateTimeImmutable('2009-09-01');$d=$d->modify('+1 day'))
+            if((int)$d->format('N')<=5)$dates[]=$d->format('Y-m-d');
+        $this->store($owner,'2330',$dates);
+        $this->store($owner,'2303',array_values(array_diff($dates,[$dates[20]])));
+        $a=$s->inspect($owner);
+        self::assertSame(count($dates)-1,$a['shared_dates']);self::assertSame(1,$a['left_only_dates']);
+        self::assertSame(1,$a['breaks']['unpaired_date']);self::assertCount(2,$a['runs']);
+        self::assertSame(0,$a['horizons'][5]['aligned_candidate_windows']);
+        self::assertSame('INSUFFICIENT_DISTINCT_PEERS',$a['horizons'][5]['peer_model_status']);
+        self::assertFalse($a['model_training_admitted']);self::assertNull($a['effective_sample_size']);
+        $this->store($owner,'2303',$dates);
+        $b=$s->inspect($owner);self::assertSame(count($dates),$b['shared_dates']);
+        self::assertSame(count($dates),$b['largest_aligned_run']);
+        self::assertSame(intdiv(count($dates)-21,5),$b['horizons'][5]['aligned_candidate_windows']);
+        self::assertGreaterThan(0,$b['horizons'][5]['known_anchor_action_affected_windows']);
+        self::assertNotSame($a['input_sha256'],$b['input_sha256']);
+        self::assertSame($b,$s->inspect($owner));self::assertFalse($b['price_basis_verified']);
+        $this->store($owner,'2303',$dates,$dates[20]);
+        $c=$s->inspect($owner);self::assertSame(1,$c['breaks']['nonpositive_volume']);
+        self::assertSame(0,$c['horizons'][5]['aligned_candidate_windows']);
+        $this->artisan('ii:historical-data taiwan-matched-panel --user='.$owner)->assertExitCode(0);
+        DB::table('ii_finmind_history_receipts')->where(['user_id'=>$owner,'code'=>'2303','month'=>'2009-07'])->update(['source_sha256'=>str_repeat('0',64)]);
+        self::assertSame('HOLD_SOURCE_INTEGRITY',$s->inspect($owner)['status']);
+        Http::assertNothingSent();$this->travelBack();
+    }
+}
