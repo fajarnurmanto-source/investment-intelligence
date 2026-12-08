@@ -48,6 +48,42 @@ final class TaiwanMatchedHistoricalPanelTest extends TestCase
         $this->travelBack();
     }
 
+    public function test_same_standard_annual_attribution_and_issuer_guidance_chronology():void{
+        $owner=$this->owner();Http::preventStrayRequests();Http::fake();
+        $s=app(\App\Services\ReviewedTaiwanSecAnnualPair::class);
+        self::assertSame([],$s->at('2009-12-31')['records']);
+        self::assertSame([],$s->at('2010-04-16')['records']);
+        self::assertCount(1,$s->at('2010-04-17')['records']);
+        self::assertNull($s->at('2010-05-01')['reported_ratios_pct']);
+        $r=$s->at('2010-05-02');
+        self::assertSame('REPORTED_ANNUAL_METRICS_RECONCILED',$r['status']);
+        self::assertTrue($r['same_reported_standard']);self::assertTrue($r['same_metric_attribution']);
+        self::assertFalse($r['identical_accounting_policies_verified']);
+        self::assertEqualsWithDelta(100*1671/91390,$r['reported_ratios_pct']['2303@XTAI']['group_net_income_to_consolidated_revenue_pct'],1e-10);
+        self::assertEqualsWithDelta(100*3874/91390,$r['reported_ratios_pct']['2303@XTAI']['parent_attributable_income_to_consolidated_revenue_pct'],1e-10);
+        self::assertFalse($r['historical_feature_admitted']);
+        $g=app(\App\Services\ReviewedIssuerGuidance::class);
+        $q1='2009-03-31';$q4='2009-12-31';
+        self::assertSame([],$g->at('2009-01-22')['periods']);
+        self::assertSame(35000,$g->at('2009-03-10')['periods'][$q1]['latest_reviewed']['high']);
+        $b=$g->at('2009-03-11')['periods'][$q1];
+        self::assertSame(38000,$b['latest_reviewed']['high']);self::assertEquals(3500,$b['midpoint_revision']);
+        self::assertNull($g->at('2009-04-30')['periods'][$q1]['actual']);
+        self::assertEquals(2500,$g->at('2009-05-01')['periods'][$q1]['actual_minus_midpoint']);
+        self::assertNull($g->at('2009-12-31')['periods'][$q4]['actual']);
+        $q=$g->at('2010-01-29');self::assertSame('ABOVE',$q['periods'][$q4]['actual_vs_range']);
+        self::assertEquals(1090,$q['periods'][$q4]['actual_minus_midpoint']);
+        self::assertNull($q['market_consensus']);self::assertNull($q['consensus_surprise']);self::assertFalse($q['model_training_admitted']);
+        app(GlobalResearchWarehouse::class)->watch($owner,'2303@XTAI',true);
+        $this->store($owner,'2330',['2009-10-01','2009-10-02']);
+        $this->store($owner,'2303',['2009-10-01','2009-10-02']);
+        $context=app(\App\Services\TaiwanHistoricalResearchContext::class)->inspect($owner);
+        self::assertSame($r,$context['accounting_reconciliation']['sec_annual_pair_after_both_filings']);
+        self::assertSame($q,$context['issuer_guidance']['after_q4_result']);
+        self::assertSame(0,$context['feature_eligibility']['horizons'][5]['eligible_training_windows']);
+        Http::assertNothingSent();$this->travelBack();
+    }
+
     public function test_annual_scope_reconciliation_and_consensus_rights_hold():void{
         $owner=$this->owner();Http::preventStrayRequests();Http::fake();
         $s=app(\App\Services\ReviewedTaiwanAccountingReconciliation::class);

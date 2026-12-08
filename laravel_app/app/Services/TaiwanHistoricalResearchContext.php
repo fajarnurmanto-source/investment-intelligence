@@ -6,7 +6,7 @@ namespace App\Services;
  * FRED snapshots are restricted research display only, not release vintages. */
 final class TaiwanHistoricalResearchContext
 {
-    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V4';
+    public const METHOD='II_TAIWAN_HISTORICAL_CONTEXT_V5';
     private const MACRO=['DEXTAUS'=>'DAILY','DGS10'=>'DAILY','DCOILWTICO'=>'DAILY','CPIAUCSL'=>'MONTHLY','FEDFUNDS'=>'MONTHLY'];
     private function manifest():array{
         $raw=file_get_contents(resource_path('data/taiwan-reviewed-fundamental-releases-2009-v2.json'));
@@ -101,7 +101,7 @@ final class TaiwanHistoricalResearchContext
         $p=app(TaiwanMatchedHistoricalPanel::class)->inspect($owner);
         $base=['contract'=>self::METHOD,'panel_status'=>$p['status'],'panel_input_sha256'=>$p['input_sha256'],
             'scope'=>'DESCRIPTIVE_CONTEXT_COVERAGE_NOT_FEATURES_OR_CAUSALITY','aligned_anchor_dates'=>0,
-            'fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'accounting_reconciliation'=>[],'consensus_source_review'=>[],'feature_eligibility'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
+            'fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'accounting_reconciliation'=>[],'consensus_source_review'=>[],'issuer_guidance'=>[],'feature_eligibility'=>[],'release_examples'=>[],'requests'=>0,'writes'=>0,
             'original_publication_vintage_verified'=>false,'historical_identity_verified'=>false,
             'model_training_admitted'=>false,'predictive_admitted'=>false,'trading_authorized'=>false];
         if(!in_array($p['status'],['ALIGNED_COVERAGE_DIAGNOSTICS_NOT_MODEL_PANEL','NO_SHARED_OBSERVED_DATES'],true))
@@ -157,6 +157,13 @@ final class TaiwanHistoricalResearchContext
             'after_sec_source_day_elapsed'=>$accounting->at('2010-05-02'),
             'scope'=>'SEPARATE_FISCAL_YEAR_REVIEW_NOT_QUARTER_FEATURES'];
         $base['consensus_source_review']=app(HistoricalConsensusSourceReview::class)->inspect();
+        $secPair=app(ReviewedTaiwanSecAnnualPair::class);
+        $base['accounting_reconciliation']['sec_annual_pair_at_panel_end']=$secPair->at('2009-12-31');
+        $base['accounting_reconciliation']['sec_annual_pair_after_both_filings']=$secPair->at('2010-05-02');
+        $guidance=app(ReviewedIssuerGuidance::class);
+        $base['issuer_guidance']=['at_panel_end'=>$guidance->at('2009-12-31'),
+            'after_q4_result'=>$guidance->at('2010-01-29'),
+            'scope'=>'RECONSTRUCTED_ISSUER_GUIDANCE_NOT_MARKET_CONSENSUS'];
         foreach(self::MACRO as $id=>$frequency){
             $item=['source'=>'FRED','identity'=>$id,'frequency'=>$frequency,'status'=>'NO_LOCAL_SERIES',
                 'source_sha256'=>null,'locally_observed_at'=>null,'observations_in_2009'=>0,'matching_anchor_dates_or_months'=>0,
@@ -172,7 +179,7 @@ final class TaiwanHistoricalResearchContext
             }catch(\Throwable){$item['status']='HOLD_SOURCE_REVIEW';}
             $base['macro'][$id]=$item;
         }
-        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'accounting_reconciliation'=>[],'consensus_source_review'=>[],'feature_eligibility'=>[],'release_examples'=>[]]);
+        if(app(TaiwanMatchedHistoricalPanel::class)->inspect($owner)!==$p)return ['status'=>'PANEL_INPUT_CHANGED_RETRY_LATER']+array_replace($base,['fundamental'=>[],'macro'=>[],'monetary_policy'=>[],'economic_vintage'=>[],'accounting_reconciliation'=>[],'consensus_source_review'=>[],'issuer_guidance'=>[],'feature_eligibility'=>[],'release_examples'=>[]]);
         $report=['status'=>'CONTEXT_COVERAGE_RESEARCH_ONLY']+$base;
         return $report+['report_sha256'=>hash('sha256',json_encode($report,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION))];
     }

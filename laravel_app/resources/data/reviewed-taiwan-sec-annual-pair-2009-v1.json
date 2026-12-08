@@ -1,0 +1,32 @@
+{
+  "contract": "II_REVIEWED_TAIWAN_SEC_ANNUAL_PAIR_V1",
+  "reviewed_on": "2026-12-09",
+  "period_end": "2009-12-31",
+  "currency": "TWD",
+  "unit": "MILLION",
+  "basis": "CONSOLIDATED",
+  "standard": "ROC_GAAP",
+  "scope": "SELECTED_DATA_FROM_SEC_ANNUAL_FILINGS_ROUNDED_TO_MILLIONS",
+  "rows": [
+    {
+      "identity": "2330@XTAI",
+      "filed_on": "2010-04-15",
+      "revenue": 295742,
+      "group_income": 89466,
+      "parent_income": 89218,
+      "minority_income": 248,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1046179/000095012310034985/h04138e20vf.htm",
+      "filing_index_url": "https://www.sec.gov/Archives/edgar/data/1046179/000095012310034985/0000950123-10-034985-index.htm"
+    },
+    {
+      "identity": "2303@XTAI",
+      "filed_on": "2010-04-30",
+      "revenue": 91390,
+      "group_income": 1671,
+      "parent_income": 3874,
+      "minority_income": -2203,
+      "source_url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312510100488/d20f.htm",
+      "filing_index_url": "https://www.sec.gov/Archives/edgar/data/1033767/000119312510100488/0001193125-10-100488-index.htm"
+    }
+  ]
+}
