@@ -174,11 +174,44 @@ final class UnifiedFactorResearchTest extends TestCase {
   $changed=$common;$changed[43]['actual']=-50.0;
   $r=$m->invoke($s,$changed,$by,$cost);
   self::assertSame($v['selection_sha256'],$r['selection_sha256']);
+  self::assertSame($v['risk_adjusted_challenger']['selection_sha256'],$r['risk_adjusted_challenger']['selection_sha256']);
+  self::assertSame($v['strict']['adaptive'],$v['risk_adjusted_challenger']['strict']);
   self::assertNotSame($v['strict']['adaptive']['compounded_price_proxy_net_pct'],$r['strict']['adaptive']['compounded_price_proxy_net_pct']);
   $changed=$common;$changed[42]['actual']=null;$by['42']['mature_at']=null;
   $r=$m->invoke($s,$changed,$by,$cost);
   self::assertSame(1,$r['held_training_unknown_windows']);self::assertSame(3,$r['selection_ready_windows']);
   self::assertSame(1,$r['strict']['adaptive']['unresolved_active']);self::assertNull($r['strict']['adaptive']['compounded_price_proxy_net_pct']);
   self::assertSame(2,$r['resolved_only']['adaptive']['resolved_windows']);self::assertFalse($r['predictive_admitted']);
+  self::assertSame(3,$r['risk_adjusted_challenger']['selection_ready_windows']);
+  self::assertNull($r['risk_adjusted_challenger']['strict']['compounded_price_proxy_net_pct']);
+ }
+ public function test_risk_adjusted_challenger_penalizes_training_drawdown_and_preserves_cash_ties():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedAdaptiveReplay');
+  $common=[];$by=[];$d=new \DateTimeImmutable('2020-01-01');
+  for($i=0;$i<41;$i++){
+    $day=$d->modify('+'.($i*7).' days')->format('Y-m-d');
+    $end=$d->modify('+'.($i*7+5).' days')->format('Y-m-d');$id=(string)$i;
+    $common[]=['date'=>$day,'issue_sha256'=>$id,'actual'=>$i===0?-20.0:($i===1?30.0:0.0),'predictions'=>['MEAN'=>1.0,'TECH_RIDGE'=>1.0]];
+    $by[$id]=['date'=>$day,'end'=>$end,'mature_at'=>$end.' 23:59:59','x'=>['momentum_20'=>1.0]];
+  }
+  $v=$m->invoke($s,$common,$by,['buy_bps'=>0,'sell_bps'=>0]);
+  self::assertSame('ALWAYS',$v['decision_examples'][0]['selected_policy']);
+  $r=$v['risk_adjusted_challenger'];
+  self::assertSame('CASH',$r['decision_examples'][0]['selected_policy']);
+  self::assertGreaterThan(0,$r['decision_examples'][0]['training_max_log_drawdown']['ALWAYS']);
+  self::assertSame(0,$r['strict']['trades']);self::assertSame(0.0,$r['strict']['compounded_price_proxy_net_pct']);
+ }
+ public function test_pinned_buy_hold_reference_uses_one_roundtrip_and_rejects_invalid_endpoint():void{
+  $s=app(UnifiedFactorResearch::class);$m=new \ReflectionMethod($s,'pinnedBuyAndHoldReference');
+  $rows=[['date'=>'2020-01-02','close'=>100.0,'volume'=>10,'source_sha256'=>'a'],
+      ['date'=>'2020-01-03','close'=>80.0,'volume'=>10,'source_sha256'=>'a'],
+      ['date'=>'2020-01-06','close'=>120.0,'volume'=>10,'source_sha256'=>'b']];
+  $common=[['issue_sha256'=>'a']];$by=['a'=>['entry'=>'2020-01-02','end'=>'2020-01-06']];
+  $v=$m->invoke($s,$rows,$common,$by,['buy_bps'=>10,'sell_bps'=>30]);
+  self::assertSame('ENDPOINT_PRICE_PROXY_ONLY',$v['status']);
+  self::assertEqualsWithDelta(100*(120*.997/(100*1.001)-1),$v['net_price_proxy_pct'],1e-10);
+  self::assertEqualsWithDelta(20.0,$v['observed_close_drawdown_pct'],1e-10);
+  self::assertFalse($v['total_return_verified']);$rows[2]['volume']=0;
+  self::assertNull($m->invoke($s,$rows,$common,$by,['buy_bps'=>10,'sell_bps'=>30])['net_price_proxy_pct']);
  }
 }

@@ -639,6 +639,7 @@ final class UnifiedFactorResearch
             'matched_forecast_windows'=>count($common),'matched_matured_windows'=>count(array_filter($common,fn($r)=>$r['actual']!==null)),
             'forecast_metrics'=>$family['metrics'],'methods'=>$methods,
             'adaptive_diagnostics'=>$adaptive,
+            'buy_and_hold_reference'=>$this->pinnedBuyAndHoldReference($rows,$common,$by,$costs),
             'resolved_only_diagnostics'=>['scope'=>'COMMON_OBSERVED_OUTCOMES_ONLY_NOT_CONTINUOUS_PERFORMANCE',
                 'excluded_unknown_outcomes'=>count($common)-count($resolved),
                 'methods'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
@@ -652,6 +653,36 @@ final class UnifiedFactorResearch
             'scope'=>'INDEPENDENT_LOCAL_CURRENCY_NO_FX_NO_ADDED_DIVIDENDS_NO_MODEL_SELECTION',
             'original_vintage_verified'=>false,'historical_identity_verified'=>false,'calendar_verified'=>false,
             'execution_verified'=>false,'total_return_verified'=>false,'predictive_admitted'=>false,'model_training_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+    }
+
+    /** Separate continuous holding proxy, not a matched repeated-trade
+     * comparator. Entry is the first forecast-ready window's next close;
+     * exit is the last forecast-ready window's planned close. No execution
+     * or action/FX verification, and no dividend additions to adjusted data. */
+    private function pinnedBuyAndHoldReference(array $rows,array $common,array $by,array $costs):array{
+        $base=['scope'=>'CONTINUOUS_CLOSE_TO_CLOSE_PROXY_DIFFERENT_EXPOSURE_NOT_MATCHED_TRADES',
+            'status'=>'INSUFFICIENT_FORECAST_WINDOWS','entry_date'=>null,'exit_date'=>null,
+            'entry_close'=>null,'exit_close'=>null,'net_price_proxy_pct'=>null,'observed_close_drawdown_pct'=>null,
+            'zero_volume_observations'=>null,'calendar_verified'=>false,'execution_verified'=>false,
+            'total_return_verified'=>false,'dividends_added'=>false];
+        if(!$common)return $base;
+        $first=$by[$common[0]['issue_sha256']]['entry'];$last=$by[$common[array_key_last($common)]['issue_sha256']]['end'];
+        $sample=array_values(array_filter($rows,fn($v)=>$v['date']>=$first&&$v['date']<=$last));
+        if(!$sample||$sample[0]['date']!==$first||$sample[array_key_last($sample)]['date']!==$last||
+            $sample[0]['volume']<=0||$sample[array_key_last($sample)]['volume']<=0||
+            $sample[0]['close']<=0||$sample[array_key_last($sample)]['close']<=0)
+            return array_replace($base,['status'=>'HOLD_INVALID_ENDPOINT','entry_date'=>$first,'exit_date'=>$last]);
+        $entry=$sample[0]['close'];$exit=$sample[array_key_last($sample)]['close'];$peak=$entry;$dd=0.0;$zero=0;
+        foreach($sample as $v){
+            if($v['close']<=0)throw new \RuntimeException('II_PINNED_HOLD_PRICE');
+            if($v['volume']<=0){$zero++;continue;}
+            $peak=max($peak,$v['close']);$dd=max($dd,100*(1-$v['close']/$peak));
+        }
+        return array_replace($base,['status'=>'ENDPOINT_PRICE_PROXY_ONLY','entry_date'=>$first,'exit_date'=>$last,
+            'entry_close'=>$entry,'exit_close'=>$exit,'entry_source_sha256'=>$sample[0]['source_sha256'],
+            'exit_source_sha256'=>$sample[array_key_last($sample)]['source_sha256'],
+            'net_price_proxy_pct'=>100*($exit*(1-$costs['sell_bps']/10000)/($entry*(1+$costs['buy_bps']/10000))-1),
+            'observed_close_drawdown_pct'=>$dd,'zero_volume_observations'=>$zero,'observed_rows'=>count($sample)]);
     }
 
     /** Fixed prequential policy selector. Each choice uses only the previous
@@ -671,6 +702,7 @@ final class UnifiedFactorResearch
             };
         };
         $decisions=[];$counts=array_fill_keys($names,0);$warmup=0;$held=0;$ready=[];
+        $riskDecisions=[];$riskCounts=array_fill_keys($names,0);$riskReady=[];
         $chronology=[];
         foreach($common as $r){
             $w=$by[$r['issue_sha256']];
@@ -683,11 +715,15 @@ final class UnifiedFactorResearch
             if(count(array_filter($elapsed,fn($v)=>$this->finite($v['actual'])===null||
                 !is_string($by[$v['issue_sha256']]['mature_at']??null)||
                 $by[$v['issue_sha256']]['mature_at']>=$r['date'].' 00:00:00'))){$held++;continue;}
-            $scores=array_fill_keys($names,0.0);
+            $scores=array_fill_keys($names,0.0);$peaks=$scores;$drawdowns=$scores;
             foreach($elapsed as $v){
                 $net=(1+$v['actual']/100)*(1-$costs['sell_bps']/10000)/(1+$costs['buy_bps']/10000);
                 if($net<=0||!is_finite($net))throw new \RuntimeException('II_PINNED_ADAPTIVE_RETURN');
-                foreach($names as $name)if($take($name,$v,$by[$v['issue_sha256']]['x']))$scores[$name]+=log($net);
+                foreach($names as $name){
+                    if($take($name,$v,$by[$v['issue_sha256']]['x']))$scores[$name]+=log($net);
+                    $peaks[$name]=max($peaks[$name],$scores[$name]);
+                    $drawdowns[$name]=max($drawdowns[$name],$peaks[$name]-$scores[$name]);
+                }
             }
             $selected='CASH';
             foreach($names as $name)if($scores[$name]>$scores[$selected]+1e-12)$selected=$name;
@@ -698,6 +734,15 @@ final class UnifiedFactorResearch
                 'training_log_wealth'=>$scores];
             $decisions[]=$decision;
             $ready[]=$r+['adaptive_take'=>$active];
+            // Separate fixed challenger: penalize maximum log-wealth
+            // drawdown with unit weight; no fit or change to the V1 choice.
+            $riskScores=[];$riskSelected='CASH';
+            foreach($names as $name)$riskScores[$name]=$scores[$name]-$drawdowns[$name];
+            foreach($names as $name)if($riskScores[$name]>$riskScores[$riskSelected]+1e-12)$riskSelected=$name;
+            $riskActive=$take($riskSelected,$r,$w['x']);$riskCounts[$riskSelected]++;
+            $riskDecisions[]=array_replace($decision,['selected_policy'=>$riskSelected,'take'=>$riskActive,
+                'training_max_log_drawdown'=>$drawdowns,'training_risk_scores'=>$riskScores]);
+            $riskReady[]=$r+['adaptive_take'=>$riskActive];
         }
         $metrics=function(array $sample) use ($costs):array {
             $eq=1.0;$peak=1.0;$dd=0.0;$trades=0;$wins=0;$unknown=0;$resolved=0;
@@ -715,13 +760,22 @@ final class UnifiedFactorResearch
                 'window_close_drawdown_pct'=>$resolved&&!$unknown?$dd:null];
         };
         $resolved=array_values(array_filter($ready,fn($v)=>$v['actual']!==null));
+        $riskResolved=array_values(array_filter($riskReady,fn($v)=>$v['actual']!==null));
         return ['contract'=>'II_PINNED_ADAPTIVE_POLICY_V1','lookback_elapsed_windows'=>$lookback,
             'scope'=>'FIXED_PREQUENTIAL_SELECTOR_RECONSTRUCTED_HISTORY_NOT_PROSPECTIVE_VALIDATION',
             'warmup_windows'=>$warmup,'held_training_unknown_windows'=>$held,'selection_counts'=>$counts,'selection_ready_windows'=>count($ready),
             'selection_sha256'=>hash('sha256',json_encode($decisions,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
             'strict'=>['adaptive'=>$metrics($ready),'fixed_comparators'=>$this->pinnedPolicyMetrics($ready,$by,$costs)],
             'resolved_only'=>['adaptive'=>$metrics($resolved),'fixed_comparators'=>$this->pinnedPolicyMetrics($resolved,$by,$costs)],
-            'decision_examples'=>array_slice($decisions,-5),'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
+            'decision_examples'=>array_slice($decisions,-5),
+            'risk_adjusted_challenger'=>['contract'=>'II_PINNED_ADAPTIVE_LOG_DRAWDOWN_V1',
+                'score'=>'TRAINING_NET_LOG_WEALTH_MINUS_MAX_LOG_DRAWDOWN','drawdown_penalty_weight'=>1.0,
+                'scope'=>'SAME_READY_WINDOWS_FIXED_PARAMETER_POST_HOC_CHALLENGER_NOT_UNTOUCHED_TEST',
+                'selection_counts'=>$riskCounts,'selection_ready_windows'=>count($riskReady),
+                'selection_sha256'=>hash('sha256',json_encode($riskDecisions,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION)),
+                'strict'=>$metrics($riskReady),'resolved_only'=>$metrics($riskResolved),
+                'decision_examples'=>array_slice($riskDecisions,-5),'predictive_admitted'=>false,'trading_authorized'=>false],
+            'predictive_admitted'=>false,'trading_authorized'=>false,'requests'=>0];
     }
 
     /** Shared policy evaluation, retaining strict unknown-outcome guards. */
